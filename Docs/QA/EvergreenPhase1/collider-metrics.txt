@@ -1,0 +1,1 @@
+architectural_triangles=36479 unsupported=0

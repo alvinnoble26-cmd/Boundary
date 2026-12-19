@@ -10,10 +10,12 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 {
     public const string SunDuckerProductId = "com.alvin.entropy.skin.sunducker";
     public const string TurtleProductId = "com.alvin.entropy.skin.turtle";
+    public const string StripesProductId = "com.alvin.entropy.skin.stripes";
     public static SkinPurchaseManager I { get; private set; }
     public event Action Changed;
     public string SunDuckerDisplayPrice { get; private set; } = "$4.99";
     public string TurtleDisplayPrice { get; private set; } = "$0.29";
+    public string StripesDisplayPrice { get; private set; } = "$19.99";
     public string DisplayPrice => SunDuckerDisplayPrice;
     public bool StoreReady => controller != null &&
                               controller.GetProductById(SunDuckerProductId) != null &&
@@ -23,6 +25,8 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private StoreController controller;
     private string requestedProductId;
+    private readonly Dictionary<string, PendingOrder> pendingSkinOrders = new Dictionary<string, PendingOrder>();
+    private readonly HashSet<string> verifyingProducts = new HashSet<string>();
     // A transaction status belongs to one storefront item. Keeping this with
     // the product prevents a Turtle purchase from changing the Sun Ducker card.
     private string statusProductId;
@@ -49,7 +53,11 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     {
         if (I != null && I != this) { Destroy(gameObject); return; }
         I = this;
-        if (Application.isBatchMode ||
+        if (
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
+            MetroLoopbackSmoke.Rendered ||
+#endif
+            Application.isBatchMode ||
             SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
         {
             Destroy(gameObject);
@@ -61,6 +69,9 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             await UnityServices.InitializeAsync();
 
             controller = UnityIAPServices.StoreController();
+            // Process fetched pending orders here as well as new callbacks, so
+            // Recover Owned Skins can retry verification in the same session.
+            controller.ProcessPendingOrdersOnPurchasesFetched(false);
             controller.OnStoreDisconnected += OnStoreDisconnected;
             controller.OnProductsFetched += OnProductsFetched;
             controller.OnProductsFetchFailed += OnProductsFetchFailed;
@@ -74,6 +85,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             var catalog = new CatalogProvider();
             catalog.AddProduct(SunDuckerProductId, ProductType.NonConsumable);
             catalog.AddProduct(TurtleProductId, ProductType.NonConsumable);
+            catalog.AddProduct(StripesProductId, ProductType.NonConsumable);
             catalog.FetchProducts(products => controller.FetchProducts(products));
         }
         catch (Exception e)
@@ -108,9 +120,25 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         PurchaseSkin(TurtleProductId);
     }
 
+    public void PurchaseStripes()
+    {
+        PurchaseSkin(StripesProductId);
+    }
+
+    public static bool IsSupportedProduct(string productId)
+    {
+        return productId == SunDuckerProductId || productId == TurtleProductId ||
+               productId == StripesProductId;
+    }
+
     private void PurchaseSkin(string productId)
     {
-        if (PurchaseBusy) return;
+        if (PurchaseBusy || !IsSupportedProduct(productId)) return;
+        if (pendingSkinOrders.TryGetValue(productId, out PendingOrder pending))
+        {
+            VerifyAndFinishAsync(pending);
+            return;
+        }
 #if UNITY_IOS && !UNITY_EDITOR
         requestedProductId = productId;
         SetStatus("CONNECTING TO APP STORE...", productId);
@@ -126,6 +154,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
                 var catalog = new CatalogProvider();
                 catalog.AddProduct(SunDuckerProductId, ProductType.NonConsumable);
                 catalog.AddProduct(TurtleProductId, ProductType.NonConsumable);
+                catalog.AddProduct(StripesProductId, ProductType.NonConsumable);
                 catalog.FetchProducts(products => controller.FetchProducts(products));
             }
             else
@@ -179,6 +208,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     {
         Product sunProduct = products.FirstOrDefault(p => p.definition.id == SunDuckerProductId);
         Product turtleProduct = products.FirstOrDefault(p => p.definition.id == TurtleProductId);
+        Product stripesProduct = products.FirstOrDefault(p => p.definition.id == StripesProductId);
         if (Application.platform == RuntimePlatform.IPhonePlayer)
         {
             if (sunProduct?.metadata != null &&
@@ -187,6 +217,9 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             if (turtleProduct?.metadata != null &&
                 !string.IsNullOrWhiteSpace(turtleProduct.metadata.localizedPriceString))
                 TurtleDisplayPrice = turtleProduct.metadata.localizedPriceString;
+            if (stripesProduct?.metadata != null &&
+                !string.IsNullOrWhiteSpace(stripesProduct.metadata.localizedPriceString))
+                StripesDisplayPrice = stripesProduct.metadata.localizedPriceString;
         }
         controller.FetchPurchases();
         SetStatus("");
@@ -196,6 +229,12 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             Product requested = controller.GetProductById(requestedProductId);
             if (requested != null && requested.availableToPurchase)
                 BeginPurchase(requested);
+            else
+            {
+                SetStatus("NOT AVAILABLE YET", requestedProductId);
+                requestedProductId = null;
+                Changed?.Invoke();
+            }
         }
     }
 
@@ -228,6 +267,8 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     {
         SetStatus("");
         Changed?.Invoke();
+        foreach (PendingOrder order in orders.PendingOrders)
+            OnPurchasePending(order);
         foreach (ConfirmedOrder order in orders.ConfirmedOrders)
         {
             if (GetSupportedProductId(order) != null) VerifyRestoredOrderAsync(order);
@@ -236,13 +277,19 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private void OnPurchasePending(PendingOrder order)
     {
-        if (GetSupportedProductId(order) != null) VerifyAndFinishAsync(order);
-        else controller.ConfirmPurchase(order);
+        string productId = GetSupportedProductId(order);
+        if (productId == null) return; // Never finalize content this client cannot deliver.
+        pendingSkinOrders[productId] = order;
+        VerifyAndFinishAsync(order);
     }
 
     private async void VerifyAndFinishAsync(PendingOrder order)
     {
         string productId = GetSupportedProductId(order);
+        if (productId == null || !verifyingProducts.Add(productId)) return;
+        PurchaseBusy = true;
+        SetStatus("SAVING PURCHASE...", productId);
+        Changed?.Invoke();
         try
         {
             FirebaseManager firebase = await WaitForFirebaseAsync();
@@ -251,7 +298,10 @@ public sealed class SkinPurchaseManager : MonoBehaviour
                                order.Info.Receipt, productId, order.Info.Apple?.jwsRepresentation);
             if (granted)
             {
+                // The verification endpoint commits durable ownership before returning.
+                // Failed verification keeps the Apple order pending and recoverable.
                 controller.ConfirmPurchase(order);
+                pendingSkinOrders.Remove(productId);
                 SetStatus("OWNED", productId);
                 SfxManager.PlaySkinPurchase();
                 Debug.Log("[SkinShop] Purchase verified and saved: " + productId);
@@ -271,7 +321,8 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         }
         finally
         {
-            PurchaseBusy = false;
+            verifyingProducts.Remove(productId);
+            PurchaseBusy = verifyingProducts.Count > 0;
             Changed?.Invoke();
         }
     }
@@ -340,7 +391,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         foreach (var item in order.CartOrdered.Items())
         {
             string productId = item?.Product?.definition?.id;
-            if (productId == SunDuckerProductId || productId == TurtleProductId)
+            if (IsSupportedProduct(productId))
                 return productId;
         }
         return null;

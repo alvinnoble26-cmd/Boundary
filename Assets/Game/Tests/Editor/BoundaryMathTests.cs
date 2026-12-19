@@ -12,6 +12,133 @@ using UnityEngine.Rendering;
 
 public sealed class BoundaryMathTests
 {
+    [TestCase(0, 2, false, false)]
+    [TestCase(1, 2, false, false)]
+    [TestCase(2, 2, false, true)]
+    [TestCase(2, 1, false, true)] // Local practice includes a server-controlled opponent.
+    [TestCase(2, 1, true, false)] // Rematches must reject stale player objects.
+    [TestCase(2, 2, true, true)]
+    public void MatchStart_RequiresLoadedPlayers(int loaded, int connected, bool fresh, bool expected)
+    {
+        MethodInfo method = typeof(BoundaryMatchController).GetMethod("CanStartRound",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.That(method, Is.Not.Null);
+        Assert.That(method.Invoke(null, new object[] { loaded, connected, 2, fresh }), Is.EqualTo(expected));
+    }
+
+    [TestCase(100u, 80u, -20)]
+    [TestCase(80u, 100u, 20)]
+    [TestCase(100u, 100u, 0)]
+    [TestCase(uint.MaxValue - 9u, 10u, 20)]
+    [TestCase(10u, uint.MaxValue - 9u, -20)]
+    public void MatchTimer_PreservesSignedTickIntervals(uint from, uint to, int expected)
+    {
+        MethodInfo method = typeof(BoundaryMatchController).GetMethod("SignedTickDelta",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.That(method, Is.Not.Null);
+        Assert.That(method.Invoke(null, new object[] { from, to }), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void CircleGraphic_CreatesRequiredRendererAndSupportsRaycasting()
+    {
+        GameObject canvasObject = new GameObject("Cancel raycast test", typeof(RectTransform),
+            typeof(Canvas), typeof(GraphicRaycaster));
+        GameObject control = new GameObject("AbilityCancelZone", typeof(RectTransform));
+        try
+        {
+            Canvas canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            control.transform.SetParent(canvasObject.transform, false);
+            CircleGraphic oval = control.AddComponent<CircleGraphic>();
+            oval.StretchToRect = true;
+            oval.rectTransform.sizeDelta = new Vector2(100f, 56f);
+            Assert.That(control.GetComponent<CanvasRenderer>(), Is.Not.Null);
+            Canvas.ForceUpdateCanvases();
+            Assert.DoesNotThrow(() => { int depth = oval.depth; });
+            Assert.That(oval.Raycast(RectTransformUtility.WorldToScreenPoint(null,
+                oval.rectTransform.position), null), Is.True);
+            control.SetActive(false);
+            control.SetActive(true);
+            Canvas.ForceUpdateCanvases();
+            Assert.DoesNotThrow(() => { int depth = oval.depth; });
+        }
+        finally
+        {
+            Object.DestroyImmediate(control);
+            Object.DestroyImmediate(canvasObject);
+        }
+    }
+
+    [Test]
+    public void CancelControl_UsesHigherDefaultAndPreservesOvalWhenResized()
+    {
+        ControlLayoutSettings.LayoutData defaults = ControlLayoutSettings.CreateDefault();
+        ControlLayoutSettings.ControlEntry entry = defaults.Find(ControlLayoutSettings.CancelControlId);
+        Assert.That(entry, Is.Not.Null);
+        Assert.That(entry.y, Is.GreaterThan(defaults.Find("A1").y));
+        GameObject root = new GameObject("Cancel editor test", typeof(RectTransform));
+        try
+        {
+            EditableControlWidget widget = root.AddComponent<EditableControlWidget>();
+            RectTransform rect = (RectTransform)root.transform;
+            widget.Initialize(ControlLayoutSettings.CancelControlId, ControlLayoutSettings.CancelBaseSize, rect);
+            widget.Apply(new ControlLayoutSettings.ControlEntry(ControlLayoutSettings.CancelControlId, 0.8f, 0.7f, 1.2f));
+            widget.ResizeFromPointerDelta(new Vector2(20f, 0f));
+            Assert.That(rect.rect.height / rect.rect.width,
+                Is.EqualTo(ControlLayoutSettings.CancelHeightRatio).Within(0.001f));
+            Assert.That(widget.Capture().x, Is.EqualTo(0.8f));
+            Assert.That(widget.Capture().scale, Is.GreaterThan(1.2f));
+            CircleGraphic oval = root.AddComponent<CircleGraphic>();
+            oval.StretchToRect = true;
+            Assert.That(oval.IsRaycastLocationValid(Vector2.zero, null), Is.True);
+            Assert.That(oval.IsRaycastLocationValid(new Vector2(rect.rect.width * 0.49f, rect.rect.height * 0.49f), null), Is.False);
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AbilityCancelZone_CancelsMatchingTouchWithoutRelease(bool dragFirst)
+    {
+        GameObject events = new GameObject("Events", typeof(EventSystem));
+        GameObject control = new GameObject("Ability", typeof(RectTransform), typeof(AbilityReleaseButton));
+        GameObject zoneObject = new GameObject("Cancel", typeof(RectTransform));
+        try
+        {
+            RectTransform zone = (RectTransform)zoneObject.transform;
+            zone.sizeDelta = new Vector2(80f, 56f);
+            AbilityReleaseButton input = control.GetComponent<AbilityReleaseButton>();
+            int releases = 0;
+            int cancels = 0;
+            input.Configure(() => releases++, cancelAction: () => cancels++);
+            input.SetCancelZone(zone);
+            PointerEventData pointer = new PointerEventData(events.GetComponent<EventSystem>())
+            { pointerId = 7, position = new Vector2(200f, 200f) };
+            input.OnPointerDown(pointer);
+            pointer.pointerId = 8;
+            pointer.position = Vector2.zero;
+            input.OnDrag(pointer);
+            Assert.That(input.IsHolding, Is.True, "Another finger must not cancel the hold.");
+            pointer.pointerId = 7;
+            if (dragFirst) input.OnDrag(pointer);
+            input.OnPointerUp(pointer);
+            pointer.position = new Vector2(200f, 200f);
+            input.OnPointerUp(pointer);
+            Assert.That(releases, Is.Zero);
+            Assert.That(cancels, Is.EqualTo(1));
+            input.OnPointerDown(pointer);
+            input.OnPointerUp(pointer);
+            Assert.That(releases, Is.EqualTo(1), "A fresh hold should activate normally.");
+        }
+        finally
+        {
+            Object.DestroyImmediate(control);
+            Object.DestroyImmediate(zoneObject);
+            Object.DestroyImmediate(events);
+        }
+    }
+
     [Test]
     public void WorldHealthBarClampsAndUpdatesItsVisibleWidth()
     {
@@ -108,7 +235,7 @@ public sealed class BoundaryMathTests
             Assert.That(viewport?.GetComponent<RectMask2D>(), Is.Not.Null);
             Assert.That(viewport?.GetComponent<Mask>(), Is.Null);
             Assert.That(panel.GetComponentsInChildren<TMP_Text>(true)
-                .Count(text => text.name == "Description"), Is.EqualTo(12));
+                .Count(text => text.name == "Description"), Is.EqualTo(13));
 
             information.ShowInformation();
             Assert.That(panel.gameObject.activeSelf, Is.True);
@@ -126,11 +253,13 @@ public sealed class BoundaryMathTests
     {
         Vector3 velocity = GrappleAbility.CalculateTraversalVelocity(
             Vector3.right * 45f,
-            Vector3.forward,
-            0.5f);
+            Vector3.forward*40f,
+            .02f,true);
 
-        Assert.That(velocity.magnitude, Is.EqualTo(92.5f).Within(0.001f));
-        Assert.That(Vector3.Angle(velocity, Vector3.forward), Is.LessThan(0.01f));
+        Assert.That(velocity.x,Is.EqualTo(45f).Within(.01f));
+        Assert.Greater(velocity.z,30f);
+        var next=GrappleAbility.CalculateTraversalVelocity(velocity,Vector3.forward*40f,.02f);
+        Assert.That(next.z-velocity.z,Is.InRange(2.88f,5.04f));
     }
 
     [Test]
@@ -142,12 +271,29 @@ public sealed class BoundaryMathTests
             1f);
         Vector3 launchVelocity = GrappleAbility.CalculateTraversalVelocity(
             Vector3.zero,
-            Vector3.up,
-            Time.fixedDeltaTime);
+            Vector3.up*40f,
+            Time.fixedDeltaTime,true);
 
-        Assert.That(cappedVelocity.magnitude, Is.EqualTo(GrappleAbility.MaximumTraversalSpeed).Within(0.001f));
+        Assert.That(cappedVelocity.magnitude, Is.EqualTo(100f).Within(0.001f));
         Assert.That(launchVelocity.magnitude, Is.GreaterThan(GrappleAbility.MinimumTraversalSpeed));
         Assert.That(Vector3.Angle(launchVelocity, Vector3.up), Is.LessThan(0.01f));
+    }
+
+    [Test]
+    public void GrappleRejectsAnchorsBelowTheCentralVoidLip()
+    {
+        Assert.IsFalse(GrappleAbility.IsOutsideCentralVoid(new Vector3(20f, -14f, 10f)));
+        Assert.IsTrue(GrappleAbility.IsOutsideCentralVoid(new Vector3(20f, 4f, 10f)));
+        Assert.IsTrue(GrappleAbility.IsOutsideCentralVoid(new Vector3(0f, -14f, 55f)));
+    }
+
+    [TestCase(217f, 0f, false)]
+    [TestCase(0f, -217f, false)]
+    [TestCase(160f, 160f, false)]
+    [TestCase(-215f, 0f, true)]
+    public void ColiseumGrappleRejectsAnchorsOutsideTheArenaFootprint(float x, float z, bool expected)
+    {
+        Assert.AreEqual(expected, GrappleAbility.IsColiseumAnchor(new Vector3(x, 12f, z)));
     }
 
     [Test]
@@ -190,6 +336,7 @@ public sealed class BoundaryMathTests
         Assert.That((int)AbilityId.Charge, Is.EqualTo(10));
         Assert.That((int)AbilityId.Slice, Is.EqualTo(11));
         Assert.That((int)AbilityId.Base, Is.EqualTo(12));
+        Assert.That((int)AbilityId.Spider, Is.EqualTo(13));
     }
 
     [Test]
@@ -342,7 +489,7 @@ public sealed class BoundaryMathTests
         Assert.That(BoundaryMatchController.IsFloatingArenaMass(27), Is.False);
         Assert.That(BoundaryMatchController.IsFloatingArenaMass(28), Is.True);
         Assert.That(BoundaryMatchController.IsArenaBlackHole(38), Is.True);
-        Assert.That(BoundaryMatchController.PlatformHitsToCollapse, Is.EqualTo(6));
+        Assert.That(BoundaryMatchController.PlatformHitsToCollapse, Is.EqualTo(10));
     }
 
     [Test]
@@ -916,9 +1063,12 @@ public sealed class BoundaryMathTests
         }
     }
 
-    [Test]
-    public void SavedControlLayout_CanBeReappliedAfterButtonsMoveToCanvas()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SavedControlLayout_CanBeReappliedAfterButtonsMoveToCanvas(bool coliseum)
     {
+        bool previous = ColiseumMap.PreviousMetropolisFixture;
+        ColiseumMap.PreviousMetropolisFixture = !coliseum;
         GameObject canvasObject = new GameObject("Saved Controls Canvas", typeof(Canvas));
         try
         {
@@ -931,17 +1081,73 @@ public sealed class BoundaryMathTests
 
             Canvas canvas = canvasObject.GetComponent<Canvas>();
             ControlLayoutSettings.ApplyToGameCanvas(canvas);
-            ControlLayoutSettings.ApplyToGameCanvas(canvas);
-
-            ControlLayoutSettings.ControlEntry savedA1 = ControlLayoutSettings.Load().Find("A1");
             RectTransform appliedA1 = canvas.transform.Find("A1") as RectTransform;
-            Assert.That(appliedA1, Is.Not.Null);
-            Assert.That(appliedA1.anchorMin.x, Is.EqualTo(savedA1.x).Within(0.0001f));
-            Assert.That(appliedA1.anchorMin.y, Is.EqualTo(savedA1.y).Within(0.0001f));
+            Assert.NotNull(appliedA1);
+            Vector2 anchor = appliedA1.anchorMin;
+            Vector2 position = appliedA1.anchoredPosition;
+            ControlLayoutSettings.ApplyToGameCanvas(canvas);
+            Assert.AreEqual(anchor, appliedA1.anchorMin);
+            Assert.AreEqual(position, appliedA1.anchoredPosition);
+
+            if (coliseum && ColiseumMap.Selected)
+            {
+                var safe = SafeAreaFitter.SimulatedSafeArea ?? Screen.safeArea;
+                var layout = ControlLayoutSettings.Load();
+                typeof(ControlLayoutSettings).GetMethod("AdaptLegacyFanLayout",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { layout });
+                var slot = layout.Find("A1");
+                Assert.That(anchor.x, Is.EqualTo((safe.xMax + (slot.x - .65f) * safe.width) / Mathf.Max(1, Screen.width)).Within(.0001f));
+                Assert.That(anchor.y, Is.EqualTo((safe.yMin + (slot.y - .345f) * safe.height) / Mathf.Max(1, Screen.height)).Within(.0001f));
+                Assert.AreEqual(1, appliedA1.GetComponentsInChildren<ColiseumTouchArc>(true).Length);
+            }
+            else
+            {
+                var saved = ControlLayoutSettings.Load().Find("A1");
+                Assert.That(anchor.x, Is.EqualTo(saved.x).Within(.0001f));
+                Assert.That(anchor.y, Is.EqualTo(saved.y).Within(.0001f));
+            }
         }
         finally
         {
             Object.DestroyImmediate(canvasObject);
+            ColiseumMap.PreviousMetropolisFixture = previous;
+        }
+    }
+
+    [Test]
+    public void ColiseumFanPreview_UsesGameplayGeometryAndKeepsSavedValues()
+    {
+        var workspace = new GameObject("Workspace", typeof(RectTransform));
+        try
+        {
+            var rect = (RectTransform)workspace.transform;
+            rect.sizeDelta = new Vector2(1600f, 900f);
+            var jump = CreateRect("Jump", rect);
+            var widget = jump.gameObject.AddComponent<EditableControlWidget>();
+            widget.Initialize("Jump", ControlLayoutSettings.JumpBaseSize, rect);
+            const System.Reflection.BindingFlags internalMethod =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(EditableControlWidget).GetMethod("UseFanSlot", internalMethod).Invoke(widget, new object[] { -1 });
+            var defaults = new ControlLayoutSettings.ControlEntry("Jump", .89f, .55f, .66f);
+            widget.Apply(defaults);
+
+            float unit = rect.rect.height * .112f;
+            var face = jump.GetComponentInChildren<ColiseumTouchArc>();
+            float bottom = jump.localPosition.y - face.outer;
+            Assert.That(bottom - rect.rect.yMin, Is.GreaterThan(.5f * unit));
+            Assert.That(widget.Capture().x, Is.EqualTo(defaults.x).Within(.0001f));
+            Assert.That(widget.Capture().y, Is.EqualTo(defaults.y).Within(.0001f));
+            Assert.That(widget.Capture().scale, Is.EqualTo(defaults.scale).Within(.0001f));
+
+            rect.sizeDelta = new Vector2(2000f, 850f);
+            typeof(EditableControlWidget).GetMethod("RefreshFanViewport", internalMethod).Invoke(widget, null);
+            Assert.That(widget.Capture().x, Is.EqualTo(defaults.x).Within(.0001f));
+            Assert.That(widget.Capture().y, Is.EqualTo(defaults.y).Within(.0001f));
+        }
+        finally
+        {
+            Object.DestroyImmediate(workspace);
         }
     }
 

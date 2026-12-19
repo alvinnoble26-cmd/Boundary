@@ -7,6 +7,8 @@ public sealed class PracticeModePanel : MonoBehaviour
 {
     private bool selectionInProgress;
     private GameObject sourcePanel;
+    internal RectTransform TutorialButton { get; private set; }
+    internal bool StartingMatch => selectionInProgress;
 
     public static void Show(GameObject sourcePanel = null)
     {
@@ -28,6 +30,7 @@ public sealed class PracticeModePanel : MonoBehaviour
         PracticeModePanel panel = root.GetComponent<PracticeModePanel>();
         panel.sourcePanel = sourcePanel;
         panel.Build();
+        StarTutorialWalkthrough.TrackPractice(panel);
         Canvas.ForceUpdateCanvases();
         EZRestyle.All(canvas);
 
@@ -48,15 +51,18 @@ public sealed class PracticeModePanel : MonoBehaviour
         UITheme theme = UITheme.Current;
         backdrop.color = theme != null ? new Color(theme.background.r, theme.background.g, theme.background.b, 0.94f) : new Color(0.005f, 0.012f, 0.035f, 0.99f);
         AddText(transform, "PRACTICE", theme != null ? Mathf.RoundToInt(theme.headerSize) : 42, new Vector2(0f, 230f));
-        AddButton("Playground", "Free play in the arena", 65f, false);
-        AddButton("CPU", "A full match against a strong opponent", -45f, true);
-        Button back = MakeButton("Back", -190f);
+        bool tutorial = ColiseumMap.Selected && StarTutorialWalkthrough.StartedFromHome;
+        if (tutorial) AddButton("Tutorial", "Learn the Star Ball controls", 128f, true, tutorial: true);
+        AddButton("Playground", "Free play in the arena", tutorial ? 25f : 65f, false);
+        AddButton("CPU", "A full match against a strong opponent", tutorial ? -78f : -45f, true);
+        Button back = MakeButton("Back", tutorial ? -220f : -190f);
         back.onClick.AddListener(CloseAndRestoreSource);
     }
 
-    private void AddButton(string title, string subtitle, float y, bool cpu)
+    private void AddButton(string title, string subtitle, float y, bool cpu, bool tutorial = false)
     {
         Button button = MakeButton(title, y);
+        if (tutorial) TutorialButton = (RectTransform)button.transform;
         AddText(button.transform, subtitle, 17, new Vector2(0f, -22f));
         button.onClick.AddListener(() =>
         {
@@ -66,7 +72,9 @@ public sealed class PracticeModePanel : MonoBehaviour
             selectionInProgress = true;
             SetButtonsInteractable(false);
 
-            if (cpu)
+            if (tutorial)
+                GameManager.I.PlayStarTutorial();
+            else if (cpu)
                 GameManager.I.PlayCpuPractice();
             else
                 GameManager.I.PlayPractice();
@@ -89,7 +97,7 @@ public sealed class PracticeModePanel : MonoBehaviour
             CloseAndRestoreSource();
     }
 
-    private void CloseAndRestoreSource()
+    internal void CloseAndRestoreSource()
     {
         if (sourcePanel != null)
             sourcePanel.SetActive(true);

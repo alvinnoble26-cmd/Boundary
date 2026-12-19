@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results duration="211.6346043" start-time="2026-12-05 21:57:20Z" end-time="2026-12-05 22:00:52Z" total="1" passed="1" failed="0" skipped="0" source="mobile-zoner-release.xml">
+  <test-case fullname="ColiseumPlayModeTests.MobileZonerRound" result="Passed" duration="191.662025" />
+</test-results>

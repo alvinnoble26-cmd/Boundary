@@ -6,6 +6,78 @@ using UnityEngine;
 public sealed class BoundaryCpuTests
 {
     [Test]
+    public void AirBrakePlannerRequiresAReachableSurfaceInsideTheJumpArc()
+    {
+        Vector3 velocity = PlayerMovement.CityAirBrakeVelocity(Vector3.down * 13f);
+        Assert.True(BoundaryCpuRules.AirBrakeCanReach(new Vector3(5,-2,0), velocity, -25f, 90f, 12f, out _));
+        Assert.False(BoundaryCpuRules.AirBrakeCanReach(new Vector3(45,-2,0), velocity, -25f, 90f, 12f, out _));
+        Assert.False(BoundaryCpuRules.AirBrakeCanReach(new Vector3(0,8,0), velocity, -25f, 90f, 12f, out _));
+    }
+
+    [Test]
+    public void CityPilotBrakesWhenFullPlayerSpeedWouldOvershootANarrowLanding()
+    {
+        Vector3 fast = Vector3.forward * 23.4f + Vector3.down * 7f;
+        Vector3 stick = BoundaryCpuRules.CitySteeringStick(Vector3.forward, 10f, fast, 90f);
+        Assert.Less(stick.z, -0.9f);
+        Assert.AreEqual(0f, stick.y);
+        Assert.Greater(BoundaryCpuRules.CitySteeringStick(Vector3.forward, 10f, Vector3.zero, 90f).z, 0f);
+    }
+
+    [Test]
+    public void RecoveryUsesCurrentFallSpeedAndWorldGravity()
+    {
+        Assert.That(BoundaryCpuRules.FallTime(12.5f, 0f, -25f), Is.EqualTo(1f).Within(0.001f));
+        float falling = BoundaryCpuRules.FallTime(12.5f, -10f, -25f);
+        Assert.That(10f * falling + 12.5f * falling * falling, Is.EqualTo(12.5f).Within(0.001f));
+        Assert.Less(falling, 1f);
+    }
+
+    [Test]
+    public void CityFloorProbeReadsOccupiedStoreyUnderAnOverheadDeck()
+    {
+        Vector3 floor = new Vector3(800, 0, 800);
+        GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        GameObject upper = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        try
+        {
+            ground.transform.position = floor + Vector3.down * 0.5f;
+            upper.transform.position = ground.transform.position + Vector3.up * 6f;
+            Physics.SyncTransforms();
+            Vector3 root = floor + Vector3.up * PlayerMovement.StandingCenterHeight;
+            Assert.IsTrue(Physics.Raycast(root + Vector3.up * BoundaryCpuRules.CityFloorProbeLift,
+                Vector3.down, out var selected, 16f));
+            Assert.AreEqual(ground.GetComponent<Collider>(), selected.collider);
+            Assert.IsTrue(Physics.Raycast(root + Vector3.up * 10f, Vector3.down, out var old, 35f));
+            Assert.AreEqual(upper.GetComponent<Collider>(), old.collider);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(ground);
+            UnityEngine.Object.DestroyImmediate(upper);
+        }
+    }
+
+    [Test]
+    public void CityPilotPursuesAcrossTheEndGalleryInsteadOfWalkingIntoTheLightwell()
+    {
+        Vector3 height = Vector3.up * PlayerMovement.StandingCenterHeight;
+        Vector3 direction = BoundaryCpuCityRoute.Waypoint(height + Vector3.left * 16.5f,
+            height + Vector3.right * 16.5f, 6f, false, Vector3.right, 1f);
+        Assert.Greater(direction.z, 0.9f);
+        Assert.Less(Mathf.Abs(direction.x), 0.1f);
+    }
+
+    [Test]
+    public void CityPilotFollowsTheMidLevelJumpLaneToTheNextSector()
+    {
+        Vector3 height = Vector3.up * PlayerMovement.StandingCenterHeight;
+        Vector3 direction = BoundaryCpuCityRoute.Waypoint(height + Vector3.right * 26f,
+            height + Vector3.right * 56f, 6f, false, Vector3.forward, -1f);
+        Assert.Greater(direction.x, 0.95f);
+    }
+
+    [Test]
     public void PracticeDummySkinSelectionIsDeterministicAndUsesSupportedSkins()
     {
         string[] expected = { "beard", "turtle", "sun_ducker" };
@@ -27,12 +99,12 @@ public sealed class BoundaryCpuTests
             Assert.AreEqual(3, new HashSet<AbilityId>(loadout).Count);
             foreach (AbilityId id in loadout)
             {
-                Assert.IsTrue(LoadoutManager.IsAbilityEnabled(id));
+                Assert.IsTrue(LoadoutManager.IsSelectable(id));
                 coverage.Add(id);
             }
         }
         foreach (AbilityId id in Enum.GetValues(typeof(AbilityId)))
-            Assert.AreEqual(LoadoutManager.IsAbilityEnabled(id), coverage.Contains(id), id.ToString());
+            Assert.AreEqual(LoadoutManager.IsSelectable(id), coverage.Contains(id), id.ToString());
     }
 
     [Test]
@@ -111,12 +183,33 @@ public sealed class BoundaryCpuTests
     }
 
     [Test]
-    public void CpuUsesBaseForRecoveryAndMissingFloorButNotOnSafeGround()
+    public void CpuSavesBaseForFallingWithoutANearbyLanding()
     {
-        Assert.IsTrue(BoundaryCpuRules.ShouldUseBase(true, true, true));
-        Assert.IsTrue(BoundaryCpuRules.ShouldUseBase(false, false, true));
-        Assert.IsTrue(BoundaryCpuRules.ShouldUseBase(false, true, false));
-        Assert.IsFalse(BoundaryCpuRules.ShouldUseBase(false, true, true));
+        Assert.IsTrue(BoundaryCpuRules.ShouldUseBase(false, false, -5f, false));
+        Assert.IsFalse(BoundaryCpuRules.ShouldUseBase(false, false, -5f, false, usedSinceArenaLanding: true));
+        Assert.IsFalse(BoundaryCpuRules.ShouldUseBase(false, false, -5f, true));
+        Assert.IsFalse(BoundaryCpuRules.ShouldUseBase(false, false, 5f, false));
+        Assert.IsFalse(BoundaryCpuRules.ShouldUseBase(true, false, -5f, false));
+        Assert.IsFalse(BoundaryCpuRules.ShouldUseBase(false, true, -5f, false));
+    }
+
+    [Test]
+    public void CpuClosesDistanceAndBreaksOutOfLateralMovement()
+    {
+        Assert.AreEqual(Vector3.forward, BoundaryCpuRules.CombatHeading(Vector3.forward, 25f, 10f, 1f, 0f, true));
+        Assert.Greater(BoundaryCpuRules.CombatHeading(Vector3.forward, 10f, 10f, 1f, 0f, true).x, 0f);
+        Assert.AreEqual(Vector3.forward, BoundaryCpuRules.CombatHeading(Vector3.forward, 10f, 10f, 1f, 1f, true));
+        Assert.AreEqual(Vector3.back, BoundaryCpuRules.CombatHeading(Vector3.forward, 8f, 10f, 1f, 3f, true));
+        Assert.AreEqual(Vector3.zero, BoundaryCpuRules.CombatHeading(Vector3.forward, 10f, 10f, 1f, 3f, true));
+        Assert.Less(BoundaryCpuRules.CombatHeading(Vector3.forward, 10f, 10f, 1f, 3.7f, true).x, 0f);
+        Assert.AreEqual(Vector3.zero, BoundaryCpuRules.CombatHeading(Vector3.forward, 10f, 10f, 1f, 0f, false));
+    }
+
+    [Test]
+    public void RandomLoadoutChangesWhenSeedWouldRepeatPreviousTrio()
+    {
+        int previous = BoundaryCpuRules.LoadoutMask(BoundaryCpuRules.RandomLoadout(42));
+        Assert.AreNotEqual(previous, BoundaryCpuRules.LoadoutMask(BoundaryCpuRules.RandomLoadout(42, previous)));
     }
 
     [Test]

@@ -48,9 +48,11 @@ async function verifyAppleJws(jws) {
 }
 const SUN_DUCKER_PRODUCT_ID = "com.alvin.entropy.skin.sunducker";
 const TURTLE_PRODUCT_ID = "com.alvin.entropy.skin.turtle";
+const STRIPES_PRODUCT_ID = "com.alvin.entropy.skin.stripes";
 const SKIN_PRODUCTS = Object.freeze({
   [SUN_DUCKER_PRODUCT_ID]: "sun_ducker",
   [TURTLE_PRODUCT_ID]: "turtle",
+  [STRIPES_PRODUCT_ID]: "stripes",
 });
 
 function sendJson(res, status, body) {
@@ -662,5 +664,46 @@ exports.cleanupEdgegapDeployments = onSchedule({
         error: error.message,
       });
     }
+  }
+});
+
+const dysonQueue = require("./dyson-queue");
+const routing = require("./coliseum-routing");
+const {onDocumentCreated} = require("firebase-functions/v2/firestore");
+
+exports.createColiseumDeployment = onRequest({region: "us-central1", invoker: "public"}, async (req, res) => {
+  if (req.method !== "POST") return sendJson(res, 405, {error: "POST required"});
+  if (!routing.compatible(req.body)) return sendJson(res, 409, {error: "Version 1.17 required"});
+  let caller;
+  try { caller = await getAuth().verifyIdToken((req.get("Authorization") || "").replace(/^Bearer /, "")); }
+  catch { return sendJson(res, 401, {error: "Sign in required"}); }
+  const accepted = await routing.privateServer(db, caller.uid, req.body);
+  return accepted ? sendJson(res, 202, {status: "deploying"}) : sendJson(res, 409, {error: "Lobby unavailable"});
+});
+
+exports.provisionColiseum = onDocumentCreated({
+  document: "coliseumQueues/coliseum-dyson-1/servers/{slot}", region: "us-central1",
+  timeoutSeconds: 180, maxInstances: 4, secrets: [edgegapToken],
+}, event => routing.provision(event.data.ref, edgegapFetch, sleep));
+
+exports.cleanupColiseum = onSchedule({schedule: "every 1 minutes", region: "us-central1",
+  timeoutSeconds: 120, secrets: [edgegapToken]}, () => routing.cleanup(db, edgegapFetch));
+
+exports.coliseumMatch = onRequest({region: "us-central1", timeoutSeconds: 20}, async (req, res) => {
+  if (req.method !== "POST") return sendJson(res, 405, {error: "POST required"});
+  const {protocol, attempt, action} = req.body || {};
+  if (!routing.compatible(req.body)) return sendJson(res, 409, {error: "Version 1.17 required"});
+  if (protocol !== dysonQueue.protocol || !/^[a-f0-9]{32}$/.test(attempt || "") ||
+      !["join", "poll", "cancel", "timeout"].includes(action))
+    return sendJson(res, 400, {error: "Invalid queue request"});
+  const token = /^Bearer (.+)$/.exec(req.get("Authorization") || "");
+  if (!token) return sendJson(res, 401, {error: "Sign in required"});
+  let caller;
+  try { caller = await getAuth().verifyIdToken(token[1]); }
+  catch { return sendJson(res, 401, {error: "Invalid sign-in"}); }
+  try { return sendJson(res, 200, {...routing.route, ...await dysonQueue.updateTicket(db, caller.uid, attempt, action)}); }
+  catch (error) {
+    logger.warn("Coliseum queue unavailable", {message: error.message});
+    return sendJson(res, 503, {error: "Please retry"});
   }
 });

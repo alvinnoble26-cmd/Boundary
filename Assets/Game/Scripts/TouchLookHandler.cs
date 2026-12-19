@@ -1,29 +1,30 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 public class TouchLookHandler : MonoBehaviour, IDragHandler, IPointerDownHandler, IPointerUpHandler
 {
     public Vector2 LookDelta { get; private set; }
-    private bool dragging;
+    private int draggingPointer = int.MinValue;
 
     public void OnPointerDown(PointerEventData eventData)
     {
-        dragging = true;
-        LookDelta = Vector2.zero;
+        if (draggingPointer == int.MinValue) draggingPointer = eventData.pointerId;
     }
 
     public void OnDrag(PointerEventData eventData)
     {
-        if (!dragging) return;
+        if (draggingPointer != eventData.pointerId) return;
 
         SubmitLookDelta(eventData.delta);
     }
 
     public void OnPointerUp(PointerEventData eventData)
     {
-        dragging = false;
-        LookDelta = Vector2.zero;
+        if (draggingPointer == eventData.pointerId) draggingPointer = int.MinValue;
     }
+
+    private void OnDisable() { draggingPointer = int.MinValue; LookDelta = Vector2.zero; }
 
     public Vector2 ConsumeLookDelta()
     {
@@ -41,7 +42,7 @@ public class TouchLookHandler : MonoBehaviour, IDragHandler, IPointerDownHandler
         if (delta.sqrMagnitude < 0.25f)
             delta = Vector2.zero;
 
-        LookDelta = delta;
+        LookDelta += delta;
     }
 }
 
@@ -54,6 +55,53 @@ public class TouchLookHandler : MonoBehaviour, IDragHandler, IPointerDownHandler
 public sealed class JumpLookButton : MonoBehaviour, IDragHandler
 {
     private TouchLookHandler touchLook;
+
+    private PlayerMovement fighter;
+    private Text brakeHint;
+    private bool wasReady;
+    private float spentUntil;
+
+    public void ShowCityAirBrakeFor(PlayerMovement owner)
+    {
+        fighter = owner;
+        wasReady = owner != null && owner.CityAirBrakeReady;
+        if (brakeHint != null) return;
+        var label = new GameObject("Air Brake Hint", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+        label.layer = gameObject.layer;
+        label.transform.SetParent(transform, false);
+        brakeHint = label.GetComponent<Text>();
+        brakeHint.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        brakeHint.fontStyle = FontStyle.Bold;
+        brakeHint.fontSize = 19;
+        brakeHint.alignment = TextAnchor.MiddleCenter;
+        brakeHint.raycastTarget = false;
+        var rect = brakeHint.rectTransform;
+        rect.anchorMin = new Vector2(0f, 0.68f);
+        rect.anchorMax = new Vector2(1f, 1f);
+        if (ColiseumMap.Selected && TryGetComponent<Image>(out var plate))
+        {
+            plate.sprite = PlayerAbilities.ColiseumButtonSprite;
+            plate.color = AbilityCooldownButton.ColiseumButtonColor;
+            rect.anchorMin = Vector2.zero;
+            brakeHint.fontSize = 28;
+        }
+        rect.offsetMin = rect.offsetMax = Vector2.zero;
+        brakeHint.enabled = false;
+    }
+
+    private void Update()
+    {
+        if (fighter == null || brakeHint == null) return;
+        bool ready = fighter.CityAirBrakeReady;
+        if (wasReady && !ready) spentUntil = Time.unscaledTime + 1.2f;
+        wasReady = ready;
+        bool prompt = fighter.CityAirBrakePrompt;
+        bool spent = !ready && Time.unscaledTime < spentUntil;
+        brakeHint.enabled = prompt || spent || ColiseumMap.Selected;
+        if (!brakeHint.enabled) return;
+        brakeHint.text = prompt ? "AIR BRAKE" : spent ? "BRAKE SPENT" : "JUMP";
+        brakeHint.color = prompt ? new Color(0.3f, 1f, 1f) : Color.white;
+    }
 
     public void OnDrag(PointerEventData eventData)
     {

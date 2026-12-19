@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-run id="2" testcasecount="2" result="Passed" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-04 22:43:17Z" end-time="2026-12-04 22:46:50Z" duration="213.5947013">
+  <test-suite type="TestSuite" id="1030" name="Entropy Zero" fullname="Entropy Zero" runstate="Runnable" testcasecount="24" result="Passed" start-time="2026-12-04 22:43:17Z" end-time="2026-12-04 22:46:50Z" duration="213.594701" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1026" name="Boundary.Coliseum.PlayMode.dll" fullname="Boundary.Coliseum.PlayMode.dll" runstate="Runnable" testcasecount="24" result="Passed" start-time="2026-12-04 22:43:17Z" end-time="2026-12-04 22:46:50Z" duration="213.586158" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestFixture" id="1001" name="ColiseumPlayModeTests" fullname="ColiseumPlayModeTests" classname="ColiseumPlayModeTests" runstate="Runnable" testcasecount="24" result="Passed" start-time="2026-12-04 22:43:17Z" end-time="2026-12-04 22:46:50Z" duration="213.581805" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-case id="1015" name="DefendedDistrictDuel" fullname="ColiseumPlayModeTests.DefendedDistrictDuel" methodname="DefendedDistrictDuel" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1041280013" result="Passed" start-time="2026-12-04 22:43:17Z" end-time="2026-12-04 22:46:45Z" duration="208.740804" asserts="0">
+          </test-case>
+        <test-case id="1007" name="LoadoutAndLiveHud" fullname="ColiseumPlayModeTests.LoadoutAndLiveHud" methodname="LoadoutAndLiveHud" classname="ColiseumPlayModeTests" runstate="Runnable" seed="256999370" result="Passed" start-time="2026-12-04 22:46:45Z" end-time="2026-12-04 22:46:50Z" duration="4.819444" asserts="0">
+          </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

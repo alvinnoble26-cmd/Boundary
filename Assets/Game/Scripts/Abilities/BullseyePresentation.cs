@@ -108,6 +108,7 @@ public static class BullseyeKnifeEffects
         renderer.velocityScale = 0.12f;
         renderer.lengthScale = 2.8f;
         particles.Play();
+        HitStopParticles.Register(particles);
     }
 
     private static void CreateFlameLayer(Transform parent, string name, Color color,
@@ -269,6 +270,16 @@ public sealed class BullseyeTargetPresentation : MonoBehaviour
         if (viewer == null)
             return;
         transform.rotation = Quaternion.LookRotation(viewer.transform.forward, viewer.transform.up);
+        if (BoundarySkyline.Enabled && outerRing != null && transform.parent != null)
+        {
+            Vector3 eye = viewer.transform.position;
+            float distance = Vector3.Distance(eye, transform.position);
+            float scale = CityShotAim.RingRadius(distance) / OuterRingRadius;
+            outerRing.transform.localScale = Vector3.one * scale;
+            outerRing.startWidth = outerRing.endWidth =
+                Mathf.Clamp(distance * 0.0035f, 0.07f, 0.24f) / scale;
+            outerRing.enabled = CityShotAim.HasExposure(Physics.defaultPhysicsScene, eye, transform.parent.position);
+        }
     }
 
     private LineRenderer CreateRing(string ringName, float radius, float width, Color color)
@@ -280,7 +291,7 @@ public sealed class BullseyeTargetPresentation : MonoBehaviour
         line.loop = true;
         line.positionCount = 65;
         line.startWidth = line.endWidth = width;
-        line.material = new Material(Shader.Find("Sprites/Default"));
+        line.sharedMaterial = AbilityRuntimeMaterialOwner.Track(ring, new Material(Shader.Find("Sprites/Default")));
         line.startColor = line.endColor = color;
         line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         line.receiveShadows = false;

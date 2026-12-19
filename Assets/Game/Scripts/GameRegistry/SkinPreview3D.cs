@@ -44,6 +44,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
 
         if (skinId == "sun_ducker") BuildSunDucker();
         else if (skinId == "turtle") BuildTurtle();
+        else if (skinId == "stripes") BuildStripes();
         else BuildBeard();
 
         CreateLightingAndCamera();
@@ -92,6 +93,22 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         Material body = MakeMaterial("Beard Body", new Color(.48f, .46f, .48f), .62f, .05f);
         Material visor = MakeMaterial("Beard Visor", new Color(.035f, .038f, .045f), .26f, .15f);
         CreatePrimitive("Body", PrimitiveType.Capsule, Vector3.zero, Vector3.one, Vector3.zero, body);
+        CreatePrimitive("Visor", PrimitiveType.Cube, new Vector3(0f, .5f, .45f),
+            new Vector3(.5f, .2f, .2f), Vector3.zero, visor);
+    }
+
+    private void BuildStripes()
+    {
+        SkinAssetCatalog catalog = SkinAssetCatalog.Load();
+        if (catalog == null || catalog.stripesBodyMaterial == null)
+        {
+            Debug.LogError("[SkinPreview] Stripes material is missing from SkinAssetCatalog.");
+            BuildBeard();
+            return;
+        }
+        CreatePrimitive("Body", PrimitiveType.Capsule, Vector3.zero, Vector3.one,
+            Vector3.zero, catalog.stripesBodyMaterial);
+        Material visor = MakeMaterial("Stripes Visor", new Color(.035f, .038f, .045f), .26f, .15f);
         CreatePrimitive("Visor", PrimitiveType.Cube, new Vector3(0f, .5f, .45f),
             new Vector3(.5f, .2f, .2f), Vector3.zero, visor);
     }
@@ -149,7 +166,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         piece.transform.localEulerAngles = euler;
         SetLayer(piece);
         foreach (Collider collider in piece.GetComponentsInChildren<Collider>(true))
-            Destroy(collider);
+            DestroyPreviewObject(collider);
         if (catalog.turtleAccentMaterial != null)
         {
             foreach (Renderer renderer in piece.GetComponentsInChildren<Renderer>(true))
@@ -203,7 +220,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         part.transform.localEulerAngles = euler;
         SetLayer(part);
         Collider collider = part.GetComponent<Collider>();
-        if (collider != null) Destroy(collider);
+        if (collider != null) DestroyPreviewObject(collider);
         Renderer renderer = part.GetComponent<Renderer>();
         if (renderer != null) renderer.sharedMaterial = material;
         return part;
@@ -212,18 +229,8 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
     private static Material MakeMaterial(string materialName, Color color, float smoothness,
         float metallic, bool emission = false)
     {
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-        if (shader == null) shader = Shader.Find("Standard");
-        Material material = new Material(shader) { name = materialName, color = color };
-        if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
-        if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", smoothness);
-        if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", metallic);
-        if (emission && material.HasProperty("_EmissionColor"))
-        {
-            material.EnableKeyword("_EMISSION");
-            material.SetColor("_EmissionColor", color * 1.4f);
-        }
-        return material;
+        return SkinAssetCatalog.CreateRuntimeColorMaterial(materialName, color,
+            smoothness, metallic, emission);
     }
 
     private static void SetLayer(GameObject target)

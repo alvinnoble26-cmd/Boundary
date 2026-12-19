@@ -2,15 +2,20 @@ using System.Collections;
 using System.Collections.Generic;
 using PurrNet;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-public class Cam : NetworkBehaviour
+public partial class Cam : NetworkBehaviour
 {
     public const float DefaultFirstPersonNearClip = 0.05f;
     public const float DefaultFirstPersonFieldOfView = 80f;
     public const float DefaultLookDegreesPerPixel = 0.32f;
     public const float MinimumFirstPersonEyeHeight = 0.72f;
+    public static readonly Vector3 DefaultEyeOffset = new Vector3(0f, 0.90f, 0.28f);
+    public Vector3 ScaledEyeOffset => new Vector3(firstPersonEyeOffset.x,
+        Mathf.Max(firstPersonEyeOffset.y, minimumFirstPersonEyeHeight), firstPersonEyeOffset.z) * PlayerMovement.CharacterScale;
+    public float WallRunEyeOffset => PlayerMovement.ScaleDistance(wallRunCameraWallOffset);
 
     [Header("Sensitivity")]
     public float xSens = ControlLayoutSettings.DefaultCameraSensitivity;
@@ -21,11 +26,21 @@ public class Cam : NetworkBehaviour
     public Transform cam;
     public Transform camPivot;
 
+    // The camera is a sibling of this controller in Player.prefab.
+    public Camera GameplayCamera => cam != null ? cam.GetComponent<Camera>() : null;
+
+    internal Ray CrosshairRay()
+    {
+        var view = GameplayCamera;
+        return view ? view.ViewportPointToRay(new Vector3(.5f, .5f, 0f)) :
+            new Ray(transform.position, transform.forward);
+    }
+
     [Header("Mobile Settings")]
     public TouchLookHandler swipe;
 
     [Header("First Person View")]
-    [SerializeField] private Vector3 firstPersonEyeOffset = new Vector3(0f, 0.90f, 0.28f);
+    [SerializeField] private Vector3 firstPersonEyeOffset = DefaultEyeOffset;
     [SerializeField, Min(MinimumFirstPersonEyeHeight)]
     private float minimumFirstPersonEyeHeight = 0.90f;
     [SerializeField, Range(-89f, -45f)] private float firstPersonMinPitch = -85f;
@@ -51,6 +66,7 @@ public class Cam : NetworkBehaviour
     private bool isReady;
     private bool setupRoutineRunning;
     private bool ownerViewWasUnexpectedlyDisabled;
+    private bool cursorLockedByThisCamera;
     private PlayerMovement playerMovement;
     private FirstPersonArmPresentation firstPersonArm;
     private string equippedSkinId = "beard";
@@ -58,6 +74,18 @@ public class Cam : NetworkBehaviour
     private float damageShakeEndsAt;
     private float damageShakeStartedAt;
     private float screenShakeStrength;
+    private Vector3 recoilAxis;
+    private float recoilUntil;
+    internal void CastRecoil(Vector3 direction,float strength)
+    {
+        if (!isOwner || !cam || !SettingsMenu.ScreenShakeEnabled) return;
+        recoilAxis = -cam.InverseTransformDirection(direction.normalized)*Mathf.Min(.16f,strength);
+        recoilUntil=Time.unscaledTime+.16f;
+        RequestImpactShake(.14f,strength*.55f);
+    }
+    private float impactPunchStartedAt = -10f;
+    private float impactPunchDuration;
+    private float impactPunchDegrees;
     private LocalPlayerCameraBodyFilter localBodyFilter;
 
     protected override void OnSpawned()
@@ -178,6 +206,7 @@ public class Cam : NetworkBehaviour
         Debug.Log("[Cam] Owner first-person camera enabled.");
     }
 
+    private BoundaryPlayerState respawnState;
     private void LateUpdate()
     {
         if (!isOwner || !isReady)
@@ -188,9 +217,123 @@ public class Cam : NetworkBehaviour
         // they establish their own local view. Keep this player's view alive
         // without ever enabling a remote player's camera.
         MaintainOwnerView();
+        if (!respawnState && playerMovement) respawnState=playerMovement.GetComponent<BoundaryPlayerState>();
+        if (respawnState && respawnState.Respawning && BoundaryMatchController.Instance &&
+            BoundaryMatchController.Instance.ClashOutcome==0)
+        {
+            EndVoidShot();
+            if (GameplayCamera) GameplayCamera.fieldOfView = ControlLayoutSettings.LoadCameraFieldOfView();
+            var ship=BoundaryMatchController.Instance.Stars.ship;
+            var landing=respawnState.RespawnSite;
+            var away=Vector3.ProjectOnPlane(landing-ship,Vector3.up).normalized;
+            if(away.sqrMagnitude<.1f) away=Vector3.back;
+            var focus=landing+Vector3.up*.28f;
+            var eye=landing+away*4.7f+Vector3.up*2.2f;
+            if (Physics.Linecast(focus,eye,out var wall,1<<3,QueryTriggerInteraction.Ignore))
+                eye=wall.point+(focus-wall.point).normalized*.27f;
+            // The death camera starts beside the objective even for a deep void fall.
+            cam.position=(cam.position-focus).sqrMagnitude>35*35 ? eye :
+                Vector3.Lerp(cam.position,eye,1-Mathf.Exp(-12*Time.unscaledDeltaTime));
+            if ((focus-cam.position).sqrMagnitude>.01f)
+                cam.rotation=Quaternion.LookRotation(focus-cam.position);
+            return;
+        }
 
-        Vector2 lookDelta = !lookInputSuppressed && swipe != null ? swipe.ConsumeLookDelta() : Vector2.zero;
+        Vector2 lookDelta = Vector2.zero;
+        if (VoidShotActive)
+        {
+            if (swipe != null) swipe.ConsumeLookDelta();
+        }
+        else if (!lookInputSuppressed)
+        {
+            if (Cursor.lockState == CursorLockMode.Locked && Mouse.current != null)
+                lookDelta = Mouse.current.delta.ReadValue();
+            else if (swipe != null)
+                lookDelta = swipe.ConsumeLookDelta();
+        }
         UpdateFirstPersonPose(lookDelta);
+        UpdateVoidShot();
+    }
+
+    public static float DysonShotWeight(float age, bool winning)
+    {
+        float end = winning ? StarMatchState.WinningResultDelay : StarMatchState.PointCameraEnd;
+        float blendIn = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .46f, age));
+        float blendOut = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end - .34f, end, age));
+        return blendIn * (1f - blendOut);
+    }
+
+    // This layers a pose over the normal follow frame. There is no camera
+    // ownership or input lock to release if the objective disappears.
+    internal void ApplyDysonShot(Vector3 home, Vector3 core, Vector3 approach, float age, bool winning)
+    {
+        if (!isOwner || !isReady) return;
+        float weight = DysonShotWeight(age, winning);
+        if (weight <= 0f || !GameplayCamera) return;
+        EndVoidShot();
+        float impactOffset = 0f;
+        if (winning)
+        {
+            impactOffset = ImpactJuice.DysonImpactOffset(age - StarMatchState.CoreAbsorbed, out float hold);
+            age -= hold;
+        }
+
+        Vector3 bottom = winning ? new Vector3(0f, ColiseumVortex.CoreY, 0f) : home;
+        float tracking = Mathf.InverseLerp(0f, StarMatchState.CoreAbsorbed, age);
+        // Look down the radial lane from the far side of the flagship. From
+        // street level the skyscrapers can fill the entire 44-degree frame.
+        Vector3 radial = Vector3.ProjectOnPlane(core - home, Vector3.up).normalized;
+        if (radial.sqrMagnitude < .1f) radial = approach;
+        float distance = winning ? Mathf.Lerp(108f, 123f, tracking) : Mathf.Lerp(87f, 98f, tracking);
+        Vector3 eye = core + radial * distance;
+        eye.y = winning ? core.y + Mathf.Lerp(172f, 191f, tracking) :
+            Mathf.Max(core.y + Mathf.Lerp(36f, 26f, tracking), home.y + 70f);
+
+        float bottomPitch = DysonElevation(eye, bottom);
+        float corePitch = DysonElevation(eye, core + Vector3.up * 12f);
+        float homePitch = DysonElevation(eye, home);
+        float lowest = Mathf.Min(bottomPitch, Mathf.Min(corePitch, homePitch));
+        float highest = Mathf.Max(bottomPitch, Mathf.Max(corePitch, homePitch));
+        float pitch = Mathf.Lerp(lowest, highest, winning ? .5f : Mathf.Lerp(.43f, .58f, tracking));
+        pitch += impactOffset * Mathf.Deg2Rad;
+        Vector3 forward = -radial * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch);
+        float fov = winning ? 44f : 58f;
+        cam.SetPositionAndRotation(Vector3.Lerp(cam.position, eye, weight),
+            Quaternion.Slerp(cam.rotation, Quaternion.LookRotation(forward), weight));
+        GameplayCamera.fieldOfView = Mathf.Lerp(GameplayCamera.fieldOfView, fov, weight);
+    }
+
+    private static float DysonElevation(Vector3 eye, Vector3 point)
+    {
+        Vector3 delta = point - eye;
+        return Mathf.Atan2(delta.y, Mathf.Sqrt(delta.x * delta.x + delta.z * delta.z));
+    }
+
+    private void Update()
+    {
+        if (!isOwner || !isReady)
+            return;
+
+        if (VoidShotActive && (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Space)))
+        {
+            EndVoidShot();
+            return;
+        }
+
+        if (Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift))
+            SetCursorLocked(Cursor.lockState != CursorLockMode.Locked);
+        else if (Input.GetKeyDown(KeyCode.Escape) && Cursor.lockState == CursorLockMode.Locked)
+            SetCursorLocked(false);
+    }
+
+    private void SetCursorLocked(bool locked)
+    {
+        if (locked && !isOwner)
+            return;
+
+        Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.visible = !locked;
+        cursorLockedByThisCamera = locked;
     }
 
     private void MaintainOwnerView()
@@ -244,9 +387,25 @@ public class Cam : NetworkBehaviour
         if (cam.TryGetComponent<Camera>(out Camera unityCamera))
         {
             firstPersonFieldOfView = ControlLayoutSettings.LoadCameraFieldOfView();
-            unityCamera.fieldOfView = firstPersonFieldOfView;
+            unityCamera.fieldOfView = Mathf.Clamp(firstPersonFieldOfView + ImpactPunchFovOffset(),
+                42f, 110f);
         }
 
+        if (playerMovement != null && playerMovement.IsPracticeAutopilot &&
+            playerMovement.PracticeAutopilotAim.sqrMagnitude > 0.001f)
+        {
+            Vector3 aim = playerMovement.PracticeAutopilotAim.normalized;
+#if UNITY_EDITOR
+            float targetYaw = Mathf.Atan2(aim.x, aim.z) * Mathf.Rad2Deg;
+            float targetPitch = PracticeCapturePitch(aim);
+            yaw = StepPracticeCameraAngle(yaw, targetYaw, Time.deltaTime, 240f);
+            pitch = StepPracticeCameraAngle(pitch, targetPitch, Time.deltaTime, 140f);
+#else
+            yaw = Mathf.Atan2(aim.x, aim.z) * Mathf.Rad2Deg;
+            pitch = -Mathf.Asin(Mathf.Clamp(aim.y, -1f, 1f)) * Mathf.Rad2Deg;
+#endif
+            lookDelta = Vector2.zero;
+        }
         yaw += lookDelta.x * degreesPerPixel;
         pitch = Mathf.Clamp(
             pitch - lookDelta.y * degreesPerPixel,
@@ -265,18 +424,16 @@ public class Cam : NetworkBehaviour
         if (playerMovement != null)
             playerMovement.SetViewYaw(yaw);
 
-        Vector3 effectiveEyeOffset = firstPersonEyeOffset;
-        effectiveEyeOffset.y = Mathf.Max(effectiveEyeOffset.y, minimumFirstPersonEyeHeight);
-        effectiveEyeOffset *= PlayerMovement.CharacterScale;
         Vector3 desiredEyePosition = CalculateFirstPersonEyePosition(
             playerRoot.position,
             yaw,
-            effectiveEyeOffset);
+            ScaledEyeOffset);
         if (playerMovement != null && playerMovement.IsWallRunning)
             desiredEyePosition += playerMovement.WallRunNormal *
                 PlayerMovement.ScaleDistance(wallRunCameraWallOffset);
         Vector3 safeEyePosition = ResolveObstructionSafeEyePosition(desiredEyePosition);
-        Vector3 shakeOffset = DamageShakeOffset();
+        float recoil = Mathf.Clamp01((recoilUntil-Time.unscaledTime)/.16f);
+        Vector3 shakeOffset = DamageShakeOffset() + recoilAxis * (recoil * recoil);
         safeEyePosition += viewRotation * shakeOffset;
         if (shakeOffset.sqrMagnitude > 0f)
             viewRotation *= Quaternion.Euler(shakeOffset.y * 14f, shakeOffset.x * 12f, shakeOffset.x * -18f);
@@ -285,6 +442,22 @@ public class Cam : NetworkBehaviour
             camPivot.SetPositionAndRotation(safeEyePosition, viewRotation);
         cam.SetPositionAndRotation(safeEyePosition, viewRotation);
     }
+
+#if UNITY_EDITOR
+    public static float PracticeCapturePitch(Vector3 aim)
+    {
+        if (aim.sqrMagnitude < 0.001f) return 0f;
+        float pitch = -Mathf.Asin(Mathf.Clamp(aim.normalized.y, -1f, 1f)) * Mathf.Rad2Deg;
+        return Mathf.Clamp(pitch, -35f, 20f);
+    }
+
+    public static float StepPracticeCameraAngle(float current, float target, float deltaTime, float maxSpeed)
+    {
+        float delta = Mathf.DeltaAngle(current, target);
+        float step = delta * (1f - Mathf.Exp(-12f * deltaTime));
+        return current + Mathf.Clamp(step, -maxSpeed * deltaTime, maxSpeed * deltaTime);
+    }
+#endif
 
     public void RequestDamageShake()
     {
@@ -318,6 +491,39 @@ public class Cam : NetworkBehaviour
         StartScreenShake(0.24f, 0.075f);
     }
 
+    /// <summary>Quick local FOV punch used at the confirmed Slice impact.</summary>
+    public void RequestSliceImpactPunch(float degrees)
+    {
+        if (degrees > 0f)
+            RequestImpactFovPunch(-degrees);
+    }
+
+    internal void RequestImpactFovPunch(float degrees)
+    {
+        if (!isOwner || !isReady || Mathf.Approximately(degrees, 0f))
+            return;
+
+        impactPunchStartedAt = Time.unscaledTime;
+        impactPunchDuration = 0.16f;
+        impactPunchDegrees = Mathf.Clamp(degrees, -26f, 26f);
+    }
+
+    private float ImpactPunchFovOffset()
+    {
+        if (impactPunchDuration <= 0f)
+            return 0f;
+
+        float progress = (Time.unscaledTime - impactPunchStartedAt) / impactPunchDuration;
+        if (progress >= 1f)
+            return 0f;
+
+        // Hold the impact framing through hit-stop, then return to the selected FOV.
+        const float holdFraction = 0.625f;
+        float envelope = progress < holdFraction ? 1f :
+            1f - Mathf.SmoothStep(0f, 1f, (progress - holdFraction) / (1f - holdFraction));
+        return impactPunchDegrees * envelope;
+    }
+
     public void RequestBoundaryCollapseShake()
     {
         if (!isOwner || !SettingsMenu.ScreenShakeEnabled)
@@ -332,6 +538,19 @@ public class Cam : NetworkBehaviour
             return;
 
         StartScreenShake(HollowAbility.ChargeDuration + HollowAbility.BlastDuration, 0.132f);
+    }
+
+    /// <summary>
+    /// A short impact shake for ability feedback (hit-stop moments, attach and
+    /// release snaps, detonations). Same rules as every other shake: owner
+    /// only, respects the screen shake setting, never cuts off a stronger one.
+    /// </summary>
+    public void RequestImpactShake(float duration, float strength)
+    {
+        if (!isOwner || !SettingsMenu.ScreenShakeEnabled || duration <= 0f || strength <= 0f)
+            return;
+
+        StartScreenShake(Mathf.Min(duration, 1.5f), Mathf.Min(strength, 0.2f));
     }
 
     public void RequestVoidShake()
@@ -476,6 +695,9 @@ public class Cam : NetworkBehaviour
 
     private void DeactivateOwnerView()
     {
+        EndVoidShot();
+        if (cursorLockedByThisCamera)
+            SetCursorLocked(false);
         isReady = false;
         ownerViewWasUnexpectedlyDisabled = false;
         SetCameraComponentsEnabled(false);
@@ -544,6 +766,11 @@ public class Cam : NetworkBehaviour
     {
         if (isOwner && isReady)
             GetFirstPersonArm()?.ShowTeleport();
+    }
+
+    public void SetStarArms(bool carrying)
+    {
+        if (isOwner && isReady) GetFirstPersonArm()?.SetStarActive(carrying);
     }
 
     public void SetHollowArmsActive(bool active, Vector3 worldTarget)

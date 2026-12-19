@@ -65,6 +65,21 @@ public static class AbilityFeedback
     private static readonly CastRecord[] Records = new CastRecord[RecordCapacity];
     private static readonly Dictionary<int, float> LastSoundAt = new Dictionary<int, float>();
     private static int nextRecordIndex;
+    private const float HazardContactAttributionSeconds = 0.75f;
+    private static int recentHazardContactKind;
+    private static float recentHazardContactAt = float.NegativeInfinity;
+
+    public static void NoteBlackHoleContact()
+    {
+        recentHazardContactKind = 1;
+        recentHazardContactAt = Time.unscaledTime;
+    }
+
+    public static void NoteBlackCubeContact()
+    {
+        recentHazardContactKind = 2;
+        recentHazardContactAt = Time.unscaledTime;
+    }
 
     /// <summary>
     /// Abilities that already ship their own impact audio, played from the
@@ -72,6 +87,17 @@ public static class AbilityFeedback
     /// and sounds each slash through <see cref="SfxManager"/>, so adding a
     /// synthesised impact on top of that only doubles it up.
     /// </summary>
+    internal static void GravityWellDetonation(AudioSource emitter, AudioClip release, Vector3 center, float volume)
+    {
+        if (!emitter || !release) return;
+        emitter.transform.position = center;
+        emitter.pitch = 1f;
+        emitter.volume = volume;
+        emitter.PlayOneShot(release, .92f);
+        var bank = ColiseumAudio.Bank;
+        if (bank && bank.debrisScatter) emitter.PlayOneShot(bank.debrisScatter,.45f);
+    }
+
     private static bool HasAuthoredImpactAudio(AbilityId id) => id == AbilityId.Void;
 
     // Keep authored cast, throw, swing, and explosion clips, but do not layer
@@ -81,11 +107,12 @@ public static class AbilityFeedback
         id == AbilityId.Bullseye ||
         id == AbilityId.BlackThrow ||
         id == AbilityId.Charge ||
-        id == AbilityId.Slice;
+        id == AbilityId.Slice ||
+        id == AbilityId.Spider;
 
-    // These sustained impacts already carry prominent world effects.
+    // These abilities already carry their own prominent impact presentation.
     private static bool HasAuthoredImpactVisual(AbilityId id) =>
-        id == AbilityId.Hollow || id == AbilityId.Void;
+        id == AbilityId.Hollow || id == AbilityId.Void || id == AbilityId.Slice;
 
     /// <summary>
     /// Records that an ability was cast, which gives later damage something to
@@ -96,6 +123,24 @@ public static class AbilityFeedback
     public static void NoteCast(AbilityId id, bool byLocalPlayer, Vector3 position)
     {
         Store(id, byLocalPlayer, position, null, 0f, -1f);
+        if (byLocalPlayer && GameManager.I) GameManager.I.RecordLocalAbilityUse(id);
+        if (!ColiseumMap.Selected || !ImpactJuice.Enabled) return;
+        var profile = AbilityFeedbackCatalog.Get(id);
+        float weight = id switch
+        {
+            AbilityId.Void or AbilityId.Charge or AbilityId.Hollow => 1.6f,
+            AbilityId.AttractThrow or AbilityId.RepelThrow or AbilityId.BlackThrow => 1.35f,
+            AbilityId.Dash or AbilityId.Grapple => .7f,
+            _ => Mathf.Lerp(.7f,1.2f,profile.Prominence)
+        };
+        Vector3 heading = byLocalPlayer && Camera.main ? Camera.main.transform.forward : Vector3.up;
+        ImpactJuice.Sparks(position,heading,Color.white,profile.Accent,8,8*weight,26,.075f,.22f);
+        ImpactJuice.Streak(position,position+heading*weight*2,Color.white,profile.Accent,.13f,.12f);
+        if (byLocalPlayer)
+        {
+            Cam.FindLocalOwner()?.CastRecoil(heading,.065f*weight);
+            AbilitySfx.PlayWorldAccent(id,false,position,.16f*weight,.92f);
+        }
     }
 
     /// <summary>
@@ -147,6 +192,8 @@ public static class AbilityFeedback
         if (amount < 0.05f)
             return;
 
+        int recentHazard = victimIsLocalPlayer ? ConsumeRecentHazardContact() : 0;
+
         if (TryAttribute(!victimIsLocalPlayer, victimPosition, out CastRecord record))
         {
             Show(record.Id, victimIsLocalPlayer, amount, SourcePosition(record));
@@ -158,9 +205,25 @@ public static class AbilityFeedback
         // than dressing it up as an ability hit.
         if (victimIsLocalPlayer && TryClaimSound(-1, true))
         {
-            AbilitySfx.PlayUnattributedTaken();
+            if (recentHazard == 1)
+                AbilitySfx.PlayBlackHoleContact(true);
+            else if (recentHazard == 2)
+                AbilitySfx.PlayBlackCubeContact();
+            else
+                AbilitySfx.PlayUnattributedTaken();
             AbilityImpactVfx.PlayUnattributed(victimPosition);
         }
+    }
+
+    private static int ConsumeRecentHazardContact()
+    {
+        int kind = recentHazardContactKind;
+        if (Time.unscaledTime - recentHazardContactAt > HazardContactAttributionSeconds)
+            kind = 0;
+
+        recentHazardContactKind = 0;
+        recentHazardContactAt = float.NegativeInfinity;
+        return kind;
     }
 
     /// <summary>
@@ -189,6 +252,8 @@ public static class AbilityFeedback
     private static void Show(AbilityId id, bool victimIsLocalPlayer, float amount, Vector3 otherPosition)
     {
         AbilityFeedbackProfile profile = AbilityFeedbackCatalog.Get(id);
+        // Hit-stop and the victim's screen punch, presentation only.
+        ImpactJuice.OnConfirmedHit(id, victimIsLocalPlayer, amount, otherPosition);
         bool generatedImpactAudioDisabled = HasGeneratedImpactAudioDisabled(id);
         bool allowImpactVisual = !HasAuthoredImpactVisual(id) &&
             TryClaimSound((int)id, victimIsLocalPlayer);
@@ -199,6 +264,8 @@ public static class AbilityFeedback
         // (the RPC-triggered call that opens the panel reports 0 first), so
         // this only ever fires once per hit - exactly when it is knowable.
         bool bullseyeCenterHit = id == AbilityId.Bullseye && amount >= BullseyeCenterHitDamageThreshold;
+        if (id == AbilityId.BlackThrow && amount > 0f && allowImpactVisual)
+            AbilitySfx.PlayBlackHoleContact(victimIsLocalPlayer);
         // Bullseye's first call has no damage amount. Wait for health to
         // distinguish a ring hit from its already elaborate center impact.
         if (id == AbilityId.Bullseye)
@@ -276,7 +343,10 @@ public static class AbilityFeedback
         for (int index = 0; index < Records.Length; index++)
         {
             CastRecord record = Records[index];
-            if (record.ExpiresAt <= now || record.ByLocalPlayer != castByLocalPlayer)
+            // Grapple only moves the caster or its anchor. A recent grapple
+            // must never turn unrelated health loss into a grapple damage popup.
+            if (record.Id == AbilityId.Grapple ||
+                record.ExpiresAt <= now || record.ByLocalPlayer != castByLocalPlayer)
                 continue;
 
             if (record.Radius > 0f)
@@ -345,6 +415,9 @@ public static class AbilityFeedback
             Records[index] = default;
         nextRecordIndex = 0;
         LastSoundAt.Clear();
+        recentHazardContactKind = 0;
+        recentHazardContactAt = float.NegativeInfinity;
         AbilityImpactVfx.Reset();
+        ImpactJuice.Reset();
     }
 }

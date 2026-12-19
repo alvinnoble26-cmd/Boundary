@@ -7,9 +7,9 @@ using UnityEditor.Build.Reporting;
 
 public static class ReleaseBuilder
 {
-    private const string MarketingVersion = "1.15";
-    private const string BuildNumber = "24";
-    private const string ReleaseFolder = "Builds/Release-1.15-24";
+    private const string MarketingVersion = "1.17";
+    private const string BuildNumber = "26";
+    private const string ReleaseFolder = "Builds/Release-1.17-26";
 
     public static void BuildLinuxServer()
     {
@@ -37,6 +37,7 @@ public static class ReleaseBuilder
             locationPathName = output,
             target = target,
             subtarget = (int)subtarget,
+            extraScriptingDefines = new[] { "BOUNDARY_ALIEN_METROPOLIS" },
             options = BuildOptions.CleanBuildCache
         });
 

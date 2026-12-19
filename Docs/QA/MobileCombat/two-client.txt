@@ -1,0 +1,5 @@
+Player logs in /var/folders/j5/z2wc8g6j2fn0zpgrkk2zgyh40000gn/T/metro-loopback-dbtvnbxs
+Both processes confirmed epoch=175 pillar=1
+[Metro smoke] PASS host epoch=175 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+[Metro smoke] PASS guest epoch=175 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+PASS Both peers observed the same pillar owner, round epoch and influence awards.

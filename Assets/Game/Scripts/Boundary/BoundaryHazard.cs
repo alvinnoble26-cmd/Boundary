@@ -875,6 +875,8 @@ public sealed class BoundaryHazard : NetworkBehaviour
         if (collision == null)
             return;
 
+        NoteLocalArenaMassContact(collision.collider);
+
         if (isServer && arenaMass.value &&
             (kind.value == BoundaryHazardKind.ArenaBlackHole || kind.value == BoundaryHazardKind.Cube))
         {
@@ -888,6 +890,20 @@ public sealed class BoundaryHazard : NetworkBehaviour
         PlayerMovement movement = collision.collider.GetComponentInParent<PlayerMovement>();
         if (movement == null)
             return;
+
+        // City disaster damage and impulses originate once on the dedicated server.
+        if (BoundarySkyline.Enabled && !arenaMass.value &&
+            (kind.value == BoundaryHazardKind.OrbitalDebris || kind.value == BoundaryHazardKind.Cube))
+        {
+            var match = BoundaryMatchController.Instance;
+            if (!isServer || match == null || match.CityAct != 2 || match.PhaseBreakFrozen) return;
+            var player = movement.GetComponent<BoundaryPlayerState>();
+            if (player == null || !player.ServerTryApplyCityHit(null, 7f, movement.transform.position - transform.position)) return;
+            Vector3 away = movement.transform.position - transform.position;
+            away.y = Mathf.Max(0.75f, away.y);
+            player.ServerPushOwner(away.normalized * cubeImpact);
+            return;
+        }
 
         if (isServer && (kind.value == BoundaryHazardKind.ArenaBlackHole ||
                          kind.value == BoundaryHazardKind.Cube))
@@ -939,13 +955,33 @@ public sealed class BoundaryHazard : NetworkBehaviour
 
     private void OnCollisionStay(Collision collision)
     {
-        if (!isServer || collision == null ||
+        if (collision == null)
+            return;
+
+        if (BoundarySkyline.Enabled && !arenaMass.value && kind.value == BoundaryHazardKind.Cube) return;
+        NoteLocalArenaMassContact(collision.collider);
+        if (!isServer ||
             (kind.value != BoundaryHazardKind.ArenaBlackHole && kind.value != BoundaryHazardKind.Cube))
             return;
 
         BoundaryPlayerState state = collision.collider.GetComponentInParent<BoundaryPlayerState>();
         if (state != null)
             state.ServerRegisterBlackHoleContact(gameObject.GetInstanceID());
+    }
+
+    private void NoteLocalArenaMassContact(Collider other)
+    {
+        if (Application.isBatchMode || !arenaMass.value || other == null)
+            return;
+
+        PlayerMovement movement = other.GetComponentInParent<PlayerMovement>();
+        if (movement == null || !movement.isOwner)
+            return;
+
+        if (kind.value == BoundaryHazardKind.ArenaBlackHole)
+            AbilityFeedback.NoteBlackHoleContact();
+        else if (kind.value == BoundaryHazardKind.Cube)
+            AbilityFeedback.NoteBlackCubeContact();
     }
 
     private void OnTriggerEnter(Collider other)

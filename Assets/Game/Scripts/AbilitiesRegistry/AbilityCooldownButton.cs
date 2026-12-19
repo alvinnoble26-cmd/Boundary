@@ -4,10 +4,12 @@ using UnityEngine.UI;
 [DisallowMultipleComponent]
 public class AbilityCooldownButton : MonoBehaviour
 {
-    private static readonly Color ReadyColor = Color.white;
+    internal static readonly Color ColiseumButtonColor = new Color(0.035f, 0.085f, 0.12f, 0.94f);
+    private Color ReadyColor => ColiseumMap.Selected ? ColiseumButtonColor : Color.white;
     private static readonly Color CooldownColor = new Color(0.28f, 0.28f, 0.28f, 1f);
 
     private Button button;
+    private ColiseumTouchArc sector;
     private Image baseImage;
     private Image cooldownFill;
     private Image readinessGlow;
@@ -41,8 +43,23 @@ public class AbilityCooldownButton : MonoBehaviour
     {
         readinessHighlighted = highlighted;
         if (readinessGlow != null)
-            readinessGlow.enabled = highlighted;
+            readinessGlow.enabled = highlighted && !sector;
+        if (sector && !highlighted)
+            sector.color = ColiseumTouchArc.DefaultColor;
     }
+
+    public void SetChargeFraction(float fraction)
+    {
+        if (baseImage == null || cooldownFill == null || coolingDown) return;
+        fraction = Mathf.Clamp01(fraction);
+        SyncFillAppearance();
+        baseImage.color = fraction >= 1f ? ReadyColor : CooldownColor;
+        cooldownFill.color = new Color(0.82f, 0.52f, 1f);
+        cooldownFill.fillAmount = fraction;
+        SetRecovery(fraction > 0f && fraction < 1f ? fraction : -1f);
+    }
+
+    internal void AdvanceRecovery(float extra) { if (coolingDown) cooldownStart -= extra; }
 
     public void BeginCooldown(float duration)
     {
@@ -61,9 +78,9 @@ public class AbilityCooldownButton : MonoBehaviour
         coolingDown = true;
 
         baseImage.color = CooldownColor;
-        cooldownFill.color = ReadyColor;
+        cooldownFill.color = ColiseumMap.Selected ? new Color(0.10f, 0.49f, 0.58f) : ReadyColor;
         cooldownFill.fillAmount = 0f;
-        cooldownFill.enabled = true;
+        SetRecovery(0f);
     }
 
     private void Update()
@@ -72,18 +89,25 @@ public class AbilityCooldownButton : MonoBehaviour
         {
             float elapsed = Time.time - cooldownStart;
             float progress = Mathf.Clamp01(elapsed / cooldownDuration);
-            cooldownFill.fillAmount = progress;
+            SetRecovery(progress);
 
             if (progress >= 1f)
                 ShowReadyState();
         }
 
-        if (readinessHighlighted && readinessGlow != null)
+        if (!readinessHighlighted)
+            return;
+
+        float wave = Mathf.Sin(Time.unscaledTime * 9f);
+        if (sector)
         {
-            float pulse = 0.86f + Mathf.Sin(Time.unscaledTime * 9f) * 0.14f;
-            readinessGlow.color = new Color(0.92f, 0.38f, 1f, pulse);
-            readinessGlow.rectTransform.localScale = Vector3.one *
-                (1.4f + Mathf.Sin(Time.unscaledTime * 9f) * 0.14f);
+            sector.color = Color.Lerp(ColiseumTouchArc.DefaultColor, new Color(.44f, .13f, .62f, .92f),
+                .7f + wave * .25f);
+        }
+        else if (readinessGlow != null)
+        {
+            readinessGlow.color = new Color(0.92f, 0.38f, 1f, .86f + wave * .14f);
+            readinessGlow.rectTransform.localScale = Vector3.one * (1.4f + wave * .14f);
         }
     }
 
@@ -153,6 +177,14 @@ public class AbilityCooldownButton : MonoBehaviour
         cooldownFill.preserveAspect = baseImage.preserveAspect;
     }
 
+    private void SetRecovery(float amount)
+    {
+        if (!sector && ColiseumMap.Selected) sector=GetComponentInChildren<ColiseumTouchArc>(true);
+        if(sector) sector.SetRecovery(-1,amount);
+        cooldownFill.enabled=!sector && amount>=0;
+        cooldownFill.fillAmount=Mathf.Max(0,amount);
+    }
+
     private void ShowReadyState()
     {
         coolingDown = false;
@@ -163,7 +195,7 @@ public class AbilityCooldownButton : MonoBehaviour
         if (cooldownFill != null)
         {
             cooldownFill.fillAmount = 0f;
-            cooldownFill.enabled = false;
+            SetRecovery(-1f);
         }
     }
 }

@@ -50,7 +50,8 @@ public sealed class BoundaryRuntimeBootstrap : MonoBehaviour
         if (scene.name != "Game")
             return;
 
-        AlignSpawnPointsToGround(scene);
+        if (BoundarySkyline.Enabled)
+            BoundarySkyline.Install(scene);
 
         BoundaryHUD existingHud = FindFirstObjectByType<BoundaryHUD>();
         if (!Application.isBatchMode && existingHud == null)
@@ -67,37 +68,6 @@ public sealed class BoundaryRuntimeBootstrap : MonoBehaviour
         if (spawnRoutine != null)
             StopCoroutine(spawnRoutine);
         spawnRoutine = StartCoroutine(SpawnDirectorWhenReady(scene));
-    }
-
-    private static void AlignSpawnPointsToGround(Scene scene)
-    {
-        GameObject[] spawnPoints = GameObject.FindGameObjectsWithTag("SpawnPoint");
-        foreach (GameObject spawnPoint in spawnPoints)
-        {
-            if (spawnPoint == null || spawnPoint.scene != scene)
-                continue;
-
-            Vector3 origin = spawnPoint.transform.position + Vector3.up * 200f;
-            RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 400f,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            float nearestDistance = float.PositiveInfinity;
-            RaycastHit groundHit = default;
-            foreach (RaycastHit hit in hits)
-            {
-                if (hit.collider == null || hit.normal.y < 0.55f || hit.distance >= nearestDistance)
-                    continue;
-
-                nearestDistance = hit.distance;
-                groundHit = hit;
-            }
-
-            if (nearestDistance < float.PositiveInfinity)
-            {
-                Vector3 position = spawnPoint.transform.position;
-                position.y = groundHit.point.y + PlayerMovement.StandingCenterHeight;
-                spawnPoint.transform.position = position;
-            }
-        }
     }
 
     private IEnumerator SpawnDirectorWhenReady(Scene gameScene)
@@ -133,7 +103,7 @@ public sealed class BoundaryRuntimeBootstrap : MonoBehaviour
             yield break;
         }
 
-        Vector3 singularityPosition = ResolveSingularityPosition(gameScene);
+        Vector3 singularityPosition = BoundarySkyline.Enabled ? Vector3.up * BoundarySkyline.HorizonY : ResolveSingularityPosition(gameScene);
         GameObject director = Instantiate(prefab, singularityPosition, Quaternion.identity);
         SceneManager.MoveGameObjectToScene(director, gameScene);
         NetworkIdentity.Spawn(director, prefab, network);

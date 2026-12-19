@@ -34,8 +34,34 @@ public static class AbilitySfx
 
     private static readonly Dictionary<int, AudioClip> Clips = new Dictionary<int, AudioClip>();
     private static AudioSource localSource;
+    private static AudioClip bullseyeDragonHitClip;
+    private static AudioClip blackHoleContactClip;
+    private static AudioClip blackCubeContactClip;
     private static AudioClip dragonRoarDealtClip;
     private static AudioClip dragonRoarTakenClip;
+
+    public static void SetBullseyeDragonHitClip(AudioClip clip)
+    {
+        if (clip != null)
+            bullseyeDragonHitClip = clip;
+    }
+
+    public static void SetBlackHoleContactClip(AudioClip clip)
+    {
+        if (clip != null)
+            blackHoleContactClip = clip;
+    }
+
+    public static void SetBlackCubeContactClip(AudioClip clip)
+    {
+        if (clip != null)
+            blackCubeContactClip = clip;
+    }
+
+    public static void PlayBlackHoleContact(bool victimIsLocalPlayer) =>
+        PlayLocalClip(blackHoleContactClip, victimIsLocalPlayer ? TakenVolume : DealtVolume);
+
+    public static void PlayBlackCubeContact() => PlayLocalClip(blackCubeContactClip, TakenVolume);
 
     public static void PlayDealt(AbilityId id) => PlayLocal(id, Role.Dealt, DealtVolume);
 
@@ -54,12 +80,13 @@ public static class AbilitySfx
         if (IsSilentBuild())
             return;
 
-        if (dragonRoarDealtClip == null)
+        if (bullseyeDragonHitClip == null && dragonRoarDealtClip == null)
             dragonRoarDealtClip = SynthesiseDragonRoar(false);
 
         EnsureLocalSource();
         if (localSource != null)
-            localSource.PlayOneShot(dragonRoarDealtClip, 0.55f);
+            localSource.PlayOneShot(bullseyeDragonHitClip != null ? bullseyeDragonHitClip : dragonRoarDealtClip,
+                0.55f);
     }
 
     /// <summary>The victim's half of <see cref="PlayBullseyeCenterDealt"/> - lower and closer.</summary>
@@ -68,12 +95,47 @@ public static class AbilitySfx
         if (IsSilentBuild())
             return;
 
-        if (dragonRoarTakenClip == null)
+        if (bullseyeDragonHitClip == null && dragonRoarTakenClip == null)
             dragonRoarTakenClip = SynthesiseDragonRoar(true);
 
         EnsureLocalSource();
         if (localSource != null)
-            localSource.PlayOneShot(dragonRoarTakenClip, 0.70f);
+            localSource.PlayOneShot(bullseyeDragonHitClip != null ? bullseyeDragonHitClip : dragonRoarTakenClip,
+                0.70f);
+    }
+
+    /// <summary>
+    /// A positional accent built from an ability's own synthesised voice:
+    /// <paramref name="heavy"/> uses the deeper "taken" render (a boom), light
+    /// uses the crisper "dealt" render (a whoosh/snap). Pitch shifts it further.
+    /// Used for cast and impact moments that every nearby player should hear,
+    /// such as Teleport's arrival or Charge's final detonation.
+    /// </summary>
+    public static void PlayWorldAccent(AbilityId id, bool heavy, Vector3 position, float volume,
+        float pitch = 1f)
+    {
+        if (IsSilentBuild())
+            return;
+
+        AudioClip clip = GetClip(AbilityFeedbackCatalog.Get(id), (int)id,
+            heavy ? Role.Taken : Role.Dealt);
+        if (clip == null)
+            return;
+
+        GameObject emitter = new GameObject("Ability Accent SFX", typeof(AudioSource));
+        emitter.transform.position = position;
+        AudioSource source = emitter.GetComponent<AudioSource>();
+        source.playOnAwake = false;
+        source.spatialBlend = 1f;
+        source.rolloffMode = AudioRolloffMode.Logarithmic;
+        source.minDistance = 3f;
+        source.maxDistance = 90f;
+        source.dopplerLevel = 0f;
+        source.pitch = Mathf.Clamp(pitch, 0.4f, 2.5f);
+        source.volume = Mathf.Clamp01(volume);
+        source.clip = clip;
+        source.Play();
+        Object.Destroy(emitter, clip.length / source.pitch + 0.1f);
     }
 
     /// <summary>Unattributed damage still deserves a thud, just a neutral one.</summary>
@@ -82,6 +144,16 @@ public static class AbilitySfx
 
     private static void PlayLocal(AbilityId id, Role role, float volume) =>
         PlayLocalProfile(AbilityFeedbackCatalog.Get(id), (int)id, role, volume);
+
+    private static void PlayLocalClip(AudioClip clip, float volume)
+    {
+        if (IsSilentBuild() || clip == null)
+            return;
+
+        EnsureLocalSource();
+        if (localSource != null)
+            localSource.PlayOneShot(clip, volume);
+    }
 
     private static void PlayLocalProfile(AbilityFeedbackProfile profile, int key, Role role, float volume)
     {

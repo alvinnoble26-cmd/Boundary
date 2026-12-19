@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results source="mobile-brawler2.xml" executed="1" passed="1">
+  <test-case fullname="ColiseumPlayModeTests.AutonomousOverthrowAndRematch" result="Passed" duration="176.493211" start-time="2026-12-05 21:40:17Z" end-time="2026-12-05 21:43:13Z" />
+</test-results>

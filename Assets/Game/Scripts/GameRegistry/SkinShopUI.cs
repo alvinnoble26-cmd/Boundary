@@ -17,15 +17,17 @@ public sealed class SkinShopUI : MonoBehaviour
     public static Color PanelColor => NavyPanel;
 
     private readonly List<GameObject> cards = new List<GameObject>();
-    private readonly string[] skinIds = { "beard", "turtle", "sun_ducker" };
+    private readonly string[] skinIds = { "beard", "turtle", "sun_ducker", "stripes" };
     private GameObject panel;
     private TMP_Text beardState;
     private TMP_Text turtleState;
     private TMP_Text sunState;
+    private TMP_Text stripesState;
     private TMP_Text pageLabel;
     private Button beardButton;
     private Button turtleButton;
     private Button sunButton;
+    private Button stripesButton;
     private int currentPage;
     private Coroutine pageAnimation;
     private Font font;
@@ -140,6 +142,8 @@ public sealed class SkinShopUI : MonoBehaviour
         beardButton = MakeSkinCard("BeardCard", "BEARD", "beard", out beardState);
         turtleButton = MakeSkinCard("TurtleCard", "TURTLE", "turtle", out turtleState);
         sunButton = MakeSkinCard("SunDuckerCard", "SUN DUCKER", "sun_ducker", out sunState);
+        stripesButton = MakeSkinCard("StripesCard", "STRIPES", "stripes", out stripesState);
+        stripesButton.onClick.AddListener(StripesClicked);
         beardButton.onClick.AddListener(() => Equip("beard"));
         turtleButton.onClick.AddListener(TurtleClicked);
         sunButton.onClick.AddListener(SunClicked);
@@ -325,6 +329,20 @@ public sealed class SkinShopUI : MonoBehaviour
         else SkinPurchaseManager.I?.PurchaseSunDucker();
     }
 
+    private void StripesClicked()
+    {
+#if UNITY_EDITOR
+        if (FirebaseManager.I != null && !FirebaseManager.I.OwnsStripes)
+        {
+            FirebaseManager.I.PreviewStripesInEditor();
+            Refresh();
+            return;
+        }
+#endif
+        if (FirebaseManager.I != null && FirebaseManager.I.OwnsStripes) Equip("stripes");
+        else SkinPurchaseManager.I?.PurchaseStripes();
+    }
+
     private void Refresh()
     {
         if (beardState == null) return;
@@ -343,6 +361,12 @@ public sealed class SkinShopUI : MonoBehaviour
         sunState.text = sunOwned
             ? (selected == "sun_ducker" ? "EQUIPPED" : "OWNED")
             : (!string.IsNullOrEmpty(sunPurchaseStatus) ? sunPurchaseStatus : purchases?.SunDuckerDisplayPrice ?? "$4.99");
+        bool stripesOwned = firebase != null && firebase.OwnsStripes;
+        string stripesStatus = purchases?.StatusForProduct(SkinPurchaseManager.StripesProductId);
+        stripesState.text = stripesOwned
+            ? (selected == "stripes" ? "EQUIPPED" : "OWNED")
+            : (!string.IsNullOrEmpty(stripesStatus) ? stripesStatus : purchases?.StripesDisplayPrice ?? "$19.99");
+        stripesButton.interactable = !stripesOwned || selected != "stripes";
         beardButton.interactable = selected != "beard";
         turtleButton.interactable = !turtleOwned || selected != "turtle";
         sunButton.interactable = !sunOwned || selected != "sun_ducker";

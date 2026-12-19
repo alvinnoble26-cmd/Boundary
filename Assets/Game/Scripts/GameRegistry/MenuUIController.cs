@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
@@ -16,6 +17,8 @@ public class MenuUIController : MonoBehaviour
     [Header("Win Screen UI")]
     [SerializeField] private TMP_Text winReasonText;
 
+    private TMP_Text winRematchText;
+    private TMP_Text loseRematchText;
     private bool leavingResultScreen;
 
     private void Start()
@@ -88,49 +91,97 @@ public class MenuUIController : MonoBehaviour
             winPanel.SetActive(false);
     }
 
-    private void ShowWin(string reason)
+    private void ShowWin(string reason) => ShowResult(true, reason);
+
+    private void ShowLose(string reason) => ShowResult(false, reason);
+
+    private void ShowResult(bool won, string reason)
     {
         leavingResultScreen = false;
-        if (mainMenuPanel != null)
-            mainMenuPanel.SetActive(false);
+        if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
+        if (serverSelectorPanel != null) serverSelectorPanel.SetActive(false);
+        if (winPanel != null) winPanel.SetActive(won);
+        if (losePanel != null) losePanel.SetActive(!won);
 
-        if (serverSelectorPanel != null)
-            serverSelectorPanel.SetActive(false);
-
-        if (losePanel != null)
-            losePanel.SetActive(false);
-
-        if (winPanel != null)
-            winPanel.SetActive(true);
-
-        if (winReasonText != null)
-            winReasonText.text = string.IsNullOrEmpty(reason)
-                ? "You won!"
-                : reason;
+        EnsureResultLabels();
+        TMP_Text cause = won ? winReasonText : loseReasonText;
+        string detail = reason?.Trim() ?? string.Empty;
+        string heading = detail.TrimEnd('!', '.', ' ');
+        if (heading.Equals(won ? "You won" : "You lost", System.StringComparison.OrdinalIgnoreCase) ||
+            heading.Equals("Game over", System.StringComparison.OrdinalIgnoreCase))
+            detail = string.Empty;
+        SetResultText(cause, FormatResultDetail(detail, won));
+        ShowRematchStatus(GameManager.I != null ? GameManager.I.RematchStatus : string.Empty);
     }
 
-    private void ShowLose(string reason)
+    private static string FormatResultDetail(string detail, bool won)
     {
-        leavingResultScreen = false;
-        if (mainMenuPanel != null)
-            mainMenuPanel.SetActive(false);
+        // The existing result message carries the final score on every client.
+        var score = Regex.Match(detail, @"^Dyson ignition \(Cyan ([0-9]+), Orange ([0-9]+)\)$");
+        if (!score.Success || !int.TryParse(score.Groups[1].Value, out int cyan) ||
+            !int.TryParse(score.Groups[2].Value, out int orange))
+            return detail;
 
-        // The server/multiplayer selector is a sibling of the main menu in
-        // Menu.unity. Explicitly close it when a match ends so returning from
-        // the loss screen cannot reveal two menu stacks at once.
-        if (serverSelectorPanel != null)
-            serverSelectorPanel.SetActive(false);
+        int winner = Mathf.Max(cyan, orange);
+        int runnerUp = Mathf.Min(cyan, orange);
+        return won ? $"Me: {winner}\nRival: {runnerUp}" : $"Me: {runnerUp}\nRival: {winner}";
+    }
 
-        if (winPanel != null)
-            winPanel.SetActive(false);
+    // The shipped Menu can have the card and headings but no serialized reason labels.
+    // The menu authoring action also uses this layout, so both paths share the same slots.
+    public void EnsureResultLabels()
+    {
+        EnsureResultLabels(winPanel, ref winReasonText, ref winRematchText);
+        EnsureResultLabels(losePanel, ref loseReasonText, ref loseRematchText);
+    }
 
-        if (losePanel != null)
-            losePanel.SetActive(true);
+    private static void EnsureResultLabels(GameObject panel, ref TMP_Text reason, ref TMP_Text status)
+    {
+        if (panel == null) return;
+        Transform card = panel.transform.Find("ResultCard") ?? panel.transform;
+        if (reason == null)
+            reason = card.Find("ResultReason")?.GetComponent<TMP_Text>() ??
+                panel.transform.Find("ResultReason")?.GetComponent<TMP_Text>();
+        if (status == null)
+            status = card.Find("RematchStatus")?.GetComponent<TMP_Text>();
+        ConfigureResultLine(ref reason, card, "ResultReason", false);
+        ConfigureResultLine(ref status, card, "RematchStatus", true);
+    }
 
-        if (loseReasonText != null)
-            loseReasonText.text = string.IsNullOrEmpty(reason)
-                ? "You lost!"
-                : reason;
+    private static void ConfigureResultLine(ref TMP_Text label, Transform card, string name, bool status)
+    {
+        if (label == null)
+        {
+            var line = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+            line.layer = card.gameObject.layer;
+            line.transform.SetParent(card, false);
+            label = line.GetComponent<TMP_Text>();
+            label.text = string.Empty;
+        }
+
+        UITheme theme = UIStyle.Theme;
+        float size = status ? (theme != null ? theme.captionSize : 24f) : (theme != null ? theme.bodySize : 32f);
+        Color color = theme != null ? (status ? theme.muted : theme.text) : Color.white;
+        UIStyle.ApplyText(label, size, color);
+        if (Application.isPlaying) EZRestyle.SetupText(label, false);
+        label.alignment = TextAlignmentOptions.Center;
+        label.textWrappingMode = TextWrappingModes.Normal;
+        label.enableAutoSizing = true;
+        label.fontSizeMax = size;
+        label.fontSizeMin = Mathf.Min(20f, size);
+        label.richText = false;
+        label.raycastTarget = false;
+        RectTransform rect = label.rectTransform;
+        rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one * 0.5f;
+        rect.anchoredPosition = new Vector2(0f, status ? -84f : -10f);
+        rect.sizeDelta = new Vector2(760f, status ? 56f : 72f);
+    }
+
+    private static void SetResultText(TMP_Text label, string value)
+    {
+        if (label == null) return;
+        label.text = value ?? string.Empty;
+        label.gameObject.SetActive(!string.IsNullOrWhiteSpace(value));
     }
 
     public void ContinueToMainMenu()
@@ -139,10 +190,10 @@ public class MenuUIController : MonoBehaviour
         leavingResultScreen = true;
         HideResultPanel(losePanel);
         HideResultPanel(winPanel);
-        bool wasCpu = GameManager.I != null && GameManager.I.LastMatchWasCpu;
+        bool wasPractice = GameManager.I != null && (GameManager.I.LastMatchWasCpu || GameManager.I.LastMatchWasPlayground);
         if (GameManager.I != null)
             GameManager.I.ClearLastResult();
-        if (wasCpu)
+        if (wasPractice)
         {
             ShowServerSelector();
             PracticeModePanel.Show(serverSelectorPanel);
@@ -176,13 +227,9 @@ public class MenuUIController : MonoBehaviour
 
     private void ShowRematchStatus(string message)
     {
-        if (string.IsNullOrEmpty(message))
-            return;
-
-        if (winPanel != null && winPanel.activeSelf && winReasonText != null)
-            winReasonText.text = message;
-
-        if (losePanel != null && losePanel.activeSelf && loseReasonText != null)
-            loseReasonText.text = message;
+        if (winPanel != null && winPanel.activeSelf)
+            SetResultText(winRematchText, message);
+        if (losePanel != null && losePanel.activeSelf)
+            SetResultText(loseRematchText, message);
     }
 }

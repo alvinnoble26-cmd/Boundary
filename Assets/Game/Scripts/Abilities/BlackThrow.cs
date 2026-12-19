@@ -9,7 +9,8 @@ public class BlackThrow : MonoBehaviour, IAbility
     public const float DefaultThrowForce = 20f;
 
     public AbilityId Id => AbilityId.BlackThrow;
-    public float CooldownDuration => throwCooldown;
+    public const float ColiseumCooldown = 5f;
+    public float CooldownDuration => ColiseumMap.Selected ? ColiseumCooldown : throwCooldown;
 
     [Header("References")]
     [SerializeField] private Transform aimTransform;      
@@ -24,12 +25,17 @@ public class BlackThrow : MonoBehaviour, IAbility
     [SerializeField] private float throwForce = DefaultThrowForce;
     [SerializeField] private float throwUpwardForce = 5f; 
 
+    private int initialThrows;
+    internal int Charges => totalThrows;
+    private void Awake() => initialThrows = totalThrows;
+    internal void ResetColiseumCharges() { totalThrows = initialThrows; readyToThrow = true; }
+
     private bool readyToThrow = true;
 
     public void Activate()
     {
         if (!readyToThrow) return;
-        if (totalThrows <= 0) return;
+        if (!ColiseumMap.Selected && totalThrows <= 0) return;
         if (aimTransform == null || attackPoint == null || objectToThrow == null)
         {
             Debug.LogWarning("BlackThrow missing refs (aimTransform/attackPoint/objectToThrow).");
@@ -48,7 +54,7 @@ public class BlackThrow : MonoBehaviour, IAbility
 
     public void ActivateFromNetwork(Vector3 spawnPosition, Vector3 direction)
     {
-        if (!readyToThrow || totalThrows <= 0 || objectToThrow == null)
+        if ((!ColiseumMap.Selected && (!readyToThrow || totalThrows <= 0)) || objectToThrow == null)
             return;
 
         Throw(spawnPosition, direction);
@@ -91,17 +97,17 @@ public class BlackThrow : MonoBehaviour, IAbility
             return;
         }
 
-        Vector3 forceToAdd = direction * EffectiveThrowForce(throwForce) +
-            Vector3.up * throwUpwardForce;
+        Vector3 forceToAdd = ProjectileLaunchUtility.LaunchForce(direction,
+            EffectiveThrowForce(throwForce), throwUpwardForce, BoundarySkyline.Enabled);
 
         // Optional: inherit player velocity so throws feel consistent while moving
         // projectileRb.linearVelocity = GetComponentInParent<Rigidbody>()?.linearVelocity ?? Vector3.zero;
 
         projectileRb.AddForce(forceToAdd, ForceMode.Impulse);
 
-        totalThrows--;
+        if (!ColiseumMap.Selected) totalThrows--;
 
-        Invoke(nameof(ResetThrow), throwCooldown);
+        Invoke(nameof(ResetThrow), BoundarySkyline.Enabled ? PlayerAbilities.MovementCooldown(this,CooldownDuration) : CooldownDuration);
     }
 
     private void ResetThrow()

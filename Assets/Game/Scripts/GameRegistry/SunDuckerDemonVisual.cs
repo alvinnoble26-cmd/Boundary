@@ -430,18 +430,8 @@ public static class SunDuckerDemonVisual
     private static Material Material(string name, Color color, float smoothness,
         float metallic, bool emission = false)
     {
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-        if (shader == null) shader = Shader.Find("Standard");
-        Material material = new Material(shader) { name = name, color = color };
-        if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
-        if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", smoothness);
-        if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", metallic);
-        if (emission && material.HasProperty("_EmissionColor"))
-        {
-            material.EnableKeyword("_EMISSION");
-            material.SetColor("_EmissionColor", color * 1.4f);
-        }
-        return material;
+        return SkinAssetCatalog.CreateRuntimeColorMaterial(name, color, smoothness,
+            metallic, emission);
     }
 
     private static void DisableOldPart(Transform root, string name)

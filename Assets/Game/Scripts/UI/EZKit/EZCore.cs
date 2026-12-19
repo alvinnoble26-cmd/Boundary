@@ -625,6 +625,7 @@ public sealed class EZRunner : MonoBehaviour
 {
     public static Canvas Main;
     Canvas canvas;
+    bool revealCanvas;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Init()
@@ -648,6 +649,9 @@ public sealed class EZRunner : MonoBehaviour
         var go = new GameObject("EZ Kit");
         var runner = go.AddComponent<EZRunner>();
         runner.canvas = found;
+        // Keep the serialized menu hidden while its Start handlers and styling run.
+        runner.revealCanvas = found.enabled;
+        found.enabled = false;
         Main = found;
     }
 
@@ -662,6 +666,7 @@ public sealed class EZRunner : MonoBehaviour
         EZCleanup.Run(canvas);
         EZBackdrop.Create(canvas);
         Maintain();
+        canvas.enabled = revealCanvas;
         yield return null;
         EZCleanup.Dump(canvas);
 

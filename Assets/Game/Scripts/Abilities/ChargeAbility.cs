@@ -7,7 +7,7 @@ using UnityEngine.VFX;
 public sealed class ChargeAbility : MonoBehaviour, IAbility
 {
     public const float CooldownSeconds = 7f;
-    public const float ChargeSeconds = 0.35f;
+    public const float ChargeSeconds = 0.2f;
     public const float FirstTickDelay = 2f;
     public const float SecondTickDelay = 2f;
     public const float ExplosionRadius = 15f;
@@ -150,6 +150,15 @@ public sealed class ChargeBallPresentation : MonoBehaviour
             Object.Destroy(state.root);
     }
 
+    public void Redirect(int id, Vector3 position, Vector3 directionAndSpeed)
+    {
+        if (!balls.TryGetValue(id,out var ball) || ball.root == null) return;
+        ball.root.transform.position = position;
+        ball.direction = directionAndSpeed;
+    }
+
+    public void Dissipate(int id) => RemoveBall(id);
+
     public void FirstTick(int id, Vector3 position, float elapsed = 0f)
     {
         if (!balls.TryGetValue(id, out BallState state) || state.root == null)
@@ -159,6 +168,7 @@ public sealed class ChargeBallPresentation : MonoBehaviour
         PlayClip(firstTickClip, position, 0.9f);
         StartCoroutine(ExplosionPulse(position, false));
         SpawnExpandingPlexus(position, false);
+        PlayDetonationJuice(position, false);
         StartCoroutine(AnimateUnstable(state, Mathf.Max(0f, elapsed)));
     }
 
@@ -175,6 +185,7 @@ public sealed class ChargeBallPresentation : MonoBehaviour
         PlayClip(secondTickClip, position, 1f);
         StartCoroutine(ExplosionPulse(position, true));
         SpawnExpandingPlexus(position, true);
+        PlayDetonationJuice(position, true);
         balls.Remove(id);
         Object.Destroy(state.root, 0.28f);
     }
@@ -203,8 +214,19 @@ public sealed class ChargeBallPresentation : MonoBehaviour
             yield break;
         state.released = true;
         PlayClip(releaseClip, state.root.transform.position, 0.9f);
+        // Mid-flight it must read as a magic projectile, not a dot: a broad
+        // blue comet tail behind a thin white-hot core trail.
+        ImpactJuice.AddTrail(state.root, new Color(0.3f, 1.4f, 3f, 0.9f), new Color(0.05f, 0.4f, 1f, 0f),
+            1.1f, 0.28f, 0.08f);
+        ImpactJuice.AddTrail(state.root, new Color(2.6f, 2.9f, 3f, 1f), new Color(0.4f, 1.2f, 2.6f, 0f),
+            0.3f, 0.16f, 0.08f);
         while (state.root != null && !state.stopped)
         {
+            if (BoundaryMatchController.Instance != null && BoundaryMatchController.Instance.PhaseBreakFrozen)
+            {
+                yield return null;
+                continue;
+            }
             state.root.transform.position += state.direction * ChargeAbility.ProjectileSpeed * Time.deltaTime;
             state.root.transform.Rotate(100f * Time.deltaTime, 260f * Time.deltaTime, 0f);
             yield return null;
@@ -236,6 +258,54 @@ public sealed class ChargeBallPresentation : MonoBehaviour
         yield return new WaitForSeconds(maximumSequenceDuration);
         if (balls.TryGetValue(id, out BallState current) && current == state)
             RemoveBall(id);
+    }
+
+    /// <summary>
+    /// Sparks on every tick; the final tick is visibly stronger - more and
+    /// faster sparks, a bigger burst, lightning forks, a deep boom, and a
+    /// freeze + shake for anyone whose player is close to the blast.
+    /// </summary>
+    private void PlayDetonationJuice(Vector3 position, bool finalTick)
+    {
+        if (!ImpactJuice.Enabled)
+            return;
+
+        Color blue = new Color(0.35f, 1.5f, 3.2f, 1f);
+        Color white = new Color(2.6f, 2.9f, 3f, 1f);
+        ImpactJuice.Sparks(position, Vector3.up, blue, white, finalTick ? 110 : 45,
+            finalTick ? 46f : 26f, 180f, finalTick ? 0.14f : 0.09f, finalTick ? 0.6f : 0.4f);
+        ImpactJuice.Burst(position, blue, ChargeAbility.ExplosionRadius * (finalTick ? 0.75f : 0.45f),
+            finalTick ? 0.5f : 0.3f, finalTick ? 60f : 20f);
+
+        int forks = finalTick ? 7 : 3;
+        for (int index = 0; index < forks; index++)
+        {
+            float angle = (index / (float)forks) * Mathf.PI * 2f + Random.Range(-0.3f, 0.3f);
+            Vector3 outward = new Vector3(Mathf.Cos(angle), Random.Range(-0.25f, 0.6f), Mathf.Sin(angle));
+            float length = ChargeAbility.ExplosionRadius * Random.Range(0.35f, finalTick ? 0.8f : 0.5f);
+            JaggedLightning fork = JaggedLightning.Create(null, "Charge Detonation Fork", true, 10,
+                0.55f, new Color(2.6f, 2.9f, 3f, 1f), new Color(0.2f, 0.9f, 2.4f, 0.35f),
+                finalTick ? 0.12f : 0.07f, finalTick ? 0.75f : 0.45f, finalTick ? 0.42f : 0.28f,
+                Random.Range(0, 100000));
+            fork.SetPath(position, position + outward.normalized * length);
+        }
+
+        if (finalTick)
+            AbilitySfx.PlayWorldAccent(AbilityId.Charge, true, position, 0.75f, 0.7f);
+
+        Transform local = ImpactJuice.LocalPlayerRoot();
+        if (local != null)
+        {
+            float distance = Vector3.Distance(local.position, position);
+            if (distance <= ChargeAbility.ExplosionRadius * 2f)
+            {
+                float closeness = 1f - Mathf.Clamp01(distance / (ChargeAbility.ExplosionRadius * 2f));
+                ImpactJuice.LocalShake(finalTick ? 0.34f : 0.16f,
+                    (finalTick ? 0.13f : 0.05f) * Mathf.Lerp(0.5f, 1f, closeness));
+                if (finalTick)
+                    ImpactJuice.HitStop(0.06f);
+            }
+        }
     }
 
     private IEnumerator ExplosionPulse(Vector3 position, bool finalTick)
@@ -291,6 +361,7 @@ public sealed class ChargeBallPresentation : MonoBehaviour
             foreach (ParticleSystem particles in plexus.GetComponentsInChildren<ParticleSystem>(true))
                 particles.Play(true);
         }
+        ImpactJuice.RegisterForHitStop(group);
         StartCoroutine(AnimatePlexusExpansion(group, directions, finalTick));
     }
 
@@ -332,30 +403,20 @@ public sealed class ChargeBallPresentation : MonoBehaviour
         return material;
     }
 
+    /// <summary>
+    /// Electricity around the ball, drawn with the lightning recipe: jagged
+    /// pre-drawn variants swapped every 2 frames, a soft blue glow under a
+    /// thin white core, rings tilted at different angles so they cage the ball.
+    /// </summary>
     private static void CreateElectricArcs(Transform parent)
     {
-        Material material = AbilityRuntimeMaterialOwner.Track(parent.gameObject,
-            new Material(Shader.Find("Sprites/Default")));
-        for (int arcIndex = 0; arcIndex < 5; arcIndex++)
+        for (int arcIndex = 0; arcIndex < 4; arcIndex++)
         {
-            GameObject arcObject = new GameObject("Charge Swirling Electricity " + arcIndex);
-            arcObject.transform.SetParent(parent, false);
-            LineRenderer line = arcObject.AddComponent<LineRenderer>();
-            line.useWorldSpace = false;
-            line.loop = true;
-            line.positionCount = 20;
-            line.startWidth = line.endWidth = 0.035f;
-            line.sharedMaterial = material;
-            line.startColor = Color.white;
-            line.endColor = new Color(0.05f, 0.5f, 1f);
-            float radius = 0.62f + arcIndex * 0.09f;
-            for (int point = 0; point < line.positionCount; point++)
-            {
-                float angle = point / (float)line.positionCount * Mathf.PI * 2f;
-                line.SetPosition(point, new Vector3(Mathf.Cos(angle) * radius,
-                    Mathf.Sin(angle * 2f + arcIndex) * 0.18f, Mathf.Sin(angle) * radius));
-            }
-            arcObject.transform.localRotation = Quaternion.Euler(arcIndex * 31f, arcIndex * 47f, 0f);
+            JaggedLightning arc = JaggedLightning.Create(parent, "Charge Jagged Electricity " + arcIndex,
+                false, 18, 0.32f, new Color(2.4f, 2.8f, 3f, 1f), new Color(0.1f, 0.6f, 2.2f, 0.4f),
+                0.04f, 0.24f, 0f, 9137 + arcIndex * 31, true);
+            arc.SetCircle(0.66f + arcIndex * 0.08f);
+            arc.transform.localRotation = Quaternion.Euler(arcIndex * 41f, arcIndex * 57f, arcIndex * 23f);
         }
     }
 

@@ -140,3 +140,15 @@ BlackThrow force. The complete 1.13 candidate therefore requires a matching
 Linux dedicated-server rebuild, immutable container publish and Edgegap image
 update. No Firebase target is changed by this feature set. Reassess the complete
 release diff when the owner requests deployment preparation.
+
+## 1.17 (26) Coliseum isolation
+
+The 1.16 binary keeps /lobbies, createEdgegapDeployment, its cleanup job and
+entropy/v21. Do not repoint v21. The 1.17 release pair uses
+BOUNDARY_ALIEN_METROPOLIS, /coliseumLobbies117, protocol coliseum-dyson-1,
+clientVersion 1.17 and entropy/v22. Private join writes must identify this
+version. Only backend code can publish endpoints. A four-digit code alone
+does not grant read access. Find Match uses the same version check before
+ticket creation. These fields enforce compatibility, not binary attestation.
+Coliseum results remain server-authoritative and bypass legacy client result
+writes. Do not migrate legacy lobbies or reuse their endpoints.

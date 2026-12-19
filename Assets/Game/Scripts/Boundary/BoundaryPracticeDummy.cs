@@ -36,6 +36,8 @@ public sealed class BoundaryPracticeDummy : MonoBehaviour
 
         Vector3 position = match.ArenaCenter;
         position.y = match.PlatformSurfaceYAtRadius(0f) + PlayerMovement.StandingCenterHeight;
+        if (BoundarySkyline.Enabled)
+            position = BoundarySkyline.PracticeDummyLanding(human.transform.position, position);
         Vector3 facing = human.transform.position - position;
         facing.y = 0f;
         Quaternion rotation = facing.sqrMagnitude > 0.0001f

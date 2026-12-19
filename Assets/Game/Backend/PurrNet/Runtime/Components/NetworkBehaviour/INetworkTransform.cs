@@ -2,6 +2,11 @@
 
 namespace PurrNet
 {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+    // Opt in per prefab root. Read before registration and owner initial sync.
+    public interface IServerSimulatedTransform { }
+#endif
+
     public interface INetworkTransform
     {
         /// <summary>

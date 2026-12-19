@@ -3,7 +3,9 @@
 //   EZLayouts       - re-positions the known panels (by their existing object names) so
 //                     nothing overlaps: same Back button + title position on every screen.
 //                     Objects are MOVED, never destroyed or re-parented, so every
-//                     serialized reference and OnClick stays intact.
+//                     serialized reference and OnClick stays intact. The one
+//                     addition: Options clones the Screen Shake row into a
+//                     "Screen Flashes" row (see EnsureScreenFlashesToggle).
 //   EZSkinCarousel  - brings back the "one skin in front at a time" carousel:
 //                     swipe / arrows / tap a neighbour; focused card is 100% interactive.
 //   EZCarouselHandle- small drag/click forwarder used by the carousel.
@@ -245,8 +247,10 @@ public static class EZLayouts
         Button options = Find(p, "OPTION", "SETTING");
 
         Place(p, play, leftX + 260f, -110f, 520f, 120f);
-        Place(p, skins, leftX + 125f, -235f, 250f, 88f);
+        const float skinsLength = 250f;
+        Place(p, skins, leftX + skinsLength * .5f, -235f, skinsLength, 88f);
         Place(p, options, leftX + 395f, -235f, 250f, 88f);
+        StarTutorialWalkthrough.InstallEntry(p, play, skinsLength);
         LayoutButtonTexts(play);
         LayoutButtonTexts(skins);
         LayoutButtonTexts(options);
@@ -276,7 +280,13 @@ public static class EZLayouts
         float cw = Mathf.Min(640f, (p.rect.width - 240f) * 0.5f);
         Place(p, host, -(cw * 0.5f + 24f), 40f, cw, 320f);
         Place(p, join, cw * 0.5f + 24f, 40f, cw, 320f);
-        Place(p, prac, 0f, -205f, cw * 2f + 48f, 96f);
+        if (ColiseumMap.Selected)
+        {
+            var search = p.GetComponent<ColiseumMatchSearch>() ?? p.gameObject.AddComponent<ColiseumMatchSearch>();
+            Place(p, search.Build(), -(cw * .5f + 24f), -205f, cw, 96f);
+            Place(p, prac, cw * .5f + 24f, -205f, cw, 96f);
+        }
+        else Place(p, prac, 0f, -205f, cw * 2f + 48f, 96f);
         LayoutButtonTexts(host);
         LayoutButtonTexts(join);
         LayoutButtonTexts(prac);
@@ -312,14 +322,17 @@ public static class EZLayouts
         TMP_Text accHead = p.Find("AccessibilityLabel")?.GetComponent<TMP_Text>();
         Slider slider = p.GetComponentInChildren<Slider>(false);
         Button shake = Find(p, "SHAKE", "DAMAGE");
+        Button flashes = EnsureScreenFlashesToggle(shake);
         Canvas ownerCanvas = p.GetComponentInParent<Canvas>();
         Button edit = ownerCanvas?.transform.Find("Edit ControlsButton")?.GetComponent<Button>();
         Button other = ownerCanvas?.transform.Find("OtherInformationButton")?.GetComponent<Button>();
 
         // Lay out every row from one cursor. The subtitle includes the word
         // "ACCESSIBILITY", so broad text searches must not select it as the heading.
-        float[] heights = { 44f, 48f, 32f, 40f, 88f, 96f, 96f };
-        float[] gaps = { 24f, 34f, 22f, 32f, 80f, 80f };
+        // Rows: volume heading, slider, subtitle, accessibility heading,
+        // screen shake, screen flashes, edit controls, other information.
+        float[] heights = { 44f, 48f, 32f, 40f, 88f, 88f, 96f, 96f };
+        float[] gaps = { 24f, 34f, 22f, 32f, 20f, 80f, 80f };
         float totalHeight = 0f;
         foreach (float rowHeight in heights) totalHeight += rowHeight;
         foreach (float rowGap in gaps) totalHeight += rowGap;
@@ -343,37 +356,85 @@ public static class EZLayouts
         Place(p, accHead, 0f, centers[3], col, heights[3]);
         FitLabel(accHead, 18f, 26f, TextAlignmentOptions.Left);
         Place(p, shake, 0f, centers[4], col, heights[4]);
-        Place(p, edit, 0f, centers[5], col, heights[5]);
-        Place(p, other, 0f, centers[6], col, heights[6]);
+        Place(p, flashes, 0f, centers[5], col, heights[5]);
+        Place(p, edit, 0f, centers[6], col, heights[6]);
+        Place(p, other, 0f, centers[7], col, heights[7]);
         float cardTop = centers[0] + heights[0] * 0.5f + 48f * scale;
-        float cardBottom = centers[6] - heights[6] * 0.5f - 48f * scale;
+        float cardBottom = centers[7] - heights[7] * 0.5f - 48f * scale;
         Place(p, card, 0f, (cardTop + cardBottom) * 0.5f, col + 100f, cardTop - cardBottom);
         LayoutButtonTexts(edit);
         LayoutButtonTexts(other);
 
-        if (shake != null)
+        StyleToggleRow(shake, ShakeCaption, null);
+        StyleToggleRow(flashes, SettingsMenu.ScreenFlashesLabel, () => SettingsMenu.ScreenFlashesEnabled);
+    }
+
+    const string ShakeCaption = "DAMAGE SCREEN SHAKE";
+    const string FlashesButtonName = "ScreenFlashesButton";
+
+    /// <summary>
+    /// The Options scene only authors a Screen Shake row. Build a matching
+    /// "Screen Flashes" row at runtime by cloning it, so no scene or prefab
+    /// edit is needed. Idempotent: an existing clone is reused.
+    /// </summary>
+    static Button EnsureScreenFlashesToggle(Button shake)
+    {
+        if (shake == null) return null;
+        Transform parent = shake.transform.parent;
+        Transform existing = parent != null ? parent.Find(FlashesButtonName) : null;
+        if (existing != null) return existing.GetComponent<Button>();
+
+        GameObject clone = Object.Instantiate(shake.gameObject, parent, false);
+        clone.name = FlashesButtonName;
+        clone.transform.SetSiblingIndex(shake.transform.GetSiblingIndex() + 1);
+        // The clone may carry the shake row's pill (bound to screen shake);
+        // remove it now so a fresh one bound to flashes can be built.
+        var clonedPill = clone.GetComponent<EZTogglePill>();
+        if (clonedPill != null) Object.DestroyImmediate(clonedPill);
+        Transform clonedTrack = clone.transform.Find("EZ Pill");
+        if (clonedTrack != null) Object.DestroyImmediate(clonedTrack.gameObject);
+
+        Button button = clone.GetComponent<Button>();
+        // Drop any listeners copied from the shake row (persistent ones too).
+        button.onClick = new Button.ButtonClickedEvent();
+        button.onClick.AddListener(SettingsMenu.ToggleScreenFlashes);
+        foreach (var l in clone.GetComponentsInChildren<Text>(true))
         {
-            var pill = shake.GetComponent<EZTogglePill>();
-            if (pill == null)
-            {
-                pill = shake.gameObject.AddComponent<EZTogglePill>();
-                pill.Build(shake);
-            }
-            // The scene uses a legacy Text caption; its leftover TMP labels are stray.
-            foreach (var t in shake.GetComponentsInChildren<TMP_Text>(true))
-            {
-                if (!EZ.IsEZ(t.transform)) t.gameObject.SetActive(false);
-            }
-            // Size the legacy caption to match the other Options labels.
-            foreach (var l in shake.GetComponentsInChildren<Text>(true))
-            {
-                if (EZ.IsEZ(l.transform) || (l.text ?? "").Trim() != "DAMAGE SCREEN SHAKE") continue;
-                EZ.Stretch(l.rectTransform, 32f, 8f, 150f, 8f);
-                l.alignment = TextAnchor.MiddleLeft;
-                l.resizeTextForBestFit = false;
-                l.fontSize = 32;
-                break;
-            }
+            if (EZ.IsEZ(l.transform) || (l.text ?? "").Trim() != ShakeCaption) continue;
+            l.text = SettingsMenu.ScreenFlashesLabel;
+        }
+        // Hidden leftover TMP labels are part of the label text Find() matches
+        // on; relabel them so a later Find("SHAKE") can never pick the clone.
+        foreach (var t in clone.GetComponentsInChildren<TMP_Text>(true))
+        {
+            if (!EZ.IsEZ(t.transform)) t.text = SettingsMenu.ScreenFlashesLabel;
+        }
+        return button;
+    }
+
+    static void StyleToggleRow(Button row, string caption, System.Func<bool> binding)
+    {
+        if (row == null) return;
+        var pill = row.GetComponent<EZTogglePill>();
+        if (pill == null)
+        {
+            pill = row.gameObject.AddComponent<EZTogglePill>();
+            pill.Build(row, binding);
+        }
+        // The scene uses a legacy Text caption; its leftover TMP labels are stray.
+        foreach (var t in row.GetComponentsInChildren<TMP_Text>(true))
+        {
+            if (!EZ.IsEZ(t.transform)) t.gameObject.SetActive(false);
+        }
+        // Size the legacy caption to match the other Options labels.
+        foreach (var l in row.GetComponentsInChildren<Text>(true))
+        {
+            if (EZ.IsEZ(l.transform) || (l.text ?? "").Trim() != caption) continue;
+            EZ.Stretch(l.rectTransform, 32f, 8f, 150f, 8f);
+            l.alignment = TextAnchor.MiddleLeft;
+            l.resizeTextForBestFit = false;
+            l.fontSize = 32;
+            break;
         }
     }
 
@@ -405,6 +466,13 @@ public static class EZLayouts
             float gap = 24f, chh = 116f;
             float cw = Mathf.Min(400f, (gridW - gap * (cols - 1)) / cols);
             int rows = Mathf.CeilToInt(n / (float)cols);
+            if (n > 13)
+            {
+                // Reserve the header and the Info/tip row on short landscape phones.
+                float available = Mathf.Max(180f, h - 405f);
+                gap = Mathf.Min(gap, available / (rows * 5f));
+                chh = Mathf.Min(chh,(available - (rows-1)*gap)/rows);
+            }
             float totalH = rows * chh + (rows - 1) * gap;
             float y0 = -10f;
             for (int i = 0; i < n; i++)
@@ -442,7 +510,7 @@ public sealed class EZCarouselHandle : MonoBehaviour, IPointerClickHandler, IBeg
 
 public sealed class EZSkinCarousel : MonoBehaviour
 {
-    static readonly string[] Names = { "BEARD", "TURTLE", "SUN DUCKER" };
+    static readonly string[] Names = { "BEARD", "TURTLE", "SUN DUCKER", "STRIPES" };
     static EZSkinCarousel instance;
 
     readonly List<RectTransform> cards = new List<RectTransform>();
@@ -474,21 +542,26 @@ public sealed class EZSkinCarousel : MonoBehaviour
     public static void EnsureAttached()
     {
         if (instance != null) return;
-        var labels = new Transform[3];
+        var labels = new Transform[Names.Length];
         foreach (var canvas in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None))
         {
             if (!canvas.isRootCanvas) continue;
-            labels[0] = labels[1] = labels[2] = null;
+            System.Array.Clear(labels, 0, labels.Length);
             foreach (var t in canvas.GetComponentsInChildren<TMP_Text>(true)) Match(t.text, t.transform, labels);
             foreach (var t in canvas.GetComponentsInChildren<Text>(true)) Match(t.text, t.transform, labels);
-            if (labels[0] == null || labels[1] == null || labels[2] == null) continue;
-
-            Transform lca = Lca(Lca(labels[0], labels[1]), labels[2]);
+            bool allFound = true;
+            Transform lca = labels[0];
+            for (int i = 0; i < labels.Length; i++)
+            {
+                if (labels[i] == null) { allFound = false; break; }
+                lca = Lca(lca, labels[i]);
+            }
+            if (!allFound) continue;
             if (lca == null || !(lca is RectTransform)) continue;
 
             var found = new List<RectTransform>();
             bool ok = true;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < Names.Length; i++)
             {
                 Transform c = labels[i];
                 while (c != null && c.parent != lca) c = c.parent;
@@ -510,7 +583,7 @@ public sealed class EZSkinCarousel : MonoBehaviour
     {
         if (string.IsNullOrEmpty(text)) return;
         string u = text.Trim().ToUpperInvariant();
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < Names.Length; i++)
             if (labels[i] == null && u == Names[i]) labels[i] = t;
     }
 

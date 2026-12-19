@@ -15,13 +15,93 @@ public class NetworkProjectilePhysics : MonoBehaviour
     private Rigidbody body;
     private bool blackHoleProjectile;
     private bool gravityFreeProjectile;
+    private BlackHoleKill cityBlackHole;
+    private bool reflected;
+    internal BoundaryPlayerState ColiseumCaster => cityBlackHole != null ? cityBlackHole.CityCaster : null;
+    public bool IsCityBlackHole => cityBlackHole != null;
+
+    internal static bool SingularityAt(Vector3 point, UnityEngine.SceneManagement.Scene scene)
+    {
+        foreach (var projectile in ActiveProjectiles)
+        {
+            if (projectile == null || projectile.ColiseumCaster == null || projectile.gameObject.scene != scene) continue;
+            if ((projectile.transform.position - point).sqrMagnitude <= 3f * 3f) return true;
+        }
+        return false;
+    }
+
+    internal static void ClearFighterOrbs(BoundaryPlayerState fighter)
+    {
+        for(int i=ActiveProjectiles.Count-1;i>=0;i--)
+        {
+            var projectile=ActiveProjectiles[i];
+            if (projectile!=null && projectile.ColiseumCaster==fighter && projectile.cityBlackHole!=null)
+                projectile.cityBlackHole.EndFlight();
+        }
+    }
+
+#if UNITY_EDITOR
+    internal static bool MeasureEditorAllocations;
+    internal static int EditorAllocationSamples;
+    internal static long EditorPeakAllocationBytes;
+    private static int editorAllocationFrame = -1;
+    private static long editorFrameAllocationBytes;
+#endif
+
+    private void FixedUpdate()
+    {
+#if UNITY_EDITOR
+        if (MeasureEditorAllocations && cityBlackHole && body && !body.isKinematic)
+        {
+            long before = System.GC.GetAllocatedBytesForCurrentThread();
+            UpdateProjectile();
+            long bytes = System.GC.GetAllocatedBytesForCurrentThread() - before;
+            int frame = Time.frameCount;
+            if (editorAllocationFrame != frame || EditorAllocationSamples == 0)
+            {
+                editorAllocationFrame = frame;
+                editorFrameAllocationBytes = 0;
+            }
+            editorFrameAllocationBytes += bytes;
+            EditorPeakAllocationBytes = System.Math.Max(EditorPeakAllocationBytes, editorFrameAllocationBytes);
+            EditorAllocationSamples++;
+            return;
+        }
+#endif
+        UpdateProjectile();
+    }
+
+    private void UpdateProjectile()
+    {
+        if (!BoundarySkyline.Enabled || cityBlackHole==null || body==null || body.isKinematic) return;
+        if (ColiseumCaster && BoundaryMatchController.Instance)
+            BoundaryMatchController.Instance.StarImpulse(ColiseumCaster,body.position,Vector3.up,0,7,-35f*Time.fixedDeltaTime,true);
+        var velocity=body.linearVelocity;
+        if (velocity.sqrMagnitude<0.001f) return;
+
+        if (PlayerAbilities.CityBaseBlocksShot(body.position,body.position+velocity*Time.fixedDeltaTime))
+        {
+            cityBlackHole.EndFlight();
+            return;
+        }
+        if (reflected || !CityCombatImpact.TryReflect(cityBlackHole.CityCaster,body.position,velocity,
+            velocity.magnitude*Time.fixedDeltaTime,out var by,out var pivot,out var outgoing)) return;
+        reflected=true;
+        body.position=pivot;
+        body.linearVelocity=outgoing;
+        cityBlackHole.ReflectFrom(by);
+        BoundaryMatchController.Instance?.AwardControl(by,DomainOverthrowRules.ClashAward);
+    }
 
     private void Awake()
     {
         body = GetComponent<Rigidbody>();
-        gravityFreeProjectile = GetComponentInChildren<BlackHoleKill>(true) != null;
-        blackHoleProjectile = gravityFreeProjectile ||
-                              GetComponentInChildren<BlackCubeKill>(true) != null;
+        cityBlackHole=GetComponentInChildren<BlackHoleKill>(true);
+        bool blackHoleKillProjectile = cityBlackHole != null;
+        bool blackCubeProjectile = GetComponentInChildren<BlackCubeKill>(true) != null;
+        bool forceFieldOrb = GetComponentInChildren<ForceField>(true) != null;
+        gravityFreeProjectile = blackHoleKillProjectile || forceFieldOrb;
+        blackHoleProjectile = blackHoleKillProjectile || blackCubeProjectile;
         if (body != null)
         {
             // Network-spawned client copies must never get a speculative local
@@ -66,6 +146,17 @@ public class NetworkProjectilePhysics : MonoBehaviour
     private void OnDisable()
     {
         ActiveProjectiles.Remove(this);
+    }
+
+    internal static void ServerClearBlackHoles(UnityEngine.SceneManagement.Scene scene)
+    {
+        for (int index = ActiveProjectiles.Count - 1; index >= 0; index--)
+        {
+            NetworkProjectilePhysics shot = ActiveProjectiles[index];
+            if (shot == null || !shot.IsCityBlackHole || shot.gameObject.scene != scene) continue;
+            if (shot.TryGetComponent(out NetworkIdentity identity) && identity.isServer && identity.isSpawned)
+                identity.Despawn();
+        }
     }
 
     public static int ServerApplyBlackHoleGravity(Vector3 center, float radius, float acceleration)
@@ -143,9 +234,9 @@ public class NetworkProjectilePhysics : MonoBehaviour
         }
 
         body.isKinematic = !simulate;
-        // Black Hole is a straight, gravity-free projectile. This is applied
-        // on the server, which is its sole physics authority; client replicas
-        // stay kinematic and receive the server trajectory.
+        // Force-field orbs and Black Hole projectiles are gravity-free. This
+        // is applied on the server, which is its sole physics authority;
+        // client replicas stay kinematic and receive the server trajectory.
         body.useGravity = !gravityFreeProjectile;
         body.collisionDetectionMode = simulate
             ? CollisionDetectionMode.ContinuousDynamic

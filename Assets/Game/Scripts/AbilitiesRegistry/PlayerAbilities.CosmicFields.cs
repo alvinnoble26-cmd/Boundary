@@ -1,0 +1,687 @@
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+using PurrNet;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+public partial class PlayerAbilities
+{
+    private readonly SyncVar<int> remainingOrbs = new(5, ownerAuth:false);
+    private readonly SyncVar<double> parryUntil = new(0, ownerAuth:false);
+    internal bool ShowingParry => parryUntil.value > FieldTime;
+    private const int FieldCapacity = 9;
+    private readonly SyncVar<CosmicAttachment> grappleAttachment = new(default,ownerAuth:false);
+    private readonly SyncDictionary<int, CosmicFieldState> cosmicFields = new();
+    private readonly RaycastHit[] placementHits = new RaycastHit[64];
+    private readonly float[] storedEnergy = new float[FieldCapacity];
+    private readonly CosmicFieldVisual[] fieldVisuals = new CosmicFieldVisual[FieldCapacity];
+    private readonly float[] cosmicPressTime = new float[3];
+    private int nextCosmicSerial, collapsingSerial=-1;
+    private BoundaryPlayerState fieldCaster, fieldOpponent;
+    private PlayerAbilities opponentKit;
+    private PlayerMovement fieldMovement;
+    private float nextCosmicHud;
+    private readonly TMPro.TextMeshProUGUI[] tacticalStatus = new TMPro.TextMeshProUGUI[3];
+    private readonly string[] previousSlotStatus = new string[3];
+    private static int FieldSlot(AbilityId id) => id switch
+    {
+        AbilityId.Magnetar => 5,
+        AbilityId.AccretionJet => 7, _ => -1
+    };
+
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE
+    internal bool PlaceLoopbackFields() =>
+        ServerCosmicCast(AbilityId.AccretionJet,0,Vector3.down,false) &&
+        ServerCosmicCast(AbilityId.Magnetar,2,Vector3.down,false) &&
+        ServerCosmicCast(AbilityId.Magnetar,2,(Vector3.down+Vector3.right*0.18f).normalized,false);
+
+    internal bool PlaceLoopbackDistrictFields() =>
+        ConfigureCpuLoadout(new[] {AbilityId.Charge, AbilityId.Magnetar}) &&
+        ServerCosmicCast(AbilityId.Magnetar,1,Vector3.down,false);
+
+    internal bool SawLoopbackDistrictFields => cosmicFields.ContainsKey(5);
+    internal bool LoopbackFieldsCleared => cosmicFields.Count == 0;
+
+    internal bool TryLoopbackFields(out float error)
+    {
+        error = 0f;
+        if (!cosmicFields.TryGetValue(7,out var beacon) ||
+            !cosmicFields.TryGetValue(5,out var poles) || !poles.paired) return false;
+        var bus = ColiseumHoverBus.Active;
+        if (bus == null) return false;
+        foreach (var attachment in new[]{beacon.first,poles.first,poles.second})
+        {
+            if (attachment.support != 1 || !attachment.TryResolve(transform,null,out var world)) return false;
+            error = Mathf.Max(error,Vector3.Distance(world,bus.Car(0).TransformPoint(attachment.point)));
+        }
+        return true;
+    }
+#endif
+
+    private Vector3 objectiveWellCenter;
+    private double objectiveWellUntil;
+    private bool awaitingOrbitPulse;
+    private Vector3 queuedOrbitRelease;
+    // Reserved entry in the existing synchronized field dictionary. For this field, started
+    // is deployment time, paired is charging, launchTime is the charge start and launched is fire.
+    private const int GravityWellSlot = 8;
+    private const float GravityWellAimRange = 120f;
+    private const float GravityWellAimInterval = .05f;
+    private const float GravityWellAnchorRange = 24f;
+    private const float GravityWellOrbSpeed = 64f;
+    private const float GravityWellMaxHold = 5f;
+    internal const float GravityWellChargeSeconds = 1f;
+    private Vector3 gravityWellTarget;
+    private double nextWellAim, nextLocalWellAim, nextWellCapture;
+    private int gravityWellEquippedSlot = -1;
+    private bool suppressWellRelease;
+    private CosmicFieldVisual gravityWellVisual;
+
+    private Vector3 LocalWellAimDirection()
+    {
+        var camera = GetLocalCameraController();
+        return camera ? camera.CrosshairRay().direction : transform.forward;
+    }
+
+    private static int? wellAimMask;
+    private static int WellAimMask => wellAimMask ??= ~(1 << LayerMask.NameToLayer("Debris"));
+
+    private Vector3 LocalWellAimTarget()
+    {
+        var camera = GetLocalCameraController();
+        Ray ray = camera ? camera.CrosshairRay() : new Ray(transform.position, transform.forward);
+        return RaycastPlacement(ray.origin, ray.direction, GravityWellAimRange, out var hit, WellAimMask)
+            ? hit.point : ray.GetPoint(GravityWellAimRange);
+    }
+
+    private void PressGravityWell(int slot)
+    {
+        suppressWellRelease = cosmicFields.TryGetValue(GravityWellSlot, out var well) && !well.launched;
+        // Still let the server see a press if the deploy acknowledgement is in flight.
+        RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimTarget(), true);
+    }
+
+    private void ReleaseGravityWell(int slot)
+    {
+        if (!suppressWellRelease && !cosmicFields.ContainsKey(GravityWellSlot))
+            RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimDirection(), false);
+        suppressWellRelease = false;
+    }
+
+    private bool ServerGravityWell(int slot, Vector3 input, bool press)
+    {
+        bool aimUpdate = slot < 0;
+        if (aimUpdate) slot = ~slot;
+        if (!isServer || !isSpawned || !ColiseumMap.Selected || CityCastLocked ||
+            !ValidCombatSlot(slot, AbilityId.AttractThrow) || !IsFiniteVector(input) || !ResolveFighters())
+            return false;
+
+        var match = BoundaryMatchController.Instance;
+        if (!match || match.gameObject.scene != gameObject.scene || Mathf.Abs(match.ClashOutcome) == 1) return false;
+        double now = FieldTime;
+        if (cosmicFields.TryGetValue(GravityWellSlot, out var well))
+        {
+            if (well.launched || slot != gravityWellEquippedSlot ||
+                (aimUpdate ? !well.paired || now < nextWellAim : !press || well.paired)) return false;
+            if (!ValidateGravityWellTarget(input, well.direction, out gravityWellTarget)) return false;
+
+            nextWellAim = now + GravityWellAimInterval * .8;
+            if (!aimUpdate) BeginGravityWellCharge(well, now);
+            return true;
+        }
+
+        float lengthSquared = input.sqrMagnitude;
+        if (press || aimUpdate || lengthSquared < .01f || lengthSquared > 1.01f ||
+            !TryConsumeServerAbilityCooldown(AbilityId.AttractThrow)) return false;
+        Vector3 aim = input.normalized;
+        Vector3 eye = GravityWellEye(aim);
+        PhysicsScene physics = gameObject.scene.GetPhysicsScene();
+        eye = CityShotAim.ClipLaunch(physics, transform.position, eye, .2f);
+        Vector3 anchor = CityShotAim.ClipLaunch(physics, eye, eye + aim * GravityWellAnchorRange, .65f);
+        well = new CosmicFieldState
+        {
+            ability = AbilityId.AttractThrow, serial = ++nextCosmicSerial,
+            first = new CosmicAttachment { point = anchor },
+            second = new CosmicAttachment { point = eye },
+            direction = aim, started = now
+        };
+        gravityWellEquippedSlot = slot;
+        gravityWellTarget = eye + aim * GravityWellAimRange;
+        nextWellCapture = now;
+        cosmicFields[GravityWellSlot] = well;
+        if (owner.HasValue && serverAbilityCooldownEnds.TryGetValue(AbilityId.AttractThrow, out float until))
+            ConfirmCosmicCooldown(owner.Value, slot, Mathf.Max(0f, until - Time.time));
+        return true;
+    }
+
+    private Vector3 GravityWellEye(Vector3 direction) =>
+        CityShotAim.CameraOrigin(transform.position, direction, transform.position + Vector3.up *
+            PlayerMovement.ScaleDistance(HollowAbility.EyeHeight));
+
+    private bool ValidateGravityWellTarget(Vector3 input, Vector3 fallback, out Vector3 target)
+    {
+        target = gravityWellTarget;
+        Vector3 eye = GravityWellEye(fallback);
+        Vector3 delta = input - eye;
+        float length = delta.magnitude;
+        if (!(length > .01f && length <= GravityWellAimRange + 8f)) return false;
+        target = CityShotAim.ClipLaunch(gameObject.scene.GetPhysicsScene(), eye, eye + delta, 0f);
+        return true;
+    }
+
+    private void BeginGravityWellCharge(CosmicFieldState well, double now)
+    {
+        well.paired = true;
+        well.launchTime = now;
+        cosmicFields[GravityWellSlot] = well;
+    }
+
+    internal static Vector3 GravityWellPosition(CosmicFieldState well, double now) =>
+        Vector3.MoveTowards(well.second.point, well.first.point,
+            Mathf.Max(0f, (float)(now - well.started)) * GravityWellOrbSpeed);
+
+    internal static float GravityWellChargeProgress(CosmicFieldState well, double now) =>
+        well.paired ? Mathf.Clamp01((float)(now - well.launchTime) / GravityWellChargeSeconds) : 0f;
+
+    // Only a single accepted direct hit from each volley is applied per opponent.
+    internal static float GravityWellDamage(float holdSeconds)
+    {
+        float normalized = Mathf.Clamp01(holdSeconds / GravityWellMaxHold);
+        float expFactor = (Mathf.Exp(3.25f * normalized) - 1f) / (Mathf.Exp(3.25f) - 1f);
+        return Mathf.Lerp(12f, 36f, expFactor);
+    }
+
+    internal bool TryGetGravityWell(out CosmicFieldState well) => cosmicFields.TryGetValue(GravityWellSlot, out well);
+
+    private void StepGravityWell(CosmicFieldState well, double now)
+    {
+        if (CityCastLocked || !ValidCombatSlot(gravityWellEquippedSlot, AbilityId.AttractThrow))
+        {
+            CityFractureWorld.InScene(gameObject.scene)?.ClearGravityWell(fieldCaster);
+            cosmicFields.Remove(GravityWellSlot);
+            return;
+        }
+        if (well.launched)
+        {
+            if (now >= well.launchTime + GravityWellChargeSeconds + CityFractureWorld.GravityWellFlightSeconds)
+                cosmicFields.Remove(GravityWellSlot);
+            return;
+        }
+
+        var city = CityFractureWorld.InScene(gameObject.scene);
+        Vector3 center = well.first.point;
+        float hold = (float)(now - well.started);
+        if (!well.paired && (hold >= GravityWellMaxHold || (fieldCaster.IsCpu && hold >= 2.5f)))
+        {
+            BeginGravityWellCharge(well, now);
+            well = cosmicFields[GravityWellSlot];
+        }
+        if (well.paired && now >= well.launchTime + GravityWellChargeSeconds)
+        {
+            Vector3 direction = gravityWellTarget - center;
+            if (direction.sqrMagnitude < .01f) direction = well.direction;
+            well.launched = true;
+            well.velocity = direction.normalized;
+            well.second = new CosmicAttachment { point = gravityWellTarget };
+            cosmicFields[GravityWellSlot] = well;
+            city?.FireGravityWell(fieldCaster, fieldOpponent, well, gravityWellTarget,
+                GravityWellDamage((float)(well.launchTime - well.started)), now);
+            return;
+        }
+        if (fieldCaster.IsCpu && fieldOpponent)
+            gravityWellTarget = fieldOpponent.transform.position + Vector3.up * .5f;
+        if (GravityWellPosition(well, now) != center) return;
+        BoundaryMatchController.Instance?.PullFreeStarIntoWell(fieldCaster, center, Time.fixedDeltaTime);
+        if (!well.paired && now >= nextWellCapture)
+        {
+            nextWellCapture = now + .10;
+            city?.CaptureGravityWell(fieldCaster, center, now);
+        }
+    }
+
+    private void TrackGravityWellAim(double now)
+    {
+        if (!isOwner || VoidShotActive || fieldCaster.IsCpu || now < nextLocalWellAim ||
+            !cosmicFields.TryGetValue(GravityWellSlot, out var well) || !well.paired || well.launched)
+            return;
+        for (int slot = 0; slot < slots.Length; slot++)
+        {
+            if (slots[slot] != AbilityId.AttractThrow) continue;
+            nextLocalWellAim = now + GravityWellAimInterval;
+            RequestCosmicCast(AbilityId.AttractThrow, ~slot, LocalWellAimTarget(), true);
+            break;
+        }
+    }
+
+    [ServerRpc]
+    private void RequestOrbitGrip(int slot,Vector3 aim,bool begin)
+    {
+        if (!ColiseumMap.Selected || !isServer || CityCastLocked || !ValidCombatSlot(slot,AbilityId.AttractThrow) ||
+            !IsFiniteVector(aim) || aim.sqrMagnitude < 0.01f || !ResolveFighters()) return;
+        if (!begin)
+        {
+            objectiveWellUntil = 0;
+            if (awaitingOrbitPulse) queuedOrbitRelease=aim.normalized;
+            else CityFractureWorld.InScene(gameObject.scene)?.ReleaseOrbit(fieldCaster,aim.normalized);
+            return;
+        }
+        ServerActivateAbility(AbilityId.AttractThrow,transform.position,aim.normalized);
+        if (owner.HasValue && serverAbilityCooldownEnds.TryGetValue(AbilityId.AttractThrow,out var until))
+            ConfirmCosmicCooldown(owner.Value,slot,Mathf.Max(0f,until-Time.time));
+    }
+
+    private bool ResolveFighters()
+    {
+        if (fieldCaster == null) fieldCaster = GetComponent<BoundaryPlayerState>();
+        if (fieldMovement == null) fieldMovement = GetComponent<PlayerMovement>();
+        if (fieldOpponent != null && (!fieldOpponent.isSpawned || !fieldOpponent.isActiveAndEnabled))
+        { fieldOpponent = null; opponentKit = null; }
+        if (fieldOpponent == null && BoundaryPlayerState.TryGetOpponent(fieldCaster, out fieldOpponent))
+            opponentKit = fieldOpponent.GetComponent<PlayerAbilities>();
+        return fieldCaster != null;
+    }
+
+    private double FieldTime => BoundaryMatchController.Instance != null ? BoundaryMatchController.Instance.NetworkTime : Time.timeAsDouble;
+
+    [ServerRpc]
+    private void RequestCosmicCast(AbilityId ability, int slot, Vector3 aim, bool alternate) =>
+        ServerCosmicCast(ability, slot, aim, alternate);
+
+    private bool ServerCosmicCast(AbilityId ability, int slot, Vector3 aim, bool alternate)
+    {
+        if (ability == AbilityId.AttractThrow) return ServerGravityWell(slot, aim, alternate);
+        if (!isServer || !isSpawned || !ColiseumMap.Selected || CityCastLocked ||
+            slot < 0 || slot >= slots.Length || slots[slot] != ability ||
+            !IsFiniteVector(aim) || aim.sqrMagnitude < 0.001f || !ResolveFighters()) return false;
+        var match = BoundaryMatchController.Instance;
+        if (match == null || Mathf.Abs(match.ClashOutcome) == 1) return false;
+        if (ability == AbilityId.Echo) return ServerPressEcho(slot);
+        int key = FieldSlot(ability);
+        if (key < 0) return false;
+        aim.Normalize();
+        Vector3 eye = transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.EyeHeight);
+        var foe = fieldOpponent != null ? fieldOpponent.transform : null;
+        bool active = cosmicFields.TryGetValue(key, out var field);
+        if (ability == AbilityId.Magnetar && active && field.paired)
+        {
+            if (field.first.TryResolve(transform, foe, out var a) && field.second.TryResolve(transform, foe, out var b))
+            {
+                if (foe != null && CosmicFieldRules.SegmentDistance(foe.position, a, b) <= ColiseumCosmicAbility.MagnetarHitRadius)
+                    HitField(fieldOpponent, 22f, aim * 13f);
+                BoundaryMatchController.Instance?.StarImpulse(fieldCaster, a, (b - a).normalized,
+                    (b - a).magnitude, ColiseumCosmicAbility.MagnetarStarRadius, 35f);
+                CosmicSurge(a, b);
+            }
+            cosmicFields.Remove(key);
+            return true;
+        }
+
+        float reach = ability == AbilityId.AccretionJet ? 550f : 100f;
+        if (!RaycastPlacement(eye, aim, reach, out var hit)) return false;
+        var attachment = CosmicAttachment.Capture(hit.point + hit.normal * 0.12f, hit.collider, transform, foe);
+        if (ability == AbilityId.Magnetar && active)
+        {
+            if (attachment.TryResolve(transform,foe,out var south)) ShowPolePlant(south);
+            field.second = attachment;
+            field.paired = true;
+            cosmicFields[key] = field;
+            return true;
+        }
+        if (cosmicFields.ContainsKey(key) || !TryConsumeServerAbilityCooldown(ability)) return false;
+        Vector3 direction = Vector3.ProjectOnPlane(aim, Vector3.up);
+        if (direction.sqrMagnitude < 0.001f) direction = fieldMovement.CityFacing;
+        field = new CosmicFieldState { ability = ability, first = attachment, direction = direction.normalized,
+            serial = ++nextCosmicSerial, started = FieldTime };
+        cosmicFields[key] = field;
+        if (ability == AbilityId.Magnetar && attachment.TryResolve(transform,foe,out var north)) ShowPolePlant(north);
+        storedEnergy[key] = 0;
+        if (owner.HasValue) ConfirmCosmicCooldown(owner.Value, slot, CityCooldown(GetCooldownDuration(ability)));
+        return true;
+    }
+
+    [TargetRpc]
+    private void ConfirmCosmicCooldown(PlayerID recipient, int slot, float duration)
+    {
+        if (slot >= 0 && slot < 3) cooldownVisuals[slot]?.BeginCooldown(duration);
+    }
+
+    private void AdvanceDomainRecovery()
+    {
+        var match = BoundaryMatchController.Instance;
+        if (match == null || !match.OverthrowActive) return;
+        bool domain = CityDomainActive && Vector3.Distance(transform.position,serverVoidPosition) <= VoidAbility.GravityRadius;
+        float extra = (DomainOverthrowRules.RecoveryRate(match.HoldsDistrict(fieldCaster),domain) - 1f) * Time.fixedDeltaTime;
+        if (extra <= 0f) return;
+        if (isServer)
+        {
+            foreach (var entry in ColiseumCosmicAbility.Tactical) AdvanceDeadline(entry.Id,extra);
+            AdvanceDeadline(AbilityId.Dash,extra);
+            AdvanceDeadline(AbilityId.Slice,extra);
+            serverHollowCooldownUntil -= extra;
+            serverGrappleCooldownUntil -= extra;
+            for (int i=0;i<serverBaseChargeCooldownEnds.Length;i++) serverBaseChargeCooldownEnds[i] -= extra;
+            if (registry.TryGet(AbilityId.Dash,out var move)) ((DashAbility)move).AdvanceRecovery(extra);
+        }
+        if (!isOwner) return;
+        coliseumControls?.AdvanceRecovery(extra);
+        for (int i=0;i<slotCooldownEnds.Length;i++)
+        {
+            if (slots[i] == AbilityId.Echo) continue;
+            slotCooldownEnds[i] -= extra;
+            cooldownVisuals[i]?.AdvanceRecovery(extra);
+            dualCooldownVisuals[i]?.AdvanceRecovery(extra);
+        }
+        for (int i=0;i<localBaseChargeCooldownEnds.Length;i++) localBaseChargeCooldownEnds[i] -= extra;
+    }
+
+    private void AdvanceDeadline(AbilityId id,float extra)
+    {
+        if (serverAbilityCooldownEnds.TryGetValue(id,out float until) && until > Time.time)
+            serverAbilityCooldownEnds[id] = until - extra;
+    }
+
+    private bool RaycastPlacement(Vector3 eye,Vector3 direction,float range,out RaycastHit hit, int mask = ~0)
+    {
+        int count = Physics.RaycastNonAlloc(eye,direction,placementHits,range,mask,QueryTriggerInteraction.Ignore);
+        hit = default;
+        float nearest = float.PositiveInfinity;
+        for (int i=0;i<count;i++)
+        {
+            var candidate = placementHits[i];
+            if (!candidate.collider || candidate.collider.transform.IsChildOf(transform) || candidate.distance >= nearest) continue;
+            nearest = candidate.distance;
+            hit = candidate;
+        }
+        return hit.collider != null;
+    }
+
+    private void HitField(BoundaryPlayerState victim, float damage, Vector3 impulse, bool reversed = false)
+    {
+        var source = reversed ? fieldOpponent : fieldCaster;
+        if (victim == null || source == null || !victim.ServerTryApplyCityHit(source, damage, impulse)) return;
+        victim.RecordOverthrowDisplacement(source, impulse);
+        victim.ServerPushOwner(impulse);
+    }
+
+    private void FixedUpdate()
+    {
+        if (!ColiseumMap.Selected || !isSpawned || !ResolveFighters()) return;
+        if (isOwner || isServer)
+        {
+            TickEcho();
+            AdvanceDomainRecovery();
+        }
+        if (!isServer) return;
+        if (objectiveWellUntil > 0)
+        {
+            var director = BoundaryMatchController.Instance;
+            if (!director || director.Stars.energized || fieldCaster.Respawning || CityCastLocked ||
+                FieldTime >= objectiveWellUntil)
+                objectiveWellUntil = 0;
+            else
+                PullObjectivesIntoWell(director);
+        }
+        var foe = fieldOpponent != null ? fieldOpponent.transform : null;
+        if (cosmicFields.Count != 0)
+        {
+            double now = FieldTime;
+            for (int key = 0; key < FieldCapacity; key++)
+                if (cosmicFields.TryGetValue(key, out var field))
+                {
+                    if (key == GravityWellSlot) StepGravityWell(field, now);
+                    else StepField(key, field, now, foe);
+                }
+        }
+    }
+
+    private void PullObjectivesIntoWell(BoundaryMatchController director)
+    {
+        director.StarImpulse(fieldCaster, objectiveWellCenter, Vector3.up, 0f,
+            CityFractureRules.Radius(CityImpactKind.Attract), 85f * Time.fixedDeltaTime, tether: true);
+    }
+
+    private void StepField(int key, CosmicFieldState field, double now, Transform foe)
+    {
+        Vector3 second = default;
+        if (!field.first.TryResolve(transform, foe, out var center) ||
+            (field.paired && !field.second.TryResolve(transform, foe, out second)))
+        { cosmicFields.Remove(key); return; }
+        float age = (float)(now - field.started);
+        if (field.ability == AbilityId.Magnetar && field.paired && age < ColiseumCosmicAbility.Lifetime(field.ability))
+        {
+            Vector3 span = second - center;
+            float length = span.magnitude;
+            if (length > .05f)
+                BoundaryMatchController.Instance?.StarImpulse(fieldCaster, center, span / length, length,
+                    ColiseumCosmicAbility.MagnetarStarRadius, 18f * Time.fixedDeltaTime, tether: true);
+        }
+        if (field.launched)
+        {
+            float t = (float)(now - field.launchTime);
+            Vector3 previous = center;
+            float prior = Mathf.Max(0,t-Time.fixedDeltaTime);
+            previous += field.velocity*prior+Physics.gravity*(0.5f*prior*prior);
+            center += field.velocity * t + Physics.gravity * (0.5f * t * t);
+            if (Physics.Linecast(previous,center,out var landing,1<<3,QueryTriggerInteraction.Ignore))
+            {
+                center = landing.point + landing.normal * 0.2f;
+                field.first = CosmicAttachment.Capture(center,landing.collider,transform,foe);
+                field.launched = false;
+                field.velocity = Vector3.zero;
+                cosmicFields[key] = field;
+            }
+            if (center.y <= BoundarySkyline.HorizonY) { cosmicFields.Remove(key); return; }
+        }
+        var victim = field.reversed ? fieldCaster : fieldOpponent;
+        Vector3 delta = victim == null ? Vector3.one * 10000f : victim.transform.position - center;
+        float distance = delta.magnitude;
+        float lifetime=ColiseumCosmicAbility.Lifetime(field.ability);
+        if (field.ability==AbilityId.WhiteDwarf && age>=lifetime-.45f && age<lifetime && collapsingSerial!=field.serial)
+        {
+            collapsingSerial=field.serial;
+            CityFractureWorld.InScene(gameObject.scene)?.CollapseLoose(center);
+            BoundaryMatchController.Instance?.StarImpulse(field.reversed ? fieldOpponent : fieldCaster,center,Vector3.up,0,14,-9,true);
+        }
+        if (age >= lifetime)
+        {
+            cosmicFields.Remove(key);
+            if (field.ability == AbilityId.WhiteDwarf && distance <= 18f + storedEnergy[key])
+                HitField(victim, 36f + storedEnergy[key], delta.normalized * 38f + Vector3.up * 8f, field.reversed);
+            if (field.ability == AbilityId.AccretionJet && CityFractureRules.IsInsideJetRadius(delta))
+                HitField(victim, 38f, Vector3.down * 34f);
+            if (field.ability == AbilityId.AccretionJet || field.ability == AbilityId.WhiteDwarf)
+            {
+                var kind=field.ability==AbilityId.AccretionJet ? CityImpactKind.Jet : CityImpactKind.Dwarf;
+                BoundaryMatchController.Instance?.ServerFracture(kind,center,Vector3.down,kind==CityImpactKind.Jet ? 76f : 84f,field.reversed ? fieldOpponent : fieldCaster);
+                CosmicBurst(field.ability, center);
+            }
+            return;
+        }
+        if (foe == null) return;
+        if (field.ability == AbilityId.WhiteDwarf && distance < 12f && fieldOpponent.RecentlyDisplaced)
+        {
+            storedEnergy[key] = Mathf.Min(10f, storedEnergy[key] + Time.fixedDeltaTime * 5);
+            int level = Mathf.FloorToInt(storedEnergy[key]);
+            if (level != field.siphon) { field.siphon=level; cosmicFields[key]=field; }
+        }
+    }
+
+    [ObserversRpc(runLocally:true)]
+    private void CosmicBurst(AbilityId id, Vector3 point)
+    {
+        if (Application.isBatchMode) return;
+        CosmicFieldVisual.Burst(id, point);
+        AbilityFeedback.NoteCast(id,isOwner && fieldCaster && !fieldCaster.IsCpu,point);
+        var camera = Cam.FindLocalOwner();
+        if (!camera || !camera.GameplayCamera) return;
+        float weight = AnimeImpactRig.DistanceWeight(Vector3.Distance(point, camera.GameplayCamera.transform.position), 85f);
+        AnimeImpactRig.Present(camera, point, weight, .085f * weight, 9f * weight);
+    }
+
+    [ObserversRpc(runLocally:true)]
+    private void ShowPolePlant(Vector3 point)
+    {
+        if (Application.isBatchMode) return;
+        if (isOwner && fieldCaster != null && !fieldCaster.IsCpu) GetLocalCameraController()?.ShowThrowArm((point-transform.position).normalized);
+        ImpactJuice.Streak(transform.position + Vector3.up,point,Color.white,Color.cyan,0.25f,0.13f);
+        ImpactJuice.GroundBurst(point, Vector3.up, Color.cyan, 2f, 0.18f, 1f);
+    }
+
+    [ObserversRpc(runLocally:true)]
+    private void CosmicSurge(Vector3 a, Vector3 b)
+    {
+        if (Application.isBatchMode) return;
+        AbilityFeedback.NoteCast(AbilityId.Magnetar,isOwner && fieldCaster && !fieldCaster.IsCpu,a);
+        ColiseumAudio.FieldCue("MagnetarBlast",(a+b)*.5f);
+        ImpactJuice.Streak(a,b,Color.white,ColiseumResonancePillar.Orange,0.85f,0.38f);
+    }
+
+    internal bool LaunchDwarf(Vector3 from, Vector3 direction, bool enemy)
+    {
+        if (!isServer || !cosmicFields.TryGetValue(4,out var core) ||
+            !core.first.TryResolve(transform, fieldOpponent != null ? fieldOpponent.transform : null, out var point)) return false;
+        if (core.launched)
+        {
+            float age = (float)(FieldTime - core.launchTime);
+            point += core.velocity * age + Physics.gravity * (0.5f * age * age);
+        }
+        if (Vector3.Distance(point, from) > 16f) return false;
+        bool previouslyReversed = core.reversed;
+        bool incoming = core.launched && Vector3.Dot(core.velocity, from - point) > 0f;
+        core.first = new CosmicAttachment { point = point };
+        core.reversed = enemy;
+        core.launched = true;
+        core.launchTime = FieldTime;
+        core.velocity = direction.normalized * 22f + Vector3.up * 6f;
+        cosmicFields[4] = core;
+        // A melee shove or a second kick of an already redirected core is not a new parry.
+        if (enemy && fieldOpponent != null && opponentKit != null && opponentKit.ShowingParry &&
+            !previouslyReversed && incoming)
+            BoundaryMatchController.Instance.AwardControl(fieldOpponent, DomainOverthrowRules.ClashAward);
+        return true;
+    }
+
+    private void LateUpdate()
+    {
+        if (!ColiseumMap.Selected || !isSpawned || !ResolveFighters()) return;
+        TrackGravityWellAim(FieldTime);
+        if (Application.isBatchMode) return;
+        UpdateGravityWellVisual();
+        var foe = fieldOpponent != null ? fieldOpponent.transform : null;
+        double now = FieldTime;
+        var support = grappleAttachment.value;
+        if (grappleAbility != null && grappleAbility.IsActive && support.support != 0 &&
+            support.TryResolve(transform, null, out var grapplePoint))
+            grappleAbility.FollowMovingSupport(grapplePoint);
+        if (isOwner && fieldCaster != null && !fieldCaster.IsCpu && Time.unscaledTime >= nextCosmicHud)
+        {
+            nextCosmicHud = Time.unscaledTime + 0.2f;
+            UpdateTacticalStatus(now);
+        }
+        for (int key = 0; key < FieldCapacity; key++)
+        {
+            if (key == GravityWellSlot) continue;
+            if (!cosmicFields.TryGetValue(key, out var field) || !field.first.TryResolve(transform, foe, out var center))
+            {
+                if (fieldVisuals[key] != null) { Destroy(fieldVisuals[key].gameObject); fieldVisuals[key] = null; }
+                continue;
+            }
+            if (fieldVisuals[key] == null) fieldVisuals[key] = CosmicFieldVisual.Create(transform,field);
+            field.second.TryResolve(transform, foe, out var second);
+            fieldVisuals[key].Draw(field, center, second, now, fieldCaster, fieldOpponent, field.siphon);
+        }
+    }
+    private void UpdateGravityWellVisual()
+    {
+        if (!gravityWellVisual)
+            gravityWellVisual = CosmicFieldVisual.Create(transform, new CosmicFieldState { ability = AbilityId.AttractThrow });
+        bool active = TryGetGravityWell(out var well);
+        if (gravityWellVisual.gameObject.activeSelf != active)
+            gravityWellVisual.gameObject.SetActive(active);
+        if (active) gravityWellVisual.DrawGravityWell(well, FieldTime);
+    }
+
+    private void UpdateTacticalStatus(double now)
+    {
+        for (int slot = 0;slot < slots.Length;slot++)
+        {
+            var choice = slots[slot];
+            if (!choice.HasValue) continue;
+            var btn = GetAbilityButton(slot);
+            if (btn == null) continue;
+            if (tacticalStatus[slot] == null)
+            {
+                var rect = (RectTransform)new GameObject("Tactical status",typeof(RectTransform),typeof(TMPro.TextMeshProUGUI)).transform;
+                rect.SetParent(btn.transform,false);
+                rect.anchorMin = new Vector2(-0.12f,0);
+                rect.anchorMax = new Vector2(1.12f,0.44f);
+                rect.offsetMin = rect.offsetMax = Vector2.zero;
+                var label = rect.GetComponent<TMPro.TextMeshProUGUI>();
+                UIStyle.ApplyText(label,22,Color.white,TMPro.FontStyles.Bold);
+                label.enableWordWrapping = false;
+                label.enableAutoSizing = true; label.fontSizeMin = 9; label.fontSizeMax = 22;
+                label.alignment = TMPro.TextAlignmentOptions.Center;
+                label.color = Color.white;
+                label.raycastTarget = false;
+                tacticalStatus[slot] = label;
+                var sigil=(RectTransform)new GameObject("Cosmic icon",typeof(RectTransform),typeof(CosmicSigil)).transform;
+                sigil.SetParent(btn.transform,false); sigil.anchorMin = new Vector2(0.23f,0.42f); sigil.anchorMax = new Vector2(0.77f,0.96f);
+                sigil.offsetMin=sigil.offsetMax=Vector2.zero;
+                var glyph = sigil.GetComponent<CosmicSigil>();
+                glyph.ability = choice.Value; glyph.raycastTarget = false; glyph.color = ColiseumResonancePillar.Cyan;
+            }
+            string name = choice.Value switch
+            {
+                AbilityId.AttractThrow => TryGetGravityWell(out var well) && !well.launched
+                    ? (well.paired ? "Charging" : "Press to fire") : "Well", AbilityId.RepelThrow => "Parry",
+                AbilityId.Hollow => "Flare", AbilityId.BlackThrow => "Orb",
+                AbilityId.Base => "Platform", AbilityId.Teleport => "Wormhole",
+                AbilityId.Void => "Void", AbilityId.WhiteDwarf => "Dwarf",
+                AbilityId.Magnetar => "Magnetar",
+                AbilityId.AccretionJet => "Jet",
+                _ => choice.Value.ToString()
+            };
+            if (choice == AbilityId.Magnetar && cosmicFields.TryGetValue(5,out var pole)) name = pole.paired ? "Surge ready" : "North · 1/2";
+            if (choice == AbilityId.Echo && echoShadow) name = "Recall " + Mathf.Max(0, Mathf.CeilToInt((float)(echoDisplayUntil-now))) + "s";
+            if (choice == AbilityId.Void) name = "Void " + Mathf.RoundToInt(100*CityCharge/CityCombatKit.DomainCapacity) + "%";
+            if (name == previousSlotStatus[slot]) continue;
+            tacticalStatus[slot].text = previousSlotStatus[slot] = name;
+        }
+    }
+
+    internal bool CpuMagnetarTarget(Vector3 objective, Vector3 target, out Vector3 aim)
+    {
+        aim = objective;
+        if (!cosmicFields.TryGetValue(5,out var field)) return true;
+        if (!field.paired) { aim = target; return true; }
+        if (fieldOpponent == null || !field.first.TryResolve(transform,fieldOpponent.transform,out var a) ||
+            !field.second.TryResolve(transform,fieldOpponent.transform,out var b)) return false;
+        return CosmicFieldRules.SegmentDistance(fieldOpponent.transform.position,a,b) <= 3f;
+    }
+
+    private void RemoveAttachedToOpponent()
+    {
+        if (!isServer || !isSpawned) return;
+        for (int i=0;i<FieldCapacity;i++)
+            if (cosmicFields.TryGetValue(i,out var field) &&
+                (field.first.support == 5 || (field.paired && field.second.support == 5))) cosmicFields.Remove(i);
+    }
+
+    private void ClearCosmicFields()
+    {
+        objectiveWellUntil = 0;
+        suppressWellRelease = false;
+        if (gravityWellVisual) gravityWellVisual.gameObject.SetActive(false);
+        ClearEcho();
+        if (isServer && fieldCaster) CityFractureWorld.InScene(gameObject.scene)?.ClearGravityWell(fieldCaster);
+        if (isServer && isSpawned)
+        {
+            opponentKit?.RemoveAttachedToOpponent();
+            cosmicFields.Clear();
+        }
+        foreach (var visual in fieldVisuals) if (visual != null) Destroy(visual.gameObject);
+        System.Array.Clear(fieldVisuals,0,fieldVisuals.Length);
+       
+        fieldMovement?.ClearTidalDrag();
+    }
+}
+#endif

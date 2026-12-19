@@ -1,0 +1,790 @@
+run,loadout,confirmed_hit_index,seconds_since_spawn,seconds_since_previous_hit
+first verification,brawler,1,5.21,
+first verification,brawler,2,5.97,0.76
+first verification,brawler,3,6.01,0.04
+first verification,brawler,4,9.25,3.24
+first verification,brawler,5,9.56,0.31
+first verification,brawler,6,9.84,0.28
+first verification,brawler,7,22.09,12.25
+first verification,brawler,8,22.15,0.06
+first verification,brawler,9,29.82,7.67
+first verification,brawler,10,38.01,8.19
+first verification,brawler,11,48.71,10.70
+first verification,brawler,12,49.67,0.96
+first verification,brawler,13,52.53,2.86
+first verification,brawler,14,54.51,1.98
+first verification,brawler,15,54.85,0.34
+first verification,brawler,16,57.67,2.82
+first verification,brawler,17,57.69,0.02
+first verification,brawler,18,63.63,5.94
+first verification,brawler,19,66.45,2.82
+first verification,brawler,20,68.19,1.74
+first verification,brawler,21,69.02,0.83
+first verification,brawler,22,69.37,0.35
+first verification,brawler,23,71.97,2.60
+first verification,brawler,24,72.43,0.46
+first verification,brawler,25,73.17,0.74
+first verification,brawler,26,82.57,9.40
+first verification,brawler,27,88.72,6.15
+first verification,brawler,28,92.24,3.52
+first verification,brawler,29,92.36,0.12
+first verification,brawler,30,92.92,0.56
+first verification,brawler,31,97.14,4.22
+first verification,brawler,32,98.27,1.13
+first verification,brawler,33,100.12,1.85
+first verification,brawler,34,100.26,0.14
+first verification,brawler,35,101.59,1.33
+first verification,brawler,36,102.72,1.13
+first verification,brawler,37,104.40,1.68
+first verification,brawler,38,105.96,1.56
+first verification,brawler,39,106.53,0.57
+first verification,brawler,40,113.97,7.44
+first verification,brawler,41,115.38,1.41
+first verification,brawler,42,117.02,1.64
+first verification,brawler,43,118.86,1.84
+first verification,brawler,44,119.53,0.67
+first verification,brawler,45,120.73,1.20
+first verification,brawler,46,122.23,1.50
+first verification,brawler,47,123.57,1.34
+first verification,brawler,48,125.18,1.61
+first verification,brawler,49,126.21,1.03
+first verification,brawler,50,127.95,1.74
+first verification,brawler,51,129.09,1.14
+first verification,brawler,52,152.51,23.42
+first verification,brawler,53,154.40,1.89
+first verification,brawler,54,154.68,0.28
+first verification,brawler,55,156.73,2.05
+first verification,brawler,56,156.77,0.04
+first verification,brawler,57,174.94,18.17
+first verification,brawler,58,182.10,7.16
+first verification,brawler,59,182.18,0.08
+first verification,brawler,60,192.28,10.10
+first verification,brawler,61,194.34,2.06
+first verification,brawler,62,196.64,2.30
+first verification,brawler,63,198.20,1.56
+first verification,brawler,64,198.60,0.40
+first verification,brawler,65,199.21,0.61
+first verification,brawler,66,201.89,2.68
+recovery grapple,brawler,1,2.76,
+recovery grapple,brawler,2,3.74,0.98
+recovery grapple,brawler,3,4.12,0.38
+recovery grapple,brawler,4,5.80,1.68
+recovery grapple,brawler,5,7.69,1.89
+recovery grapple,brawler,6,8.05,0.36
+recovery grapple,brawler,7,8.75,0.70
+recovery grapple,brawler,8,9.48,0.73
+recovery grapple,brawler,9,11.71,2.23
+recovery grapple,brawler,10,17.26,5.55
+recovery grapple,brawler,11,22.73,5.47
+recovery grapple,brawler,12,23.68,0.95
+recovery grapple,brawler,13,24.00,0.32
+recovery grapple,brawler,14,24.95,0.95
+recovery grapple,brawler,15,26.73,1.78
+recovery grapple,brawler,16,28.72,1.99
+recovery grapple,brawler,17,30.58,1.86
+recovery grapple,brawler,18,32.42,1.84
+recovery grapple,brawler,19,36.56,4.14
+recovery grapple,brawler,20,37.37,0.81
+recovery grapple,brawler,21,43.62,6.25
+recovery grapple,brawler,22,46.18,2.56
+recovery grapple,brawler,23,47.20,1.02
+recovery grapple,brawler,24,48.80,1.60
+recovery grapple,brawler,25,49.12,0.32
+recovery grapple,brawler,26,50.48,1.36
+recovery grapple,brawler,27,51.49,1.01
+recovery grapple,brawler,28,56.70,5.21
+recovery grapple,brawler,29,57.62,0.92
+recovery grapple,brawler,30,75.00,17.38
+recovery grapple,brawler,31,76.42,1.42
+recovery grapple,brawler,32,80.66,4.24
+recovery grapple,brawler,33,84.30,3.64
+recovery grapple,brawler,34,98.19,13.89
+recovery grapple,brawler,35,98.31,0.12
+recovery grapple,brawler,36,98.81,0.50
+recovery grapple,brawler,37,99.33,0.52
+recovery grapple,brawler,38,99.83,0.50
+recovery grapple,brawler,39,100.84,1.01
+recovery grapple,brawler,40,101.37,0.53
+recovery grapple,brawler,41,101.87,0.50
+recovery grapple,brawler,42,101.87,0.00
+recovery grapple,brawler,43,102.37,0.50
+recovery grapple,brawler,44,102.89,0.52
+recovery grapple,brawler,45,103.39,0.50
+recovery grapple,brawler,46,103.91,0.52
+recovery grapple,brawler,47,104.43,0.52
+recovery grapple,brawler,48,104.93,0.50
+recovery grapple,brawler,49,105.45,0.52
+recovery grapple,brawler,50,105.95,0.50
+recovery grapple,brawler,51,106.29,0.34
+recovery grapple,brawler,52,106.77,0.48
+recovery grapple,brawler,53,114.15,7.38
+recovery grapple,brawler,54,114.33,0.18
+recovery grapple,brawler,55,114.39,0.06
+recovery grapple,brawler,56,114.39,0.00
+recovery grapple,brawler,57,114.51,0.12
+recovery grapple,brawler,58,115.21,0.70
+recovery grapple,brawler,59,115.53,0.32
+recovery grapple,brawler,60,130.96,15.43
+recovery grapple,brawler,61,131.18,0.22
+recovery grapple,brawler,62,131.96,0.78
+recovery grapple,brawler,63,132.18,0.22
+recovery grapple,brawler,64,137.18,5.00
+recovery grapple,brawler,65,137.40,0.22
+recovery grapple,brawler,66,138.18,0.78
+recovery grapple,brawler,67,138.64,0.46
+recovery grapple,brawler,68,139.18,0.54
+recovery grapple,brawler,69,139.74,0.56
+recovery grapple,brawler,70,140.52,0.78
+recovery grapple,brawler,71,140.74,0.22
+recovery grapple,brawler,72,141.52,0.78
+recovery grapple,brawler,73,141.74,0.22
+recovery grapple,brawler,74,142.52,0.78
+recovery grapple,brawler,75,142.74,0.22
+recovery grapple,brawler,76,143.52,0.78
+recovery grapple,brawler,77,143.74,0.22
+recovery grapple,brawler,78,144.52,0.78
+recovery grapple,brawler,79,144.74,0.22
+recovery grapple,brawler,80,145.52,0.78
+recovery grapple,brawler,81,145.74,0.22
+recovery grapple,brawler,82,146.36,0.62
+recovery grapple,brawler,83,146.52,0.16
+recovery grapple,brawler,84,146.74,0.22
+recovery grapple,brawler,85,148.30,1.56
+recovery grapple,brawler,86,148.30,0.00
+recovery grapple,brawler,87,148.94,0.64
+recovery grapple,brawler,88,150.30,1.36
+recovery grapple,brawler,89,153.48,3.18
+recovery grapple,brawler,90,154.77,1.29
+recovery grapple,brawler,91,155.55,0.78
+recovery grapple,brawler,92,155.77,0.22
+recovery grapple,brawler,93,156.66,0.89
+recovery grapple,brawler,94,156.80,0.14
+recovery grapple,brawler,95,157.24,0.44
+recovery grapple,brawler,96,157.64,0.40
+recovery grapple,brawler,97,157.76,0.12
+recovery grapple,brawler,98,157.77,0.01
+recovery grapple,brawler,99,158.78,1.01
+recovery grapple,brawler,100,159.28,0.50
+recovery grapple,brawler,101,159.30,0.02
+recovery grapple,brawler,102,159.80,0.50
+recovery grapple,brawler,103,160.30,0.50
+recovery grapple,brawler,104,160.80,0.50
+recovery grapple,brawler,105,161.30,0.50
+recovery grapple,brawler,106,161.80,0.50
+recovery grapple,brawler,107,162.30,0.50
+recovery grapple,brawler,108,162.82,0.52
+recovery grapple,brawler,109,163.34,0.52
+recovery grapple,brawler,110,163.84,0.50
+recovery grapple,brawler,111,164.36,0.52
+recovery grapple,brawler,112,164.88,0.52
+recovery grapple,brawler,113,165.22,0.34
+recovery grapple,brawler,114,182.61,17.39
+recovery grapple,brawler,115,182.79,0.18
+recovery grapple,brawler,116,183.97,1.18
+recovery grapple,brawler,117,184.07,0.10
+recovery grapple,brawler,118,187.12,3.05
+recovery grapple,brawler,119,187.23,0.11
+recovery grapple,brawler,120,187.45,0.22
+recovery grapple,brawler,121,188.79,1.34
+recovery grapple,brawler,122,188.83,0.04
+recovery grapple,brawler,123,192.58,3.75
+recovery grapple,brawler,124,193.13,0.55
+recovery grapple,brawler,125,193.58,0.45
+recovery grapple,brawler,126,193.85,0.27
+recovery grapple,brawler,127,194.45,0.60
+recovery grapple,brawler,128,194.58,0.13
+recovery grapple,brawler,129,195.46,0.88
+recovery grapple,brawler,130,196.85,1.39
+recovery grapple,brawler,131,198.43,1.58
+recovery grapple,brawler,132,198.63,0.20
+recovery grapple,brawler,133,198.99,0.36
+recovery grapple,brawler,134,200.15,1.16
+recovery grapple,brawler,135,201.12,0.97
+recovery grapple,brawler,136,203.31,2.19
+recovery grapple,brawler,137,207.25,3.94
+coach intercept and firing perch,brawler,1,2.16,
+coach intercept and firing perch,brawler,2,3.09,0.93
+coach intercept and firing perch,brawler,3,4.12,1.03
+coach intercept and firing perch,brawler,4,4.32,0.20
+coach intercept and firing perch,brawler,5,5.19,0.87
+coach intercept and firing perch,brawler,6,5.19,0.00
+coach intercept and firing perch,brawler,7,5.38,0.19
+coach intercept and firing perch,brawler,8,6.22,0.84
+coach intercept and firing perch,brawler,9,6.42,0.20
+coach intercept and firing perch,brawler,10,7.16,0.74
+coach intercept and firing perch,brawler,11,7.47,0.31
+coach intercept and firing perch,brawler,12,8.33,0.86
+coach intercept and firing perch,brawler,13,8.54,0.21
+coach intercept and firing perch,brawler,14,8.57,0.03
+coach intercept and firing perch,brawler,15,8.59,0.02
+coach intercept and firing perch,brawler,16,9.38,0.79
+coach intercept and firing perch,brawler,17,9.58,0.20
+coach intercept and firing perch,brawler,18,10.44,0.86
+coach intercept and firing perch,brawler,19,10.64,0.20
+coach intercept and firing perch,brawler,20,12.03,1.39
+coach intercept and firing perch,brawler,21,13.48,1.45
+coach intercept and firing perch,brawler,22,13.64,0.16
+coach intercept and firing perch,brawler,23,14.32,0.68
+coach intercept and firing perch,brawler,24,14.69,0.37
+coach intercept and firing perch,brawler,25,15.75,1.06
+coach intercept and firing perch,brawler,26,16.34,0.59
+coach intercept and firing perch,brawler,27,16.82,0.48
+coach intercept and firing perch,brawler,28,18.79,1.97
+coach intercept and firing perch,brawler,29,23.57,4.78
+coach intercept and firing perch,brawler,30,23.57,0.00
+coach intercept and firing perch,brawler,31,23.61,0.04
+coach intercept and firing perch,brawler,32,24.32,0.71
+coach intercept and firing perch,brawler,33,24.47,0.15
+coach intercept and firing perch,brawler,34,24.53,0.06
+coach intercept and firing perch,brawler,35,24.75,0.22
+coach intercept and firing perch,brawler,36,25.27,0.52
+coach intercept and firing perch,brawler,37,25.81,0.54
+coach intercept and firing perch,brawler,38,26.21,0.40
+coach intercept and firing perch,brawler,39,26.59,0.38
+coach intercept and firing perch,brawler,40,37.81,11.22
+coach intercept and firing perch,brawler,41,37.83,0.02
+coach intercept and firing perch,brawler,42,52.61,14.78
+coach intercept and firing perch,brawler,43,52.79,0.18
+coach intercept and firing perch,brawler,44,54.62,1.83
+coach intercept and firing perch,brawler,45,55.23,0.61
+coach intercept and firing perch,brawler,46,63.02,7.79
+coach intercept and firing perch,brawler,47,67.21,4.19
+coach intercept and firing perch,brawler,48,67.53,0.32
+coach intercept and firing perch,brawler,49,70.55,3.02
+coach intercept and firing perch,brawler,50,71.71,1.16
+coach intercept and firing perch,brawler,51,74.21,2.50
+coach intercept and firing perch,brawler,52,74.21,0.00
+coach intercept and firing perch,brawler,53,76.81,2.60
+coach intercept and firing perch,brawler,54,77.09,0.28
+coach intercept and firing perch,brawler,55,85.01,7.92
+coach intercept and firing perch,brawler,56,85.09,0.08
+coach intercept and firing perch,brawler,57,93.00,7.91
+coach intercept and firing perch,brawler,58,97.82,4.82
+coach intercept and firing perch,brawler,59,97.94,0.12
+coach intercept and firing perch,brawler,60,103.00,5.06
+coach intercept and firing perch,brawler,61,106.62,3.62
+coach intercept and firing perch,brawler,62,106.62,0.00
+coach intercept and firing perch,brawler,63,106.68,0.06
+coach intercept and firing perch,brawler,64,111.78,5.10
+coach intercept and firing perch,brawler,65,111.87,0.09
+coach intercept and firing perch,brawler,66,112.17,0.30
+coach intercept and firing perch,brawler,67,113.66,1.49
+coach intercept and firing perch,brawler,68,113.83,0.17
+coach intercept and firing perch,brawler,69,114.57,0.74
+coach intercept and firing perch,brawler,70,114.94,0.37
+coach intercept and firing perch,brawler,71,115.67,0.73
+coach intercept and firing perch,brawler,72,116.13,0.46
+coach intercept and firing perch,brawler,73,124.04,7.91
+coach intercept and firing perch,brawler,74,124.04,0.00
+coach intercept and firing perch,brawler,75,127.29,3.25
+coach intercept and firing perch,brawler,76,134.29,7.00
+coach intercept and firing perch,brawler,77,143.41,9.12
+coach intercept and firing perch,brawler,78,154.19,10.78
+coach intercept and firing perch,brawler,79,156.31,2.12
+coach intercept and firing perch,brawler,80,156.71,0.40
+coach intercept and firing perch,brawler,81,157.92,1.21
+coach intercept and firing perch,brawler,82,159.27,1.35
+coach intercept and firing perch,brawler,83,160.86,1.59
+coach intercept and firing perch,brawler,84,172.70,11.84
+coach intercept and firing perch,brawler,85,183.76,11.06
+coach intercept and firing perch,brawler,86,183.90,0.14
+coach intercept and firing perch,brawler,87,186.50,2.60
+coach intercept and firing perch,brawler,88,191.06,4.56
+first verification,zoner,1,2.92,
+first verification,zoner,2,7.64,4.72
+first verification,zoner,3,7.72,0.08
+first verification,zoner,4,24.00,16.28
+first verification,zoner,5,32.14,8.14
+first verification,zoner,6,34.28,2.14
+first verification,zoner,7,34.30,0.02
+first verification,zoner,8,34.32,0.02
+first verification,zoner,9,34.35,0.03
+first verification,zoner,10,34.36,0.01
+first verification,zoner,11,34.56,0.20
+first verification,zoner,12,34.58,0.02
+first verification,zoner,13,34.59,0.01
+first verification,zoner,14,34.60,0.01
+first verification,zoner,15,34.63,0.03
+first verification,zoner,16,34.64,0.01
+first verification,zoner,17,34.66,0.02
+first verification,zoner,18,34.68,0.02
+first verification,zoner,19,34.70,0.02
+first verification,zoner,20,35.15,0.45
+first verification,zoner,21,35.29,0.14
+first verification,zoner,22,36.29,1.00
+first verification,zoner,23,36.79,0.50
+first verification,zoner,24,37.15,0.36
+first verification,zoner,25,39.20,2.05
+first verification,zoner,26,39.22,0.02
+first verification,zoner,27,39.24,0.02
+first verification,zoner,28,39.26,0.02
+first verification,zoner,29,39.28,0.02
+first verification,zoner,30,39.30,0.02
+first verification,zoner,31,39.32,0.02
+first verification,zoner,32,39.34,0.02
+first verification,zoner,33,39.36,0.02
+first verification,zoner,34,39.38,0.02
+first verification,zoner,35,39.40,0.02
+first verification,zoner,36,39.42,0.02
+first verification,zoner,37,39.44,0.02
+first verification,zoner,38,39.45,0.01
+first verification,zoner,39,39.48,0.03
+first verification,zoner,40,39.54,0.06
+first verification,zoner,41,45.32,5.78
+first verification,zoner,42,47.88,2.56
+first verification,zoner,43,49.05,1.17
+first verification,zoner,44,49.10,0.05
+first verification,zoner,45,49.12,0.02
+first verification,zoner,46,49.14,0.02
+first verification,zoner,47,49.16,0.02
+first verification,zoner,48,49.18,0.02
+first verification,zoner,49,49.20,0.02
+first verification,zoner,50,49.22,0.02
+first verification,zoner,51,49.24,0.02
+first verification,zoner,52,49.26,0.02
+first verification,zoner,53,49.28,0.02
+first verification,zoner,54,49.30,0.02
+first verification,zoner,55,49.32,0.02
+first verification,zoner,56,49.34,0.02
+first verification,zoner,57,49.36,0.02
+first verification,zoner,58,49.38,0.02
+first verification,zoner,59,49.40,0.02
+first verification,zoner,60,49.42,0.02
+first verification,zoner,61,49.44,0.02
+first verification,zoner,62,49.46,0.02
+first verification,zoner,63,49.48,0.02
+first verification,zoner,64,49.50,0.02
+first verification,zoner,65,49.99,0.49
+first verification,zoner,66,55.45,5.46
+first verification,zoner,67,55.99,0.54
+first verification,zoner,68,57.84,1.85
+first verification,zoner,69,58.96,1.12
+first verification,zoner,70,61.06,2.10
+first verification,zoner,71,66.11,5.05
+first verification,zoner,72,66.94,0.83
+first verification,zoner,73,69.17,2.23
+first verification,zoner,74,74.14,4.97
+first verification,zoner,75,74.89,0.75
+first verification,zoner,76,74.91,0.02
+first verification,zoner,77,74.93,0.02
+first verification,zoner,78,74.95,0.02
+first verification,zoner,79,75.24,0.29
+first verification,zoner,80,75.29,0.05
+first verification,zoner,81,75.29,0.00
+first verification,zoner,82,87.99,12.70
+first verification,zoner,83,98.15,10.16
+first verification,zoner,84,98.21,0.06
+first verification,zoner,85,100.35,2.14
+first verification,zoner,86,106.28,5.93
+first verification,zoner,87,111.04,4.76
+first verification,zoner,88,118.08,7.04
+first verification,zoner,89,130.76,12.68
+first verification,zoner,90,146.72,15.96
+first verification,zoner,91,148.05,1.33
+first verification,zoner,92,148.98,0.93
+first verification,zoner,93,149.68,0.70
+first verification,zoner,94,150.02,0.34
+first verification,zoner,95,150.05,0.03
+first verification,zoner,96,150.07,0.02
+first verification,zoner,97,150.08,0.01
+first verification,zoner,98,150.11,0.03
+first verification,zoner,99,162.51,12.40
+first verification,zoner,100,168.46,5.95
+first verification,zoner,101,168.74,0.28
+first verification,zoner,102,169.46,0.72
+first verification,zoner,103,170.46,1.00
+first verification,zoner,104,170.55,0.09
+first verification,zoner,105,170.57,0.02
+first verification,zoner,106,170.59,0.02
+first verification,zoner,107,170.61,0.02
+first verification,zoner,108,170.63,0.02
+first verification,zoner,109,170.65,0.02
+first verification,zoner,110,170.67,0.02
+first verification,zoner,111,170.69,0.02
+first verification,zoner,112,170.71,0.02
+first verification,zoner,113,170.73,0.02
+first verification,zoner,114,170.75,0.02
+first verification,zoner,115,170.77,0.02
+first verification,zoner,116,170.79,0.02
+first verification,zoner,117,170.81,0.02
+first verification,zoner,118,170.83,0.02
+first verification,zoner,119,170.85,0.02
+first verification,zoner,120,170.87,0.02
+first verification,zoner,121,170.89,0.02
+first verification,zoner,122,170.91,0.02
+first verification,zoner,123,170.93,0.02
+first verification,zoner,124,170.95,0.02
+first verification,zoner,125,170.97,0.02
+first verification,zoner,126,170.99,0.02
+first verification,zoner,127,171.01,0.02
+first verification,zoner,128,171.03,0.02
+first verification,zoner,129,171.05,0.02
+first verification,zoner,130,171.07,0.02
+first verification,zoner,131,171.09,0.02
+first verification,zoner,132,171.11,0.02
+first verification,zoner,133,171.13,0.02
+first verification,zoner,134,171.15,0.02
+first verification,zoner,135,171.17,0.02
+first verification,zoner,136,171.19,0.02
+first verification,zoner,137,171.21,0.02
+first verification,zoner,138,171.23,0.02
+first verification,zoner,139,171.25,0.02
+first verification,zoner,140,171.27,0.02
+first verification,zoner,141,178.63,7.36
+first verification,zoner,142,179.97,1.34
+first verification,zoner,143,180.65,0.68
+first verification,zoner,144,180.74,0.09
+first verification,zoner,145,182.11,1.37
+first verification,zoner,146,185.17,3.06
+first verification,zoner,147,187.09,1.92
+first verification,zoner,148,187.66,0.57
+recovery grapple,zoner,1,3.13,
+recovery grapple,zoner,2,3.14,0.01
+recovery grapple,zoner,3,3.18,0.04
+recovery grapple,zoner,4,3.19,0.01
+recovery grapple,zoner,5,3.21,0.02
+recovery grapple,zoner,6,3.23,0.02
+recovery grapple,zoner,7,3.25,0.02
+recovery grapple,zoner,8,3.27,0.02
+recovery grapple,zoner,9,3.29,0.02
+recovery grapple,zoner,10,3.32,0.03
+recovery grapple,zoner,11,3.33,0.01
+recovery grapple,zoner,12,3.35,0.02
+recovery grapple,zoner,13,3.37,0.02
+recovery grapple,zoner,14,3.40,0.03
+recovery grapple,zoner,15,3.41,0.01
+recovery grapple,zoner,16,3.41,0.00
+recovery grapple,zoner,17,3.43,0.02
+recovery grapple,zoner,18,3.45,0.02
+recovery grapple,zoner,19,3.47,0.02
+recovery grapple,zoner,20,3.49,0.02
+recovery grapple,zoner,21,4.09,0.60
+recovery grapple,zoner,22,4.11,0.02
+recovery grapple,zoner,23,4.14,0.03
+recovery grapple,zoner,24,4.15,0.01
+recovery grapple,zoner,25,4.17,0.02
+recovery grapple,zoner,26,4.19,0.02
+recovery grapple,zoner,27,4.21,0.02
+recovery grapple,zoner,28,4.24,0.03
+recovery grapple,zoner,29,4.25,0.01
+recovery grapple,zoner,30,4.27,0.02
+recovery grapple,zoner,31,4.29,0.02
+recovery grapple,zoner,32,4.31,0.02
+recovery grapple,zoner,33,4.34,0.03
+recovery grapple,zoner,34,4.35,0.01
+recovery grapple,zoner,35,4.93,0.58
+recovery grapple,zoner,36,4.96,0.03
+recovery grapple,zoner,37,4.97,0.01
+recovery grapple,zoner,38,5.00,0.03
+recovery grapple,zoner,39,5.00,0.00
+recovery grapple,zoner,40,5.01,0.01
+recovery grapple,zoner,41,5.03,0.02
+recovery grapple,zoner,42,5.05,0.02
+recovery grapple,zoner,43,5.07,0.02
+recovery grapple,zoner,44,5.10,0.03
+recovery grapple,zoner,45,5.11,0.01
+recovery grapple,zoner,46,5.13,0.02
+recovery grapple,zoner,47,7.29,2.16
+recovery grapple,zoner,48,7.35,0.06
+recovery grapple,zoner,49,9.59,2.24
+recovery grapple,zoner,50,11.19,1.60
+recovery grapple,zoner,51,24.36,13.17
+recovery grapple,zoner,52,24.37,0.01
+recovery grapple,zoner,53,24.38,0.01
+recovery grapple,zoner,54,24.41,0.03
+recovery grapple,zoner,55,24.44,0.03
+recovery grapple,zoner,56,24.55,0.11
+recovery grapple,zoner,57,28.05,3.50
+recovery grapple,zoner,58,28.35,0.30
+recovery grapple,zoner,59,28.37,0.02
+recovery grapple,zoner,60,28.40,0.03
+recovery grapple,zoner,61,28.41,0.01
+recovery grapple,zoner,62,28.43,0.02
+recovery grapple,zoner,63,28.45,0.02
+recovery grapple,zoner,64,28.47,0.02
+recovery grapple,zoner,65,31.19,2.72
+recovery grapple,zoner,66,31.89,0.70
+recovery grapple,zoner,67,32.01,0.12
+recovery grapple,zoner,68,35.19,3.18
+recovery grapple,zoner,69,35.25,0.06
+recovery grapple,zoner,70,35.27,0.02
+recovery grapple,zoner,71,35.29,0.02
+recovery grapple,zoner,72,35.31,0.02
+recovery grapple,zoner,73,35.33,0.02
+recovery grapple,zoner,74,44.89,9.56
+recovery grapple,zoner,75,45.69,0.80
+recovery grapple,zoner,76,52.19,6.50
+recovery grapple,zoner,77,52.91,0.72
+recovery grapple,zoner,78,53.00,0.09
+recovery grapple,zoner,79,56.99,3.99
+recovery grapple,zoner,80,76.81,19.82
+recovery grapple,zoner,81,78.04,1.23
+recovery grapple,zoner,82,79.01,0.97
+recovery grapple,zoner,83,79.11,0.10
+recovery grapple,zoner,84,80.91,1.80
+recovery grapple,zoner,85,83.72,2.81
+recovery grapple,zoner,86,84.46,0.74
+recovery grapple,zoner,87,88.01,3.55
+recovery grapple,zoner,88,88.04,0.03
+recovery grapple,zoner,89,88.06,0.02
+recovery grapple,zoner,90,88.08,0.02
+recovery grapple,zoner,91,100.02,11.94
+recovery grapple,zoner,92,114.46,14.44
+recovery grapple,zoner,93,116.13,1.67
+recovery grapple,zoner,94,127.11,10.98
+coach intercept and firing perch,zoner,1,4.19,
+coach intercept and firing perch,zoner,2,4.21,0.02
+coach intercept and firing perch,zoner,3,4.24,0.03
+coach intercept and firing perch,zoner,4,4.25,0.01
+coach intercept and firing perch,zoner,5,4.27,0.02
+coach intercept and firing perch,zoner,6,4.29,0.02
+coach intercept and firing perch,zoner,7,4.31,0.02
+coach intercept and firing perch,zoner,8,4.31,0.00
+coach intercept and firing perch,zoner,9,4.33,0.02
+coach intercept and firing perch,zoner,10,4.35,0.02
+coach intercept and firing perch,zoner,11,4.37,0.02
+coach intercept and firing perch,zoner,12,4.39,0.02
+coach intercept and firing perch,zoner,13,4.41,0.02
+coach intercept and firing perch,zoner,14,4.43,0.02
+coach intercept and firing perch,zoner,15,4.45,0.02
+coach intercept and firing perch,zoner,16,4.47,0.02
+coach intercept and firing perch,zoner,17,4.49,0.02
+coach intercept and firing perch,zoner,18,4.51,0.02
+coach intercept and firing perch,zoner,19,4.53,0.02
+coach intercept and firing perch,zoner,20,4.55,0.02
+coach intercept and firing perch,zoner,21,4.57,0.02
+coach intercept and firing perch,zoner,22,4.59,0.02
+coach intercept and firing perch,zoner,23,10.89,6.30
+coach intercept and firing perch,zoner,24,12.35,1.46
+coach intercept and firing perch,zoner,25,13.75,1.40
+coach intercept and firing perch,zoner,26,14.90,1.15
+coach intercept and firing perch,zoner,27,14.93,0.03
+coach intercept and firing perch,zoner,28,14.95,0.02
+coach intercept and firing perch,zoner,29,14.98,0.03
+coach intercept and firing perch,zoner,30,14.99,0.01
+coach intercept and firing perch,zoner,31,15.01,0.02
+coach intercept and firing perch,zoner,32,15.02,0.01
+coach intercept and firing perch,zoner,33,15.05,0.03
+coach intercept and firing perch,zoner,34,15.07,0.02
+coach intercept and firing perch,zoner,35,15.09,0.02
+coach intercept and firing perch,zoner,36,15.11,0.02
+coach intercept and firing perch,zoner,37,15.12,0.01
+coach intercept and firing perch,zoner,38,15.15,0.03
+coach intercept and firing perch,zoner,39,15.17,0.02
+coach intercept and firing perch,zoner,40,15.19,0.02
+coach intercept and firing perch,zoner,41,15.21,0.02
+coach intercept and firing perch,zoner,42,15.22,0.01
+coach intercept and firing perch,zoner,43,15.25,0.03
+coach intercept and firing perch,zoner,44,15.27,0.02
+coach intercept and firing perch,zoner,45,15.29,0.02
+coach intercept and firing perch,zoner,46,15.31,0.02
+coach intercept and firing perch,zoner,47,15.32,0.01
+coach intercept and firing perch,zoner,48,15.35,0.03
+coach intercept and firing perch,zoner,49,15.37,0.02
+coach intercept and firing perch,zoner,50,15.39,0.02
+coach intercept and firing perch,zoner,51,15.41,0.02
+coach intercept and firing perch,zoner,52,15.42,0.01
+coach intercept and firing perch,zoner,53,15.45,0.03
+coach intercept and firing perch,zoner,54,15.47,0.02
+coach intercept and firing perch,zoner,55,15.49,0.02
+coach intercept and firing perch,zoner,56,15.51,0.02
+coach intercept and firing perch,zoner,57,15.52,0.01
+coach intercept and firing perch,zoner,58,15.55,0.03
+coach intercept and firing perch,zoner,59,15.57,0.02
+coach intercept and firing perch,zoner,60,15.59,0.02
+coach intercept and firing perch,zoner,61,15.60,0.01
+coach intercept and firing perch,zoner,62,15.62,0.02
+coach intercept and firing perch,zoner,63,15.65,0.03
+coach intercept and firing perch,zoner,64,15.67,0.02
+coach intercept and firing perch,zoner,65,15.69,0.02
+coach intercept and firing perch,zoner,66,15.70,0.01
+coach intercept and firing perch,zoner,67,15.72,0.02
+coach intercept and firing perch,zoner,68,15.75,0.03
+coach intercept and firing perch,zoner,69,15.77,0.02
+coach intercept and firing perch,zoner,70,15.79,0.02
+coach intercept and firing perch,zoner,71,15.80,0.01
+coach intercept and firing perch,zoner,72,15.82,0.02
+coach intercept and firing perch,zoner,73,15.85,0.03
+coach intercept and firing perch,zoner,74,15.87,0.02
+coach intercept and firing perch,zoner,75,15.89,0.02
+coach intercept and firing perch,zoner,76,15.90,0.01
+coach intercept and firing perch,zoner,77,15.91,0.01
+coach intercept and firing perch,zoner,78,15.92,0.01
+coach intercept and firing perch,zoner,79,15.95,0.03
+coach intercept and firing perch,zoner,80,15.97,0.02
+coach intercept and firing perch,zoner,81,15.99,0.02
+coach intercept and firing perch,zoner,82,16.01,0.02
+coach intercept and firing perch,zoner,83,16.02,0.01
+coach intercept and firing perch,zoner,84,16.06,0.04
+coach intercept and firing perch,zoner,85,16.07,0.01
+coach intercept and firing perch,zoner,86,16.08,0.01
+coach intercept and firing perch,zoner,87,16.10,0.02
+coach intercept and firing perch,zoner,88,16.10,0.00
+coach intercept and firing perch,zoner,89,16.13,0.03
+coach intercept and firing perch,zoner,90,16.15,0.02
+coach intercept and firing perch,zoner,91,16.16,0.01
+coach intercept and firing perch,zoner,92,16.17,0.01
+coach intercept and firing perch,zoner,93,16.19,0.02
+coach intercept and firing perch,zoner,94,16.21,0.02
+coach intercept and firing perch,zoner,95,16.23,0.02
+coach intercept and firing perch,zoner,96,16.25,0.02
+coach intercept and firing perch,zoner,97,16.33,0.08
+coach intercept and firing perch,zoner,98,16.55,0.22
+coach intercept and firing perch,zoner,99,16.57,0.02
+coach intercept and firing perch,zoner,100,16.59,0.02
+coach intercept and firing perch,zoner,101,16.61,0.02
+coach intercept and firing perch,zoner,102,16.63,0.02
+coach intercept and firing perch,zoner,103,16.65,0.02
+coach intercept and firing perch,zoner,104,16.67,0.02
+coach intercept and firing perch,zoner,105,16.68,0.01
+coach intercept and firing perch,zoner,106,16.71,0.03
+coach intercept and firing perch,zoner,107,16.73,0.02
+coach intercept and firing perch,zoner,108,16.73,0.00
+coach intercept and firing perch,zoner,109,16.77,0.04
+coach intercept and firing perch,zoner,110,16.79,0.02
+coach intercept and firing perch,zoner,111,16.81,0.02
+coach intercept and firing perch,zoner,112,16.83,0.02
+coach intercept and firing perch,zoner,113,16.85,0.02
+coach intercept and firing perch,zoner,114,16.87,0.02
+coach intercept and firing perch,zoner,115,16.89,0.02
+coach intercept and firing perch,zoner,116,16.91,0.02
+coach intercept and firing perch,zoner,117,16.96,0.05
+coach intercept and firing perch,zoner,118,17.21,0.25
+coach intercept and firing perch,zoner,119,18.45,1.24
+coach intercept and firing perch,zoner,120,18.47,0.02
+coach intercept and firing perch,zoner,121,23.63,5.16
+coach intercept and firing perch,zoner,122,27.79,4.16
+coach intercept and firing perch,zoner,123,27.81,0.02
+coach intercept and firing perch,zoner,124,31.25,3.44
+coach intercept and firing perch,zoner,125,39.65,8.40
+coach intercept and firing perch,zoner,126,42.95,3.30
+coach intercept and firing perch,zoner,127,43.01,0.06
+coach intercept and firing perch,zoner,128,43.02,0.01
+coach intercept and firing perch,zoner,129,43.05,0.03
+coach intercept and firing perch,zoner,130,45.39,2.34
+coach intercept and firing perch,zoner,131,46.08,0.69
+coach intercept and firing perch,zoner,132,46.08,0.00
+coach intercept and firing perch,zoner,133,47.19,1.11
+coach intercept and firing perch,zoner,134,48.58,1.39
+coach intercept and firing perch,zoner,135,48.91,0.33
+coach intercept and firing perch,zoner,136,48.93,0.02
+coach intercept and firing perch,zoner,137,48.95,0.02
+coach intercept and firing perch,zoner,138,48.97,0.02
+coach intercept and firing perch,zoner,139,48.99,0.02
+coach intercept and firing perch,zoner,140,49.01,0.02
+coach intercept and firing perch,zoner,141,49.03,0.02
+coach intercept and firing perch,zoner,142,49.05,0.02
+coach intercept and firing perch,zoner,143,49.06,0.01
+coach intercept and firing perch,zoner,144,49.09,0.03
+coach intercept and firing perch,zoner,145,49.11,0.02
+coach intercept and firing perch,zoner,146,49.13,0.02
+coach intercept and firing perch,zoner,147,49.15,0.02
+coach intercept and firing perch,zoner,148,49.17,0.02
+coach intercept and firing perch,zoner,149,49.18,0.01
+coach intercept and firing perch,zoner,150,49.21,0.03
+coach intercept and firing perch,zoner,151,49.23,0.02
+coach intercept and firing perch,zoner,152,49.25,0.02
+coach intercept and firing perch,zoner,153,49.27,0.02
+coach intercept and firing perch,zoner,154,49.28,0.01
+coach intercept and firing perch,zoner,155,49.31,0.03
+coach intercept and firing perch,zoner,156,49.33,0.02
+coach intercept and firing perch,zoner,157,49.35,0.02
+coach intercept and firing perch,zoner,158,49.36,0.01
+coach intercept and firing perch,zoner,159,49.38,0.02
+coach intercept and firing perch,zoner,160,49.40,0.02
+coach intercept and firing perch,zoner,161,49.43,0.03
+coach intercept and firing perch,zoner,162,49.44,0.01
+coach intercept and firing perch,zoner,163,50.09,0.65
+coach intercept and firing perch,zoner,164,50.09,0.00
+coach intercept and firing perch,zoner,165,57.65,7.56
+coach intercept and firing perch,zoner,166,58.37,0.72
+coach intercept and firing perch,zoner,167,61.99,3.62
+coach intercept and firing perch,zoner,168,62.03,0.04
+coach intercept and firing perch,zoner,169,67.53,5.50
+coach intercept and firing perch,zoner,170,69.61,2.08
+coach intercept and firing perch,zoner,171,69.63,0.02
+coach intercept and firing perch,zoner,172,69.65,0.02
+coach intercept and firing perch,zoner,173,69.67,0.02
+coach intercept and firing perch,zoner,174,69.69,0.02
+coach intercept and firing perch,zoner,175,69.71,0.02
+coach intercept and firing perch,zoner,176,69.73,0.02
+coach intercept and firing perch,zoner,177,69.75,0.02
+coach intercept and firing perch,zoner,178,69.77,0.02
+coach intercept and firing perch,zoner,179,69.79,0.02
+coach intercept and firing perch,zoner,180,73.65,3.86
+coach intercept and firing perch,zoner,181,92.46,18.81
+coach intercept and firing perch,zoner,182,93.60,1.14
+coach intercept and firing perch,zoner,183,93.64,0.04
+coach intercept and firing perch,zoner,184,93.65,0.01
+coach intercept and firing perch,zoner,185,94.19,0.54
+coach intercept and firing perch,zoner,186,94.34,0.15
+coach intercept and firing perch,zoner,187,99.76,5.42
+coach intercept and firing perch,zoner,188,108.70,8.94
+coach intercept and firing perch,zoner,189,108.78,0.08
+coach intercept and firing perch,zoner,190,120.26,11.48
+coach intercept and firing perch,zoner,191,127.59,7.33
+coach intercept and firing perch,zoner,192,130.87,3.28
+coach intercept and firing perch,zoner,193,131.32,0.45
+coach intercept and firing perch,zoner,194,131.34,0.02
+coach intercept and firing perch,zoner,195,131.37,0.03
+coach intercept and firing perch,zoner,196,131.37,0.00
+coach intercept and firing perch,zoner,197,131.39,0.02
+coach intercept and firing perch,zoner,198,131.40,0.01
+coach intercept and firing perch,zoner,199,131.43,0.03
+coach intercept and firing perch,zoner,200,131.45,0.02
+coach intercept and firing perch,zoner,201,131.47,0.02
+coach intercept and firing perch,zoner,202,131.49,0.02
+coach intercept and firing perch,zoner,203,131.49,0.00
+coach intercept and firing perch,zoner,204,131.50,0.01
+coach intercept and firing perch,zoner,205,131.52,0.02
+coach intercept and firing perch,zoner,206,131.55,0.03
+coach intercept and firing perch,zoner,207,131.57,0.02
+coach intercept and firing perch,zoner,208,131.58,0.01
+coach intercept and firing perch,zoner,209,132.37,0.79
+coach intercept and firing perch,zoner,210,134.56,2.19
+coach intercept and firing perch,zoner,211,135.47,0.91
+coach intercept and firing perch,zoner,212,135.47,0.00
+coach intercept and firing perch,zoner,213,136.57,1.10
+coach intercept and firing perch,zoner,214,141.64,5.07
+coach intercept and firing perch,zoner,215,145.44,3.80
+coach intercept and firing perch,zoner,216,145.48,0.04
+coach intercept and firing perch,zoner,217,145.49,0.01
+coach intercept and firing perch,zoner,218,145.51,0.02
+coach intercept and firing perch,zoner,219,145.53,0.02
+coach intercept and firing perch,zoner,220,145.54,0.01
+coach intercept and firing perch,zoner,221,145.57,0.03
+coach intercept and firing perch,zoner,222,145.59,0.02
+coach intercept and firing perch,zoner,223,145.61,0.02
+coach intercept and firing perch,zoner,224,145.63,0.02
+coach intercept and firing perch,zoner,225,145.64,0.01
+coach intercept and firing perch,zoner,226,145.67,0.03
+coach intercept and firing perch,zoner,227,145.69,0.02
+coach intercept and firing perch,zoner,228,145.71,0.02
+coach intercept and firing perch,zoner,229,145.73,0.02
+coach intercept and firing perch,zoner,230,145.74,0.01
+coach intercept and firing perch,zoner,231,145.78,0.04
+coach intercept and firing perch,zoner,232,145.79,0.01
+coach intercept and firing perch,zoner,233,145.81,0.02
+coach intercept and firing perch,zoner,234,145.83,0.02
+coach intercept and firing perch,zoner,235,145.85,0.02
+coach intercept and firing perch,zoner,236,145.88,0.03
+coach intercept and firing perch,zoner,237,150.27,4.39
+coach intercept and firing perch,zoner,238,150.27,0.00
+coach intercept and firing perch,zoner,239,165.77,15.50
+coach intercept and firing perch,zoner,240,172.78,7.01
+coach intercept and firing perch,zoner,241,173.60,0.82
+coach intercept and firing perch,zoner,242,174.95,1.35
+coach intercept and firing perch,zoner,243,175.09,0.14
+coach intercept and firing perch,zoner,244,186.20,11.11
+coach intercept and firing perch,zoner,245,186.22,0.02
+coach intercept and firing perch,zoner,246,186.24,0.02
+coach intercept and firing perch,zoner,247,186.26,0.02
+coach intercept and firing perch,zoner,248,186.28,0.02
+coach intercept and firing perch,zoner,249,186.30,0.02
+coach intercept and firing perch,zoner,250,186.32,0.02
+coach intercept and firing perch,zoner,251,186.34,0.02
+coach intercept and firing perch,zoner,252,187.12,0.78
+coach intercept and firing perch,zoner,253,189.46,2.34
+coach intercept and firing perch,zoner,254,193.52,4.06
+coach intercept and firing perch,zoner,255,193.52,0.00
+coach intercept and firing perch,zoner,256,193.52,0.00

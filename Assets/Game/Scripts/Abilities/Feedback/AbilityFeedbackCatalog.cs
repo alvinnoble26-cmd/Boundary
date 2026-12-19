@@ -215,6 +215,22 @@ public static class AbilityFeedbackCatalog
                 return new AbilityFeedbackProfile("BASE",
                     new Color(0.42f, 0.78f, 1f, 1f), AbilityHitVoice.Ice,
                     660f, 2.76f, 0.90f, 0.12f, 0.42f, 1.5f);
+
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            case AbilityId.AccretionJet:
+                return new AbilityFeedbackProfile("ACCRETION JET",new Color(.36f,.74f,1f),AbilityHitVoice.EnergyBlast,
+                    85f,1.7f,.39f,.75f,.58f,7f);
+            case AbilityId.Magnetar:
+                return new AbilityFeedbackProfile("MAGNETAR FLUX",new Color(.12f,1f,.88f),AbilityHitVoice.Electric,
+                    410f,2.7f,.68f,.54f,.29f,1.5f,.78f);
+            case AbilityId.WhiteDwarf:
+                return new AbilityFeedbackProfile("WHITE DWARF COLLAPSE",new Color(1f,.85f,.58f),AbilityHitVoice.Gravity,
+                    60f,1.6f,.35f,.4f,.65f,10f);
+#endif
+            case AbilityId.Spider:
+                return new AbilityFeedbackProfile("SPIDER",
+                    new Color(0.16f, 0.12f, 0.23f, 1f), AbilityHitVoice.Electric,
+                    112f, 1.72f, 0.62f, 0.82f, 0.34f, 0.9f);
         }
 
         return Unattributed;

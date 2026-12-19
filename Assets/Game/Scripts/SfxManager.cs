@@ -151,6 +151,9 @@ public class SfxManager : MonoBehaviour
         I?.PlayWorld(clip, position, volume, maximumDuration, maximumDistance);
     }
 
+    public static void PlayRescueArrival(Vector3 position) =>
+        I?.PlayWorld(I.teleport,position,.36f,-1f,32f);
+
     public static void PlayTeleport(Vector3 position) =>
         I?.PlayWorld(I.teleport, position, 1f, -1f, AbilitySoundMaxDistance);
     public static void PlayLethalHit() => I?.Play(I.lethalHit);

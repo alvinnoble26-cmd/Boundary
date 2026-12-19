@@ -140,7 +140,8 @@ public sealed class BoundaryArenaPresentation : MonoBehaviour
 
     private void Awake()
     {
-        LoadAuthoredArenaSnapshot();
+        if (!BoundarySkyline.Enabled)
+            LoadAuthoredArenaSnapshot();
         Instance = this;
     }
 
@@ -240,6 +241,9 @@ public sealed class BoundaryArenaPresentation : MonoBehaviour
         match = GetComponent<BoundaryMatchController>();
         if (match == null)
             match = BoundaryMatchController.Instance;
+
+        if (BoundarySkyline.Enabled)
+            return; // The skyline belongs to the scene and exists before the network director.
 
         buildVisuals = ShouldBuildVisuals();
         if (buildVisuals)
@@ -347,7 +351,7 @@ public sealed class BoundaryArenaPresentation : MonoBehaviour
         // complete. A rendering failure can therefore never remove physics.
         DisableLegacyArena();
         if (!editorPreview)
-            AlignSpawnsAndExistingPlayers();
+            AlignExistingPlayersToSurface();
 
         if (includeVisuals)
         {
@@ -407,7 +411,7 @@ public sealed class BoundaryArenaPresentation : MonoBehaviour
         }
 
         DisableLegacyArena();
-        AlignSpawnsAndExistingPlayers();
+        AlignExistingPlayersToSurface();
         built = true;
         Debug.Log($"[BoundaryArenaPresentation] Adopted {GeneratedPlatformColliderCount} saved arena colliders without regenerating geometry.");
         return true;
@@ -1007,18 +1011,8 @@ public sealed class BoundaryArenaPresentation : MonoBehaviour
         return SurfaceYForBand(CollapseBand(radius));
     }
 
-    private void AlignSpawnsAndExistingPlayers()
+    private void AlignExistingPlayersToSurface()
     {
-        GameObject[] spawnPoints = GameObject.FindGameObjectsWithTag("SpawnPoint");
-        foreach (GameObject spawnPoint in spawnPoints)
-        {
-            Vector3 flat = spawnPoint.transform.position - match.ArenaCenter;
-            flat.y = 0f;
-            Vector3 position = spawnPoint.transform.position;
-            position.y = SurfaceYAtRadius(flat.magnitude) + PlayerMovement.StandingCenterHeight;
-            spawnPoint.transform.position = position;
-        }
-
         PlayerMovement[] players = FindObjectsByType<PlayerMovement>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
         foreach (PlayerMovement player in players)
         {

@@ -194,17 +194,15 @@ public static class MenuUIStyler
         StyleJoinPanel(joinPanel, codeInput, theme);
         StyleHostPanel(hostPanel, hostCode, theme);
 
-        MenuUIController controller = canvas.GetComponent<MenuUIController>();
+        MenuUIController controller = FindSceneObject<MenuUIController>(scene, "MenuUIController");
         Transform lost = canvas.transform.Find("Lost");
         Transform won = canvas.transform.Find("Won");
-        TMP_Text loseReason = StyleResultPanel(lost, false, controller, theme);
-        TMP_Text winReason = StyleResultPanel(won, true, controller, theme);
+        StyleResultPanel(lost, false, controller, theme);
+        StyleResultPanel(won, true, controller, theme);
         if (controller != null)
         {
-            SerializedObject serializedController = new SerializedObject(controller);
-            serializedController.FindProperty("loseReasonText").objectReferenceValue = loseReason;
-            serializedController.FindProperty("winReasonText").objectReferenceValue = winReason;
-            serializedController.ApplyModifiedPropertiesWithoutUndo();
+            controller.EnsureResultLabels();
+            EditorUtility.SetDirty(controller);
         }
         RepairMenuLobbyReferences(canvas, canvas.transform.Find("MainMenu"), canvas.transform.Find("HostLobbyPanel"));
         EditorSceneManager.MarkSceneDirty(scene);
@@ -611,7 +609,7 @@ public static class MenuUIStyler
     private static void StyleStartMenu(Transform start, UITheme theme)
     {
         SetFullScreen(start);
-        EnsureHeading(start, "StartHeading", "CHOOSE LOADOUT", "CONFIGURE, THEN ENTER THE ARENA", new Vector2(72f, -70f), theme);
+        EnsureHeading(start, "StartHeading", "PLAY", "CONFIGURE, THEN ENTER THE ARENA", new Vector2(72f, -70f), theme);
         SetSubscreenHeading(start.Find("StartHeading"), theme);
         Button server = RequireButton(start, "ServerSelectorButton");
         Button abilities = RequireButton(start, "AbilitiesButton");
@@ -619,7 +617,7 @@ public static class MenuUIStyler
         StyleButton(server, true, theme);
         StyleButton(abilities, false, theme);
         StyleButton(back, false, theme);
-        SetLabel(server, "MULTIPLAYER", theme);
+        SetLabel(server, "START", theme);
         SetLabel(abilities, "ABILITIES", theme);
         SetLabel(back, "BACK", theme);
         SetRect(server.transform as RectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 70f), new Vector2(640f, 120f));
@@ -670,7 +668,7 @@ public static class MenuUIStyler
         SetRect((RectTransform)card, new Vector2(0.5f, 0.5f), new Vector2(0f, -30f), new Vector2(760f, 720f));
         AddBorder(card, theme);
 
-        EnsureOptionsLabel(menu, "VolumeLabel", "MASTER VOLUME", new Vector2(0f, 270f), theme);
+        EnsureOptionsLabel(menu, "VolumeLabel", "MUSIC VOLUME", new Vector2(0f, 270f), theme);
         EnsureOptionsLabel(menu, "AccessibilityLabel", "ACCESSIBILITY", new Vector2(0f, 135f), theme);
 
         Button[] buttons = menu.GetComponentsInChildren<Button>(true);
@@ -771,7 +769,12 @@ public static class MenuUIStyler
         input.transform.SetAsLastSibling();
         foreach (TMP_Text text in panel.GetComponentsInChildren<TMP_Text>(true))
             if (text.name.IndexOf("ERROR", StringComparison.OrdinalIgnoreCase) >= 0 || text.text.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0)
-                UIStyle.ApplyText(text, theme.captionSize, theme.danger, FontStyles.Bold);
+            {
+                UIStyle.ApplyText(text, 32f, theme.danger, FontStyles.Bold);
+                text.enableVertexGradient = false;
+                text.outlineColor = Color.black;
+                text.outlineWidth = 0.08f;
+            }
         foreach (Button button in panel.GetComponentsInChildren<Button>(true))
         {
             StyleButton(button, false, theme);
@@ -787,7 +790,10 @@ public static class MenuUIStyler
         SetFullScreen(panel);
         EnsureHeading(panel, "HostHeading", "LOBBY", "SHARE THE CODE WITH YOUR OPPONENT", new Vector2(72f, -70f), theme);
         SetSubscreenHeading(panel.Find("HostHeading"), theme);
-        UIStyle.ApplyText(code, 104f, theme.accent, FontStyles.Bold);
+        UIStyle.ApplyText(code, 104f, Color.white, FontStyles.Bold);
+        code.enableVertexGradient = false;
+        code.outlineColor = Color.black;
+        code.outlineWidth = 0.08f;
         code.characterSpacing = 18f;
         SetRect(code.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 135f), new Vector2(720f, 140f));
         LobbyPresentation presentation = panel.GetComponent<LobbyPresentation>();
@@ -862,9 +868,9 @@ public static class MenuUIStyler
         EnsurePanelAnimator(panel);
     }
 
-    private static TMP_Text StyleResultPanel(Transform panel, bool won, MenuUIController controller, UITheme theme)
+    private static void StyleResultPanel(Transform panel, bool won, MenuUIController controller, UITheme theme)
     {
-        if (panel == null) return null;
+        if (panel == null) return;
         SetFullScreen(panel);
         Image overlay = panel.GetComponent<Image>();
         if (overlay != null) overlay.color = new Color(0.01f, 0.015f, 0.035f, 0.82f);
@@ -883,29 +889,13 @@ public static class MenuUIStyler
         cardImage.raycastTarget = false;
         SetRect((RectTransform)card, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(920f, 570f));
         AddBorder(card, theme);
-        TMP_Text reason = null;
         foreach (TMP_Text text in panel.GetComponentsInChildren<TMP_Text>(true))
         {
-            Button owner = text.GetComponentInParent<Button>();
-            if (owner != null)
-            {
-                text.text = text.text.ToUpperInvariant();
-                continue;
-            }
-            bool title = text.text.IndexOf("WON", StringComparison.OrdinalIgnoreCase) >= 0 || text.text.IndexOf("LOST", StringComparison.OrdinalIgnoreCase) >= 0;
-            UIStyle.ApplyText(text, title ? theme.titleSize : theme.bodySize, title ? (won ? theme.success : theme.danger) : theme.text, title ? FontStyles.Bold : FontStyles.Normal);
-            if (title)
-                SetRect(text.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 105f), new Vector2(800f, 150f));
-            else
-            {
-                reason = text;
-                SetRect(text.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -10f), new Vector2(760f, 80f));
-            }
-        }
-        if (reason == null)
-        {
-            reason = CreateLabel(panel, "ResultReason", string.Empty, theme.bodySize, theme, theme.text);
-            SetRect(reason.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -10f), new Vector2(760f, 80f));
+            if (text.GetComponentInParent<Button>() != null) continue;
+            string heading = text.text.Trim();
+            if (!heading.Equals(won ? "YOU WON" : "YOU LOST", StringComparison.OrdinalIgnoreCase)) continue;
+            UIStyle.ApplyText(text, theme.titleSize, won ? theme.success : theme.danger, FontStyles.Bold);
+            SetRect(text.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 105f), new Vector2(800f, 150f));
         }
         Button[] buttons = panel.GetComponentsInChildren<Button>(true);
         int action = 0;
@@ -926,7 +916,6 @@ public static class MenuUIStyler
         }
         EnsureSafeArea(panel);
         EnsurePanelAnimator(panel);
-        return reason;
     }
 
     private static TMP_Text GetOrCreateLabel(Transform parent, string name, string value, float size, UITheme theme, Color color)

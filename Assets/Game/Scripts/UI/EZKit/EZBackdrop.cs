@@ -63,6 +63,8 @@ public sealed class EZBackdrop : MonoBehaviour
     readonly List<Star> stars = new List<Star>();
     readonly List<Streak> streaks = new List<Streak>();
     readonly List<Cloud> clouds = new List<Cloud>();
+    RawImage horizonDust;
+    float horizonTime;
     Transform mainMenu;
     float blend = -1f, nextStreak, lastW, lastH;
 
@@ -95,6 +97,16 @@ public sealed class EZBackdrop : MonoBehaviour
         // Solid black base: guarantees black no matter what the camera / scene draws behind.
         var black = EZ.Img(bg, "EZ Black", null, Color.black);
         EZ.Stretch(black.rectTransform);
+
+        // Place the event horizon texture beneath the live menu art.
+        var dust = new GameObject("EZ Horizon Dust", typeof(RectTransform), typeof(RawImage));
+        dust.transform.SetParent(bg, false);
+        horizonDust = dust.GetComponent<RawImage>();
+        horizonDust.raycastTarget = false;
+        horizonDust.texture = Resources.Load<Texture2D>("EntropyHorizon");
+        var fit = dust.AddComponent<AspectRatioFitter>();
+        fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+        fit.aspectRatio = 16f / 9f;
 
         // Nebulae
         nebAImg = EZ.Img(bg, "EZ Nebula A", EZSprites.SoftGlow, new Color(0.26f, 0.34f, 0.56f, 0.20f));
@@ -306,6 +318,16 @@ public sealed class EZBackdrop : MonoBehaviour
             lastH = h;
         }
 
+        if (motion && SettingsMenu.ScreenShakeEnabled && SettingsMenu.ScreenFlashesEnabled)
+        {
+            // A closed 32-second orbit. Starting at identity preserves the optical match.
+            horizonTime = Mathf.Repeat(horizonTime + dt, 32f);
+            float phase = horizonTime * (2f * Mathf.PI / 32f);
+            float drift = 1f - Mathf.Cos(phase);
+            horizonDust.rectTransform.localScale = Vector3.one * (1f + .045f * drift);
+            horizonDust.rectTransform.localRotation = Quaternion.Euler(0f, 0f, .8f * drift);
+        }
+
         // ---- nebulae: slow Lissajous drift + breathing ----
         nebA.anchoredPosition = new Vector2(-w * 0.22f + Mathf.Sin(t * 0.05f) * w * 0.05f,
                                              h * 0.18f + Mathf.Cos(t * 0.043f) * h * 0.04f);
@@ -336,6 +358,14 @@ public sealed class EZBackdrop : MonoBehaviour
         float e = blend * blend * (3f - 2f * blend);
         float k = Mathf.Min(w / 1920f, h / 1080f);
         sing.anchoredPosition = Vector2.Lerp(new Vector2(w * 0.34f, -h * 0.30f), new Vector2(w * 0.19f, h * 0.02f), e);
+        if (wantMain && motion && SettingsMenu.ScreenShakeEnabled)
+        {
+            Vector2 pointer = Input.mousePosition;
+            if (Screen.width > 0 && Screen.height > 0)
+                sing.anchoredPosition += new Vector2(
+                    Mathf.Clamp01(pointer.x / Screen.width) - .5f,
+                    Mathf.Clamp01(pointer.y / Screen.height) - .5f) * (18f * k);
+        }
         float sc = Mathf.Lerp(0.5f, 1.02f, e) * k;
         sing.localScale = new Vector3(sc, sc, 1f);
         singGroup.alpha = Mathf.Lerp(0.38f, 1f, e);

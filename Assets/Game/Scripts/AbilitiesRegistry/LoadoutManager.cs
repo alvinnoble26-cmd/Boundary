@@ -44,7 +44,8 @@ public class LoadoutManager : MonoBehaviour
             EnsureChargeSelector();
             EnsureSliceSelector();
             EnsureBaseSelector();
-            DisableSlideSelector();
+            EnsureSpiderSelector();
+            DisableUnavailableSelectors();
             EnsureAbilityInformationUI();
         }
     }
@@ -61,7 +62,8 @@ public class LoadoutManager : MonoBehaviour
         EnsureChargeSelector();
         EnsureSliceSelector();
         EnsureBaseSelector();
-        DisableSlideSelector();
+        EnsureSpiderSelector();
+        DisableUnavailableSelectors();
         EnsureAbilityInformationUI();
     }
 
@@ -83,6 +85,15 @@ public class LoadoutManager : MonoBehaviour
         if (abilitiesMenu == null)
             return null;
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (Application.isPlaying && ColiseumMap.Selected)
+        {
+            ColiseumLoadoutMenu.Install(abilitiesMenu.transform);
+            var oldGuide = abilitiesMenu.GetComponent<AbilityInformationUI>();
+            if (oldGuide != null) oldGuide.HideForColiseum();
+            return oldGuide;
+        }
+#endif
         AbilityInformationUI information = abilitiesMenu.GetComponent<AbilityInformationUI>();
         if (information == null)
             information = abilitiesMenu.AddComponent<AbilityInformationUI>();
@@ -283,56 +294,111 @@ public class LoadoutManager : MonoBehaviour
         EnsureBaseSelector();
     }
 
-    private static void DisableSlideSelector()
+    public static AbilitiesSelectUI EnsureSpiderSelector()
+    {
+        AbilitiesSelectUI[] selectors = FindObjectsByType<AbilitiesSelectUI>(
+            FindObjectsInactive.Include, FindObjectsSortMode.None);
+        foreach (AbilitiesSelectUI selector in selectors)
+            if (selector.AbilityId == AbilityId.Spider)
+                return selector;
+
+        AbilitiesSelectUI template = EnsureBaseSelector();
+        if (template == null)
+            return null;
+
+        AbilitiesSelectUI spider = Instantiate(template, template.transform.parent);
+        spider.gameObject.name = "Spider";
+        RectTransform rect = spider.transform as RectTransform;
+        RectTransform templateRect = template.transform as RectTransform;
+        if (rect != null && templateRect != null)
+            rect.anchoredPosition = templateRect.anchoredPosition + new Vector2(0f, 46f);
+        spider.transform.SetAsLastSibling();
+        spider.Configure(AbilityId.Spider, "Spider");
+        return spider;
+    }
+
+    [ContextMenu("Ensure Spider Ability Button")]
+    private void EnsureSpiderAbilityButtonInEditor()
+    {
+        EnsureSpiderSelector();
+    }
+
+    private static void DisableUnavailableSelectors()
     {
         AbilitiesSelectUI[] selectors = FindObjectsByType<AbilitiesSelectUI>(
             FindObjectsInactive.Include, FindObjectsSortMode.None);
         foreach (AbilitiesSelectUI selector in selectors)
         {
-            if (selector != null && selector.AbilityId == AbilityId.Slide)
+            if (selector != null && !IsSelectable(selector.AbilityId))
                 selector.gameObject.SetActive(false);
         }
     }
 
+    public static bool IsBaseMove(AbilityId id) =>
+        id == AbilityId.Dash || id == AbilityId.Grapple || id == AbilityId.Slice;
+
+    public static bool IsSelectable(AbilityId id) => IsAbilityEnabled(id) &&
+        (!ColiseumMap.Selected || !IsBaseMove(id));
+
     public static bool IsAbilityEnabled(AbilityId id)
     {
-        return id != AbilityId.Slide;
+        if (ColiseumMap.Selected)
+        {
+            if (id == AbilityId.Bullseye || id == AbilityId.Spider || id == AbilityId.RepelThrow) return false;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            if (id == AbilityId.Echo || ColiseumCosmicAbility.IsField(id)) return true;
+#endif
+        }
+        return (uint)id <= (uint)AbilityId.Spider && id != AbilityId.Slide;
     }
+
+    public AbilityId[] GetSelectedAbilities()
+    {
+        if (ColiseumMap.Selected)
+            return ColiseumSelection.ToArray();
+        RemoveDisabledAbilities();
+        return selectedAbilities.ToArray();
+    }
+
+    private List<AbilityId> coliseumSelection;
+    private List<AbilityId> ColiseumSelection => coliseumSelection ??= selectedAbilities.FindAll(IsSelectable);
+    private List<AbilityId> ActiveSelection => ColiseumMap.Selected ? ColiseumSelection : selectedAbilities;
 
     private void RemoveDisabledAbilities()
     {
-        selectedAbilities.RemoveAll(id => !IsAbilityEnabled(id));
+        if (!ColiseumMap.Selected) selectedAbilities.RemoveAll(id => !IsAbilityEnabled(id));
     }
 
     public bool IsSelected(AbilityId id)
     {
-        return IsAbilityEnabled(id) && selectedAbilities.Contains(id);
+        return IsSelectable(id) && ActiveSelection.Contains(id);
     }
 
     public void Toggle(AbilityId id)
     {
-        if (!IsAbilityEnabled(id))
+        if (!IsSelectable(id))
             return;
 
-        if (selectedAbilities.Contains(id))
+        var selected = ActiveSelection;
+        if (selected.Contains(id))
         {
-            selectedAbilities.Remove(id);
+            selected.Remove(id);
             OnLoadoutChanged?.Invoke();
             return;
         }
 
-        if (selectedAbilities.Count >= maxSlots)
+        if (selected.Count >= maxSlots)
         {
-            selectedAbilities.RemoveAt(0); // FIFO remove oldest
+            selected.RemoveAt(0); // FIFO remove oldest
         }
 
-        selectedAbilities.Add(id);
+        selected.Add(id);
         OnLoadoutChanged?.Invoke();
     }
 
     public void Clear()
     {
-        selectedAbilities.Clear();
+        ActiveSelection.Clear();
         OnLoadoutChanged?.Invoke();
     }
 }

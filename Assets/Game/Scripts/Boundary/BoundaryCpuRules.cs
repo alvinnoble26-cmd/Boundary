@@ -4,19 +4,58 @@ using UnityEngine;
 /// <summary>Pure decision math for local CPU practice.</summary>
 public static class BoundaryCpuRules
 {
-    public static AbilityId[] RandomLoadout(int seed)
+    public const float CityFloorProbeLift = 2.5f - PlayerMovement.StandingCenterHeight;
+
+    public static Vector3 CitySteeringStick(Vector3 heading, float cruise, Vector3 velocity, float acceleration)
+    {
+        Vector3 flat = Vector3.ProjectOnPlane(velocity, Vector3.up);
+        if (heading.sqrMagnitude < 0.01f && flat.sqrMagnitude < 0.8f) return Vector3.zero;
+        // The CPU drives the same analog stick and physics as a human. Brake
+        // before overshooting a 3u balcony even on the 23.4u/s player prefab.
+        Vector3 correction = heading * cruise - flat;
+        return Vector3.ClampMagnitude(correction / Mathf.Max(1f, acceleration * 0.15f), 1f);
+    }
+
+    public static bool AirBrakeCanReach(Vector3 toFloor, Vector3 brakeVelocity, float gravityY,
+        float acceleration, float runSpeed, out float flight)
+    {
+        flight = 0f;
+        float gravity = Mathf.Max(0.01f, -gravityY);
+        float discriminant = brakeVelocity.y * brakeVelocity.y - 2f * gravity * toFloor.y;
+        // Leave headroom for rigidbody damping at the top of the arc.
+        if (discriminant <= 0f || toFloor.y > 1.8f) return false;
+        flight = (brakeVelocity.y + Mathf.Sqrt(discriminant)) / gravity;
+        float steerTime = flight * 0.82f;
+        Vector3 offset = Vector3.ProjectOnPlane(toFloor, Vector3.up);
+        Vector3 momentum = Vector3.ProjectOnPlane(brakeVelocity, Vector3.up);
+        float correction = (offset - momentum * steerTime).magnitude;
+        return offset.magnitude <= runSpeed * steerTime + momentum.magnitude * 0.12f &&
+            correction <= Mathf.Max(1f, 0.4f * acceleration * steerTime * steerTime);
+    }
+
+    public static float FallTime(float drop, float verticalSpeed, float gravityY)
+    {
+        float gravity = Mathf.Max(0.01f, -gravityY);
+        return (verticalSpeed + Mathf.Sqrt(verticalSpeed * verticalSpeed +
+            2f * gravity * Mathf.Max(0f, drop))) / gravity;
+    }
+
+    public static AbilityId[] RandomLoadout(int seed, int previousMask = 0)
     {
         AbilityId[] pool = (AbilityId[])Enum.GetValues(typeof(AbilityId));
         int count = 0;
         foreach (AbilityId id in pool)
-            if (LoadoutManager.IsAbilityEnabled(id)) pool[count++] = id;
+            if (LoadoutManager.IsSelectable(id)) pool[count++] = id;
         System.Random random = new System.Random(seed);
         for (int i = count - 1; i > 0; i--)
         {
             int swap = random.Next(i + 1);
             (pool[i], pool[swap]) = (pool[swap], pool[i]);
         }
-        return new[] { pool[0], pool[1], pool[2] };
+        var selected = new[] { pool[0], pool[1], pool[2] };
+        if (count > 3 && LoadoutMask(selected) == previousMask)
+            selected[2] = pool[3];
+        return selected;
     }
 
     public static int LoadoutMask(AbilityId[] loadout)
@@ -78,8 +117,37 @@ public static class BoundaryCpuRules
             VoidAbility.CanActivateForMode(false, true, ownHealth, enemyHealth);
     }
 
-    public static bool ShouldUseBase(bool emergency, bool grounded, bool hasFloorAhead)
+    public static bool ShouldUseBase(bool grounded, bool wallRunning, float verticalSpeed,
+        bool hasNearbyLanding, bool usedSinceArenaLanding = false)
     {
-        return emergency || !grounded || !hasFloorAhead;
+        return !usedSinceArenaLanding && !grounded && !wallRunning && verticalSpeed < -2f && !hasNearbyLanding;
     }
+
+    public static Vector3 CombatHeading(Vector3 toEnemy, float distance, float preferredRange,
+        float strafeSign, float maneuverTime, bool canEngage)
+    {
+        const float cycleSeconds = 3.6f;
+        float phase = Mathf.Repeat(maneuverTime, cycleSeconds);
+        float rangeError = distance - preferredRange;
+        if (canEngage && phase < 0.7f && Mathf.Abs(rangeError) < 3f)
+        {
+            int cycle = Mathf.FloorToInt(maneuverTime / cycleSeconds);
+            float side = (cycle & 1) == 0 ? strafeSign : -strafeSign;
+            return (Vector3.Cross(Vector3.up, toEnemy) * side + toEnemy * 0.35f).normalized;
+        }
+
+        float targetRange = canEngage && phase < 2.4f ? preferredRange * 0.82f : preferredRange;
+        float error = distance - targetRange;
+        if (Mathf.Abs(error) < 0.75f) return Vector3.zero;
+        return toEnemy * Mathf.Sign(error);
+    }
+
+#if UNITY_EDITOR
+    public static Vector3 PracticeClearViewHeading(Vector3 toEnemy, float strafeSign)
+    {
+        Vector3 horizontal = Vector3.ProjectOnPlane(toEnemy, Vector3.up).normalized;
+        if (horizontal.sqrMagnitude < 0.001f) return Vector3.zero;
+        return (horizontal + Vector3.Cross(Vector3.up, horizontal) * strafeSign * 0.8f).normalized;
+    }
+#endif
 }

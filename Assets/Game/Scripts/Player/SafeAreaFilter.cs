@@ -19,7 +19,7 @@ public class SafeAreaFitter : MonoBehaviour
     {
         if (rect == null) rect = GetComponent<RectTransform>();
 
-        if (Screen.safeArea != lastSafeArea ||
+        if ((SimulatedSafeArea ?? Screen.safeArea) != lastSafeArea ||
             Screen.width != lastScreenSize.x ||
             Screen.height != lastScreenSize.y ||
             Screen.orientation != lastOrientation)

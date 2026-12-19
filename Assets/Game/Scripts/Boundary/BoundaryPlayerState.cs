@@ -5,11 +5,13 @@ using UnityEngine.UI;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(PlayerMovement))]
-public sealed class BoundaryPlayerState : NetworkBehaviour
+public sealed partial class BoundaryPlayerState : NetworkBehaviour
 {
     private const float SpawnRecoveryDurationSeconds = 3f;
+    private const float SpawnProtectionDurationSeconds = 2f;
     private const float HealthTickSeconds = 0.1f;
     private const float ContactGraceSeconds = 0.05f;
+    private const float OutOfBoundsRadiusMultiplier = 1.2f;
     private static readonly List<BoundaryPlayerState> ActivePlayers = new List<BoundaryPlayerState>(2);
 
     [Header("Event horizon")]
@@ -17,10 +19,18 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
     [SerializeField, Min(0.5f)] private float escapeWindowSeconds = 1.6f;
     [SerializeField, Min(1f)] private float horizonHorizontalRadius = 10f;
 
+    [Header("Out of bounds")]
+    [SerializeField, Min(0.5f)] private float outOfBoundsEscapeWindowSeconds = 2f;
+
     [Header("Void")]
     [SerializeField, Min(1f)] private float voidKillDepthBelowArena = 4f;
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+    private readonly SyncVar<BoundaryKnockoutState> state = new(BoundaryKnockoutState.Grounded, ownerAuth: false);
+    private readonly SyncVar<double> cityBoundsStarted = new(-1d, ownerAuth: false);
+#else
     private readonly SyncVar<BoundaryKnockoutState> state = new(BoundaryKnockoutState.Grounded, ownerAuth: true);
+#endif
     private readonly SyncVar<float> health = new(BoundaryMath.MaximumHealth, 0.01f, ownerAuth: false);
     private readonly Dictionary<int, BlackHoleContact> serverBlackHoleContacts =
         new Dictionary<int, BlackHoleContact>();
@@ -40,23 +50,48 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
 
     public bool IsCpu => movement != null && movement.IsCpuControlled;
     public BoundaryKnockoutState State => state.value;
+    public float EscapeWindowSeconds => state.value == BoundaryKnockoutState.OutOfBounds
+        ? outOfBoundsEscapeWindowSeconds
+        : escapeWindowSeconds;
     public float EscapeProgress
     {
         get
         {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+            if (BoundarySkyline.Enabled && state.value == BoundaryKnockoutState.OutOfBounds &&
+                cityBoundsStarted.value >= 0d && BoundaryMatchController.Instance != null)
+                return Mathf.Clamp01((float)(BoundaryMatchController.Instance.NetworkTime - cityBoundsStarted.value) /
+                    Mathf.Max(0.01f, EscapeWindowSeconds));
+#endif
             float enteredAt = state.value == BoundaryKnockoutState.EventHorizon
                 ? horizonEnteredAt
                 : state.value == BoundaryKnockoutState.OutOfBounds ? outOfBoundsEnteredAt : -1f;
             return enteredAt >= 0f
-                ? Mathf.Clamp01((Time.time - enteredAt) / escapeWindowSeconds)
+                ? Mathf.Clamp01((Time.time - enteredAt) / Mathf.Max(0.01f, EscapeWindowSeconds))
                 : 0f;
         }
     }
 
     public bool IsOutOfBounds => state.value == BoundaryKnockoutState.OutOfBounds;
     public float CurrentHealth => health.value;
-    public float Health01 => Mathf.Clamp01(health.value / BoundaryMath.MaximumHealth);
-    public bool IsServerInvulnerable => isServer && Time.time < serverInvulnerableUntil;
+    public const float ColiseumMaximumHealth = 150f;
+    public float MaximumHealth => ColiseumMap.Selected ? ColiseumMaximumHealth : BoundarySkyline.Enabled ? SoulStockRules.MaxHealth : BoundaryMath.MaximumHealth;
+    public float Health01 => Mathf.Clamp01(health.value / MaximumHealth);
+    public int SoulBars => SoulStockRules.Bars(health.value);
+    public float SoulBarHealth => SoulStockRules.CurrentBar(health.value);
+    public bool IsServerInvulnerable => isServer &&
+        (Respawning || Time.time < serverInvulnerableUntil || IsSpawnProtected ||
+         (BoundaryMatchController.Instance != null && BoundaryMatchController.Instance.PhaseBreakFrozen));
+
+    private bool IsSpawnProtected
+    {
+        get
+        {
+            BoundaryMatchController match = BoundaryMatchController.Instance;
+            return match != null && match.Phase == BoundaryPhase.OuterRing &&
+                match.PhaseElapsed < SpawnProtectionDurationSeconds;
+        }
+    }
 
     private void OnEnable()
     {
@@ -66,6 +101,8 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
 
     private void OnDisable()
     {
+        ReleaseSoulHold();
+        ClearRespawnPresentation();
         ActivePlayers.Remove(this);
     }
 
@@ -104,7 +141,7 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
             AbilityFeedback.Reset();
         if (isServer)
         {
-            health.value = BoundaryMath.MaximumHealth;
+            health.value = MaximumHealth;
             nextHealthTickAt = Time.time + HealthTickSeconds;
             serverDeathSent = false;
             serverBlackHoleContacts.Clear();
@@ -117,6 +154,31 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
 
     private void FixedUpdate()
     {
+        if (TickColiseumRespawn()) return;
+        UpdateSoulHold();
+        var match = BoundaryMatchController.Instance;
+        bool belowVoid = match != null && BoundaryMath.IsBelowVoidKillPlane(
+            transform.position.y, match.ArenaFloorY,
+            BoundarySkyline.Enabled ? match.ArenaFloorY - BoundarySkyline.HorizonY : voidKillDepthBelowArena);
+
+        // Playground runs on a local host. Resolve its real fall before either
+        // waiting-room recovery or the competitive health/death path consumes it.
+        if (belowVoid && isServer && movement != null && GameManager.I != null &&
+            GameManager.I.IsPlayground && GameManager.I.State == GameManager.GameState.Playing)
+        {
+            if (movement.IsPracticeDummy)
+                RecoverInitialSpawn(match);
+            else if (isOwner)
+            {
+                health.value = 0f;
+                serverDeathSent = reportedLoss = true;
+                serverBlackHoleContacts.Clear();
+                SetState(BoundaryKnockoutState.Consumed);
+                PlayLocalLethalFeedback();
+                GameManager.I.EndPlaygroundVoidFall();
+            }
+            return;
+        }
         if (isServer)
             ServerUpdateHealth();
 
@@ -128,22 +190,20 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
         if (state.value == BoundaryKnockoutState.Consumed)
             return;
 
-        BoundaryMatchController match = BoundaryMatchController.Instance;
         if (match == null)
             return;
 
-        if (BoundaryMath.IsBelowVoidKillPlane(
-                transform.position.y,
-                match.ArenaFloorY,
-                voidKillDepthBelowArena))
+        if (belowVoid)
         {
-            if (match.Phase == BoundaryPhase.Waiting || Time.unscaledTime < spawnRecoveryEndsAt)
+            if (match.Phase == BoundaryPhase.Waiting ||
+                (!BoundarySkyline.Enabled && Time.unscaledTime < spawnRecoveryEndsAt))
             {
                 RecoverInitialSpawn(match);
                 return;
             }
 
-            ConsumePlayer("You fell into the void.");
+            if (!BoundarySkyline.Enabled)
+                ConsumePlayer("You fell into the void."); // Skyline falls use the server health path below.
             return;
         }
 
@@ -156,13 +216,14 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
         float horizontalDistance = Vector2.Distance(
             new Vector2(transform.position.x, transform.position.z),
             new Vector2(match.ArenaCenter.x, match.ArenaCenter.z));
-        float outOfBoundsRadius = match.RingRadius + BoundaryMath.OutOfBoundsMargin(match.Phase);
-        if (match.Phase == BoundaryPhase.OuterRing &&
+        float outOfBoundsRadius =
+            (match.RingRadius + BoundaryMath.OutOfBoundsMargin(match.Phase)) * OutOfBoundsRadiusMultiplier;
+        if (!BoundarySkyline.Enabled && match.Phase == BoundaryPhase.OuterRing &&
             BoundaryArenaPresentation.Instance != null)
         {
             outOfBoundsRadius = Mathf.Max(
                 outOfBoundsRadius,
-                BoundaryArenaPresentation.Instance.AuthoredPlayableRadius);
+                BoundaryArenaPresentation.Instance.AuthoredPlayableRadius * OutOfBoundsRadiusMultiplier);
         }
         if (horizontalDistance > outOfBoundsRadius)
         {
@@ -173,9 +234,9 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
                 SetState(BoundaryKnockoutState.OutOfBounds);
             }
             else if (state.value == BoundaryKnockoutState.OutOfBounds &&
-                     Time.time - outOfBoundsEnteredAt >= escapeWindowSeconds)
+                     Time.time - outOfBoundsEnteredAt >= outOfBoundsEscapeWindowSeconds)
             {
-                ConsumePlayer("You went out of bounds.");
+                if (!BoundarySkyline.Enabled) ConsumePlayer("You went out of bounds.");
             }
             return;
         }
@@ -190,7 +251,7 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
         Vector3 flatOffset = transform.position - match.ArenaCenter;
         flatOffset.y = 0f;
         bool insideHorizonColumn = flatOffset.magnitude <= horizonHorizontalRadius;
-        bool beyondHorizon = transform.position.y >= horizonY && insideHorizonColumn;
+        bool beyondHorizon = !BoundarySkyline.Enabled && transform.position.y >= horizonY && insideHorizonColumn;
 
         if (beyondHorizon)
         {
@@ -221,20 +282,80 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
 
     public void ServerPushOwner(Vector3 velocityChange)
     {
-        if (!isServer) return;
-        if (IsCpu)
+        if (!isServer || Respawning || lastOverthrowRespawn == Time.fixedTime) return;
+        CityCombatImpact.NoteServerImpulse(this, velocityChange);
+        if (BoundarySkyline.Enabled)
+        {
+            movement.ApplyAbilityImpulse(velocityChange);
+            if (!IsCpu && owner.HasValue)
+            {
+                if (isOwner) AbilityFeedback.ReportKnockback(true, transform.position);
+                else PushOwner(owner.Value, velocityChange);
+            }
+        }
+        else if (IsCpu)
             movement.ApplyAbilityImpulse(velocityChange);
         else if (owner.HasValue)
             PushOwner(owner.Value, velocityChange);
+    }
+
+    public void ServerPushSpiderRecoil(Vector3 velocityChange)
+    {
+        if (!isServer)
+            return;
+
+        if (BoundarySkyline.Enabled || ShouldApplyImpulseLocally(IsCpu, movement != null && movement.isOwner))
+            movement.ApplySpiderSurfaceRecoil(velocityChange);
+        else if (owner.HasValue)
+            PushSpiderRecoil(owner.Value, velocityChange);
+    }
+
+    public static bool ShouldApplyImpulseLocally(bool isCpu, bool isOwner)
+    {
+        return isCpu || isOwner;
+    }
+
+    private bool holdingSoul;
+    private RigidbodyConstraints previousSoulConstraints;
+    private Vector3 previousSoulVelocity, previousSoulSpin;
+
+    private void UpdateSoulHold()
+    {
+        if (!BoundarySkyline.Enabled || movement == null || !movement.HasSimulationAuthority ||
+            movement.rb == null || movement.rb.isKinematic) return;
+        var match = BoundaryMatchController.Instance;
+        bool frozen = match != null && match.PhaseBreakFrozen;
+        if (frozen && !holdingSoul)
+        {
+            holdingSoul = true;
+            previousSoulConstraints = movement.rb.constraints;
+            previousSoulVelocity = movement.rb.linearVelocity;
+            previousSoulSpin = movement.rb.angularVelocity;
+            movement.rb.constraints = RigidbodyConstraints.FreezeAll;
+        }
+        else if (!frozen && holdingSoul) ReleaseSoulHold();
+    }
+
+    internal void ReleaseSoulHold()
+    {
+        if (!holdingSoul) return;
+        holdingSoul = false;
+        if (movement == null || movement.rb == null) return;
+        movement.rb.constraints = previousSoulConstraints;
+        if (movement.rb.isKinematic) return;
+        movement.rb.linearVelocity = previousSoulVelocity;
+        movement.rb.angularVelocity = previousSoulSpin;
     }
 
     private struct BlackHoleContact
     {
         public float observedAt;
         public float damageMultiplier;
+        public BoundaryPlayerState caster;
     }
 
-    public void ServerRegisterBlackHoleContact(int sourceInstanceId, float damageMultiplier = 1f)
+    public void ServerRegisterBlackHoleContact(int sourceInstanceId, float damageMultiplier = 1f,
+        BoundaryPlayerState caster = null)
     {
         if (!isServer || sourceInstanceId == 0 || health.value <= 0f)
             return;
@@ -242,17 +363,77 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
         serverBlackHoleContacts[sourceInstanceId] = new BlackHoleContact
         {
             observedAt = Time.time,
-            damageMultiplier = Mathf.Max(0f, damageMultiplier)
+            damageMultiplier = Mathf.Max(0f, damageMultiplier),
+            caster = caster
         };
     }
 
     public void ServerApplyAbilityDamage(float damage)
     {
+        BoundaryPlayerState opponent = null;
+        if (BoundarySkyline.Enabled) TryGetOpponent(this, out opponent);
+        ServerApplyAbilityDamage(damage, opponent);
+    }
+
+    public void ServerApplyAbilityDamage(float damage, BoundaryPlayerState attacker)
+    {
+        if (BoundarySkyline.Enabled)
+        {
+            ServerTryApplyCityHit(attacker, damage);
+            return;
+        }
         if (!isServer || damage <= 0f || health.value <= 0f || IsServerInvulnerable)
             return;
-
         health.value = BoundaryMath.ApplyDamage(health.value, damage);
         ServerNotifyDeathIfNeeded();
+    }
+
+#if UNITY_EDITOR
+    public static event System.Action<BoundaryPlayerState, BoundaryPlayerState> PlaytestCombatHit;
+#endif
+    partial void ServerOnCityHit(BoundaryPlayerState attacker, float damage);
+
+    public bool ServerTryApplyCityHit(BoundaryPlayerState attacker, float damage) =>
+        ServerTryApplyCityHit(attacker, damage, Vector3.zero);
+
+    internal bool ServerTryApplyCityHit(BoundaryPlayerState attacker, float damage, Vector3 incomingDirection)
+    {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        var match = BoundaryMatchController.Instance;
+        if (!isServer || !BoundarySkyline.Enabled || match == null || match.Phase == BoundaryPhase.Waiting ||
+            health.value <= 0f || IsServerInvulnerable || !(damage > 0f) || float.IsInfinity(damage))
+            return false;
+        float previous = health.value;
+        health.value = ColiseumMap.Selected ? Mathf.Max(0f, previous - damage) : SoulStockRules.ApplyHit(previous, damage);
+        if (health.value < previous)
+        {
+            if (incomingDirection.sqrMagnitude < .000001f && attacker)
+                incomingDirection = transform.position - attacker.transform.position;
+            match.FumbleStar(this, attacker, incomingDirection.sqrMagnitude < .000001f ? -transform.forward : incomingDirection);
+        }
+        if (attacker != null && attacker != this)
+        {
+#if UNITY_EDITOR
+            PlaytestCombatHit?.Invoke(attacker, this);
+            if (BoundaryDuelProbe.Running) BoundaryDuelProbe.RecordDamage(this, attacker, previous - health.value);
+#endif
+#if !BOUNDARY_LEGACY_METROPOLIS
+            if (match.OverthrowActive) match.RecordDuelContact(attacker);
+#endif
+            ServerOnCityHit(attacker, previous - health.value);
+            CityCombatImpact.ServerDamageConfirmed(this, attacker);
+        }
+        if (ColiseumMap.Selected)
+        {
+            if (health.value <= 0f) ServerNotifyDeathIfNeeded();
+            return health.value < previous || health.value == MaximumHealth;
+        }
+        if (SoulStockRules.Bars(previous) > SoulBars)
+            match.ServerBreakSoul(this, attacker);
+        return health.value < previous;
+#else
+        return false;
+#endif
     }
 
     public void ServerGrantInvulnerability(float durationSeconds)
@@ -270,11 +451,20 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
             return;
 
         float activeContactDamageMultiplier = 0f;
+        float opponentMultiplier = 0f;
+        BoundaryPlayerState opponent = null;
         staleContactIds.Clear();
         foreach (KeyValuePair<int, BlackHoleContact> pair in serverBlackHoleContacts)
         {
             if (now - pair.Value.observedAt <= ContactGraceSeconds)
-                activeContactDamageMultiplier += pair.Value.damageMultiplier;
+            {
+                if (BoundarySkyline.Enabled && pair.Value.caster != null && pair.Value.caster != this)
+                {
+                    opponent = pair.Value.caster;
+                    opponentMultiplier += pair.Value.damageMultiplier;
+                }
+                else activeContactDamageMultiplier += pair.Value.damageMultiplier;
+            }
             else
                 staleContactIds.Add(pair.Key);
         }
@@ -283,24 +473,79 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
 
         float elapsed = Mathf.Min(0.25f, Mathf.Max(HealthTickSeconds, now - nextHealthTickAt + HealthTickSeconds));
         nextHealthTickAt = now + HealthTickSeconds;
-        if (activeContactDamageMultiplier <= 0f || health.value <= 0f || IsServerInvulnerable)
+        if (BoundarySkyline.Enabled && transform.position.y <= BoundarySkyline.HorizonY &&
+            BoundaryMatchController.Instance != null && BoundaryMatchController.Instance.Phase != BoundaryPhase.Waiting)
+        {
+            health.value = 0f;
+            ServerNotifyDeathIfNeeded("You fell into the black hole.",voidFall:true);
+            return;
+        }
+        if (BoundarySkyline.Enabled && ServerCheckCityBounds(now)) return;
+        if (health.value <= 0f || IsServerInvulnerable)
             return;
 
-        health.value = BoundaryMath.ApplyDamage(
-            health.value,
-            BoundaryMath.BlackHoleDamage(elapsed) * activeContactDamageMultiplier);
-        ServerNotifyDeathIfNeeded();
+        float contactDamage = BoundaryMath.BlackHoleDamage(elapsed);
+        if (opponentMultiplier > 0f) ServerApplyAbilityDamage(contactDamage * opponentMultiplier, opponent);
+        if (activeContactDamageMultiplier > 0f) ServerApplyAbilityDamage(contactDamage * activeContactDamageMultiplier, null);
     }
 
-    private void ServerNotifyDeathIfNeeded()
+    private float outsideCitySince = -1f;
+
+    private bool ServerCheckCityBounds(float now)
+    {
+        var match = BoundaryMatchController.Instance;
+        if (match == null || match.Phase == BoundaryPhase.Waiting || match.PhaseBreakFrozen || health.value <= 0f)
+            return false;
+        // The Coliseum's decorative understructure has solid ledges below all playable routes.
+        // Give falling fighters the usual escape window, including room to grapple back above the ledge.
+        if (!IsOutsideCityBounds(match, transform.position, outsideCitySince >= 0)) outsideCitySince = -1f;
+        else if (outsideCitySince < 0f) outsideCitySince = now;
+        else if (now - outsideCitySince >= outOfBoundsEscapeWindowSeconds)
+        {
+            health.value = 0f;
+            ServerNotifyDeathIfNeeded("You went out of bounds.",voidFall:true);
+            return true;
+        }
+        return false;
+    }
+
+    internal bool IsInsideCityBounds(BoundaryMatchController match)
+        => IsWithinCityRadius(match, transform.position);
+
+    internal float CityBoundsEscapeSeconds => outOfBoundsEscapeWindowSeconds;
+
+    internal static bool IsOutsideCityBounds(BoundaryMatchController match, Vector3 position, bool alreadyOutside)
+    {
+        float lowerLimit = StarMatchState.LowerLimitAt(position) - StarMatchState.FighterRecoveryDepth +
+            (alreadyOutside ? 4f : 0f);
+        return !IsWithinCityRadius(match, position) || (match.OverthrowActive && position.y < lowerLimit);
+    }
+
+    private static bool IsWithinCityRadius(BoundaryMatchController match, Vector3 position)
+    {
+        Vector3 delta = position - match.ArenaCenter;
+        float limit = (match.RingRadius + BoundaryMath.OutOfBoundsMargin(match.Phase)) * OutOfBoundsRadiusMultiplier;
+        return delta.x * delta.x + delta.z * delta.z <= limit * limit;
+    }
+
+    internal void ServerFinishSoulBreak() => ServerNotifyDeathIfNeeded("Your final Soul Bar broke.");
+
+    private void ServerNotifyDeathIfNeeded(string reason = "Your health reached zero.",bool voidFall=false)
     {
         if (health.value > 0f || serverDeathSent)
             return;
 
+        var match = BoundaryMatchController.Instance;
+        if (match != null && match.OverthrowActive)
+        {
+            BeginColiseumRespawn(match,voidFall);
+            return;
+        }
         serverDeathSent = true;
+        if (BoundarySkyline.Enabled) SetState(BoundaryKnockoutState.Consumed);
         serverBlackHoleContacts.Clear();
-        if (IsCpu)
-            ConsumePlayer("CPU health reached zero.");
+        if (IsCpu || (isOwner && GameManager.I != null && GameManager.I.IsCpuPractice))
+            ConsumePlayer(reason, confirmedDeath: true);
         else if (owner.HasValue)
             NotifyOwnerHealthDepleted(owner.Value);
     }
@@ -309,7 +554,8 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
     private void NotifyOwnerHealthDepleted(PlayerID target)
     {
         if (isOwner)
-            ConsumePlayer("Your health reached zero.");
+            ConsumePlayer(BoundarySkyline.Enabled && transform.position.y <= BoundarySkyline.HorizonY
+                ? "You fell into the black hole." : "Your health reached zero.", confirmedDeath: true);
     }
 
     [TargetRpc]
@@ -318,11 +564,24 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
         if (!isOwner || movement == null)
             return;
 
+        if (holdingSoul && BoundaryMatchController.Instance != null && !BoundaryMatchController.Instance.PhaseBreakFrozen)
+            ReleaseSoulHold();
         movement.ApplyAbilityImpulse(velocityChange);
         // Repel and Attract land without dealing damage. Only an opposing
         // ability on record produces feedback, so a player's own recoil is
         // never reported as a hit against them.
         AbilityFeedback.ReportKnockback(true, transform.position);
+    }
+
+    // Appended after the released impulse RPCs; this owner-only path carries
+    // Spider's surface recoil without changing their wire signatures.
+    [TargetRpc]
+    private void PushSpiderRecoil(PlayerID target, Vector3 velocityChange)
+    {
+        if (!isOwner || movement == null)
+            return;
+
+        movement.ApplySpiderSurfaceRecoil(velocityChange);
     }
 
     /// <summary>
@@ -350,14 +609,24 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
             return;
 
         AbilityFeedback.ReportHealthDrop(isOwner, drop, transform.position);
+        // White flash + flinch on the damaged body for everyone who can see it.
+        PlayerHitReaction.ReportHealthDrop(this, drop);
         if (!isOwner)
             BoundaryDamageNumber.Show(transform, drop);
     }
 
     private void SetState(BoundaryKnockoutState next)
     {
-        if (state.value != next)
-            state.value = next;
+        if (state.value == next) return;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        if (BoundarySkyline.Enabled)
+        {
+            if (!isServer) return;
+            cityBoundsStarted.value = next == BoundaryKnockoutState.OutOfBounds && BoundaryMatchController.Instance != null
+                ? BoundaryMatchController.Instance.NetworkTime : -1d;
+        }
+#endif
+        state.value = next;
     }
 
     public void ConsumeFromHazard(string reason)
@@ -370,23 +639,46 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
             : reason);
     }
 
-    private void ConsumePlayer(string reason)
+    private void ConsumePlayer(string reason, bool confirmedDeath = false)
     {
-        if (reportedLoss)
+        if (reportedLoss || (IsSpawnProtected && !(BoundarySkyline.Enabled && confirmedDeath)))
             return;
 
         reportedLoss = true;
+#if UNITY_EDITOR
+        if (BoundaryDuelProbe.Running) BoundaryDuelProbe.RecordLoss(this, reason);
+#endif
         SetState(BoundaryKnockoutState.Consumed);
         if (IsCpu)
         {
             if (GameManager.I != null && GameManager.I.IsCpuPractice)
-                GameManager.I.EndGameWin("You defeated the CPU.");
+                GameManager.I.EndGameWin(CpuDefeatReason(reason));
             return;
         }
-        LocalLethalFeedback.VibrateForAcceptedLocalContact();
-        SfxManager.PlayLethalHit();
+        PlayLocalLethalFeedback();
         if (GameManager.I != null)
             GameManager.I.ReportLocalPlayerLost(reason);
+    }
+
+    private static void PlayLocalLethalFeedback()
+    {
+        LocalLethalFeedback.VibrateForAcceptedLocalContact();
+        SfxManager.PlayLethalHit();
+    }
+
+    public static string CpuDefeatReason(string reason)
+    {
+        switch (reason)
+        {
+            case "Your final Soul Bar broke.": return "The CPU lost its final Soul Bar.";
+            case "Your health reached zero.": return "The CPU ran out of health.";
+            case "You fell into the black hole.": return "The CPU fell into the black hole.";
+            case "You fell into the void.": return "The CPU fell into the void.";
+            case "You went out of bounds.": return "The CPU went out of bounds.";
+            case "You crossed the event horizon.": return "The CPU crossed the event horizon.";
+            case "You were consumed by the black hole.": return "The black hole consumed the CPU.";
+            default: return "You defeated the CPU.";
+        }
     }
 
     private void RecoverInitialSpawn(BoundaryMatchController match)
@@ -399,6 +691,8 @@ public sealed class BoundaryPlayerState : NetworkBehaviour
         flatOffset.y = 0f;
         position.y = match.PlatformSurfaceYAtRadius(flatOffset.magnitude) +
             PlayerMovement.StandingCenterHeight;
+        if (BoundarySkyline.Enabled)
+            position = BoundarySkyline.RecoveryLanding(position);
         movement.rb.position = position;
 
         Vector3 velocity = movement.rb.linearVelocity;
@@ -481,6 +775,20 @@ internal sealed class BoundaryWorldHealthBar : MonoBehaviour
         fill.type = Image.Type.Simple;
         Stretch(fill.rectTransform, 2f);
         SetFillWidth(fill.rectTransform, playerState != null ? playerState.Health01 : 1f);
+        if (BoundarySkyline.Enabled && !ColiseumMap.Selected) AddSoulDividers(background.transform, 3f);
+    }
+
+    internal static void AddSoulDividers(Transform bar, float width)
+    {
+        for (int i = 1; i < SoulStockRules.StockCount; i++)
+        {
+            RectTransform divider = CreateImage(bar, "Stock divider", new Color(0.025f, 0.04f, 0.08f)).rectTransform;
+            float x = i / (float)SoulStockRules.StockCount;
+            divider.anchorMin = new Vector2(x, 0f);
+            divider.anchorMax = new Vector2(x, 1f);
+            divider.offsetMin = new Vector2(-width * 0.5f, 0f);
+            divider.offsetMax = new Vector2(width * 0.5f, 0f);
+        }
     }
 
     private static Image CreateImage(Transform parent, string name, Color color)
@@ -525,8 +833,56 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
     private const float RiseDistance = 2.25f;
     private const float WorldScale = 0.025f;
 
+    private const float CritWindowSeconds = 0.75f;
+    private static readonly Color CritColor = new Color(1f, 0.78f, 0.16f, 1f);
+
     private static readonly Dictionary<int, BoundaryDamageNumber> ActiveNumbers =
         new Dictionary<int, BoundaryDamageNumber>();
+    // A crit can be confirmed (Bullseye center hit RPC) just before or just
+    // after the replicated health drop that creates the number.
+    private static readonly Dictionary<int, float> PendingCritUntil = new Dictionary<int, float>();
+
+    private bool crit;
+
+    /// <summary>Pure: number scale grows with damage, small hits stay small.</summary>
+    public static float ScaleForDamage(float damage, bool isCrit)
+    {
+        float scale = Mathf.Lerp(0.8f, 1.65f, Mathf.Clamp01(damage / 30f));
+        return isCrit ? scale * 1.35f : scale;
+    }
+
+    /// <summary>Marks the opponent's current (or next) damage number as a critical hit.</summary>
+    public static void MarkCrit(Transform target)
+    {
+        if (target == null || Application.isBatchMode)
+            return;
+        int key = target.GetInstanceID();
+        float now = Time.unscaledTime;
+        if (ActiveNumbers.TryGetValue(key, out BoundaryDamageNumber active) && active != null &&
+            now - active.lastHitAt <= CritWindowSeconds)
+        {
+            active.SetCrit();
+            return;
+        }
+        PendingCritUntil[key] = now + CritWindowSeconds;
+    }
+
+    private static bool ConsumePendingCrit(int key, float now)
+    {
+        if (!PendingCritUntil.TryGetValue(key, out float until))
+            return false;
+        PendingCritUntil.Remove(key);
+        return now <= until;
+    }
+
+    private void SetCrit()
+    {
+        if (crit)
+            return;
+        crit = true;
+        lastHitAt = Time.unscaledTime;
+        SetDamageText();
+    }
 
     private Canvas canvas;
     private Text label;
@@ -549,6 +905,8 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
             if (now - active.lastHitAt <= ConsecutiveDamageGapSeconds)
             {
                 active.AddDamage(damage, now);
+                if (ConsumePendingCrit(key, now))
+                    active.SetCrit();
                 return;
             }
 
@@ -559,6 +917,8 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
             typeof(Canvas));
         BoundaryDamageNumber number = root.AddComponent<BoundaryDamageNumber>();
         number.Initialize(target.position, damage, key, now);
+        if (ConsumePendingCrit(key, now))
+            number.SetCrit();
     }
 
     private void Initialize(Vector3 targetPosition, float damage, int key, float now)
@@ -582,6 +942,9 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
         textObject.transform.SetParent(transform, false);
         label = textObject.GetComponent<Text>();
         label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        label.supportRichText = true;
+        label.horizontalOverflow = HorizontalWrapMode.Overflow;
+        label.verticalOverflow = VerticalWrapMode.Overflow;
         SetDamageText();
         label.fontSize = 76;
         label.fontStyle = FontStyle.Bold;
@@ -612,7 +975,9 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
     private void SetDamageText()
     {
         if (label != null)
-            label.text = "-" + Mathf.CeilToInt(totalDamage);
+            label.text = crit
+                ? "<size=44>CRIT!</size>\n-" + Mathf.CeilToInt(totalDamage)
+                : "-" + Mathf.CeilToInt(totalDamage);
     }
 
     private void LateUpdate()
@@ -629,12 +994,13 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
 
         if (label != null)
         {
-            Color color = Color.white;
+            Color color = crit ? CritColor : Color.white;
             color.a = 1f - Mathf.SmoothStep(0.7f, LifetimeSeconds, idleTime);
             label.color = color;
             float hitProgress = Mathf.Clamp01((now - lastHitAt) / 0.20f);
-            float punch = 1f + Mathf.Sin(hitProgress * Mathf.PI) * 0.48f;
-            transform.localScale = Vector3.one * (WorldScale * punch);
+            float punch = 1f + Mathf.Sin(hitProgress * Mathf.PI) * (crit ? 0.8f : 0.48f);
+            transform.localScale = Vector3.one *
+                (WorldScale * punch * ScaleForDamage(totalDamage, crit));
         }
 
         if (idleTime >= LifetimeSeconds)

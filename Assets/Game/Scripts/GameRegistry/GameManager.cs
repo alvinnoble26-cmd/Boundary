@@ -73,8 +73,44 @@ public class GameManager : MonoBehaviour
 
     public bool IsPracticeMode => isPracticeMode;
     public bool IsCpuPractice { get; private set; }
+    internal bool IsStarTutorial { get; private set; }
+    internal bool HasStarTutorialFeat { get; private set; }
+    internal const string StarTutorialFeatPreference = "cosmetics.first_ignition";
+
+    internal void EarnStarTutorialFeat()
+    {
+        if (!IsStarTutorial || !IsCpuPractice || HasStarTutorialFeat) return;
+        HasStarTutorialFeat = true;
+        PlayerPrefs.SetInt(StarTutorialFeatPreference, 1);
+        PlayerPrefs.Save();
+    }
+    private bool waitingForRandomOpponent;
+    private readonly int[] localAbilityUses = new int[256];
+    internal int LocalMatchesStarted { get; private set; }
+    internal int LocalMatchesCompleted { get; private set; }
+    internal int LocalRepeatStarts => Mathf.Max(0, LocalMatchesStarted - 1);
+    internal float LocalMeanFps => sampledSeconds > 0f ? sampledFrames / sampledSeconds : 0f;
+    internal float LocalActiveSeconds => sampledSeconds;
+    internal int LocalAbilityUses(AbilityId id) => (uint)id < localAbilityUses.Length ? localAbilityUses[(int)id] : 0;
+    private int sampledFrames;
+    private float sampledSeconds;
+
+    private void Update()
+    {
+        if (Application.isBatchMode || State != GameState.Playing || Time.timeScale <= 0f ||
+            !Application.isFocused || Time.unscaledDeltaTime <= 0f) return;
+        sampledFrames++;
+        sampledSeconds += Time.unscaledDeltaTime;
+    }
+
+    internal void RecordLocalAbilityUse(AbilityId id)
+    {
+        if (State == GameState.Playing && (uint)id < localAbilityUses.Length)
+            localAbilityUses[(int)id]++;
+    }
     public bool IsPlayground => isPracticeMode && !IsCpuPractice;
     public bool LastMatchWasCpu { get; private set; }
+    public bool LastMatchWasPlayground { get; private set; }
     public int RequiredPlayerObjects => 2;
 
     private void Awake()
@@ -86,6 +122,7 @@ public class GameManager : MonoBehaviour
         }
 
         I = this;
+        HasStarTutorialFeat = !IsServerBuild() && PlayerPrefs.GetInt(StarTutorialFeatPreference, 0) == 1;
         DontDestroyOnLoad(gameObject);
 
         ResolveNetworkManager();
@@ -102,6 +139,9 @@ public class GameManager : MonoBehaviour
     private void Start()
     {
         SetState(GameState.Boot);
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
+        if (MetroLoopbackSmoke.Rendered) return;
+#endif
 
         if (IsServerBuild())
         {
@@ -212,6 +252,8 @@ public class GameManager : MonoBehaviour
 
     private void StartListeningForMatchResult()
     {
+        // City-enabled peers receive their winner from the authoritative match director.
+        if (UsesServerDomainResult) return;
         if (string.IsNullOrEmpty(currentLobbyCode))
         {
             Debug.LogWarning("[GameManager] Cannot listen for match result. No lobby code.");
@@ -229,7 +271,7 @@ public class GameManager : MonoBehaviour
 
         StopListeningForMatchResult();
 
-        DocumentReference lobbyRef = db.Collection("lobbies").Document(currentLobbyCode);
+        DocumentReference lobbyRef = db.Collection(FirebaseLobbyManager.LobbyCollection).Document(currentLobbyCode);
 
         matchResultListener = lobbyRef.Listen(snapshot =>
         {
@@ -256,10 +298,9 @@ public class GameManager : MonoBehaviour
 
             receivedMatchResult = true;
 
-            if (loserRole == localLobbyRole)
-                EndGameLoss("You were consumed by the black hole.");
-            else
-                EndGameWin("You are the last player alive.");
+            bool won = loserRole != localLobbyRole;
+            EndConfirmedMatch(won, won ? "You are the last player alive." : "You were consumed by the black hole.",
+                ResolveLobbyWinner(won));
         });
 
         Debug.Log("[GameManager] Listening for Firebase match result.");
@@ -276,7 +317,7 @@ public class GameManager : MonoBehaviour
 
     public async void ReportLocalPlayerLost(string reason = "You were consumed by the black hole.")
     {
-        if (receivedMatchResult || isEndingGame)
+        if (UsesServerDomainResult || receivedMatchResult || isEndingGame)
             return;
 
         if (IsPlayground)
@@ -287,7 +328,7 @@ public class GameManager : MonoBehaviour
 
         if (isPracticeMode)
         {
-            EndGameLoss(reason);
+            EndConfirmedMatch(false, reason, ResolveLobbyWinner(false));
             return;
         }
 
@@ -303,9 +344,10 @@ public class GameManager : MonoBehaviour
         if (db == null)
             db = FirebaseFirestore.DefaultInstance;
 
+        bool reported = false;
         try
         {
-            DocumentReference lobbyRef = db.Collection("lobbies").Document(currentLobbyCode);
+            DocumentReference lobbyRef = db.Collection(FirebaseLobbyManager.LobbyCollection).Document(currentLobbyCode);
 
             await lobbyRef.UpdateAsync(new System.Collections.Generic.Dictionary<string, object>
             {
@@ -318,17 +360,24 @@ public class GameManager : MonoBehaviour
             });
 
             Debug.Log("[GameManager] Reported local player lost. Role=" + localLobbyRole);
+            reported = true;
         }
         catch (System.Exception e)
         {
             Debug.LogError("[GameManager] Failed to report loss to Firebase: " + e);
         }
 
-        EndGameLoss(reason);
+        if (reported) EndConfirmedMatch(false, reason, ResolveLobbyWinner(false));
+        else EndGameLoss(reason);
     }
 
-    public void ConnectClientToServer(string address, int port)
+    public void ConnectClientToServer(string address, int port) => ConnectClientToServer(address, port, false);
+
+    internal void ConnectRandomMatch(string address, int port) => ConnectClientToServer(address, port, true);
+
+    private void ConnectClientToServer(string address, int port, bool randomMatch)
     {
+        if (isBusy) return;
         if (string.IsNullOrEmpty(address))
         {
             Debug.LogError("[GameManager] Cannot connect. Address is empty.");
@@ -351,6 +400,7 @@ public class GameManager : MonoBehaviour
 
         Debug.Log("[GameManager] Connecting client to " + address + ":" + port);
 
+        waitingForRandomOpponent = randomMatch;
         ConnectClient();
     }
 
@@ -609,6 +659,7 @@ private IEnumerator WaitForBothLoadedPlayers()
     Debug.Log("[GameManager] Round paused until " + requiredPlayers + " player object(s) are loaded.");
 
     float cpuDeadline = Time.realtimeSinceStartup + 25f;
+    double readyDeadline = Time.realtimeSinceStartupAsDouble + ColiseumMatchSearch.TimeoutSeconds;
     while (SceneManager.GetActiveScene().name == gameSceneName)
     {
         ResolveNetworkManager();
@@ -642,16 +693,32 @@ private IEnumerator WaitForBothLoadedPlayers()
         if (opponentReady && connectedPlayers >= (isPracticeMode ? 1 : 2) && loadedPlayers >= requiredPlayers)
             break;
 
+        if (waitingForRandomOpponent && Time.realtimeSinceStartupAsDouble >= readyDeadline)
+        {
+            waitingForRandomOpponent = false;
+            roundStartGateRoutine = null;
+            Time.timeScale = 1f;
+            yield return StartPracticeRoutine(true);
+            yield break;
+        }
+
         if (IsCpuPractice && Time.realtimeSinceStartup > cpuDeadline)
         {
             Time.timeScale = 1f;
-            EndGameLoss("CPU practice could not start. Please try again.");
             roundStartGateRoutine = null;
+            if (IsStarTutorial)
+            {
+                Debug.LogWarning("[GameManager] Tutorial fighters did not spawn. Returning to Menu.");
+                yield return DisconnectRoutine();
+            }
+            else
+                EndGameLoss("CPU practice could not start. Please try again.");
             yield break;
         }
         yield return new WaitForSecondsRealtime(0.1f);
     }
 
+    waitingForRandomOpponent = false;
     yield return new WaitForSecondsRealtime(0.5f);
 
     if (SceneManager.GetActiveScene().name == gameSceneName)
@@ -803,13 +870,22 @@ private bool IsConnectedToServer()
             StartCoroutine(StartPracticeRoutine(true));
     }
 
-    private IEnumerator StartPracticeRoutine(bool cpu)
+    internal void PlayStarTutorial()
     {
+        if (!isBusy && ColiseumMap.Selected)
+            StartCoroutine(StartPracticeRoutine(true, tutorial: true));
+    }
+
+    private IEnumerator StartPracticeRoutine(bool cpu, bool tutorial = false)
+    {
+        IsStarTutorial = tutorial;
+        waitingForRandomOpponent = false;
         isBusy = true;
         isEndingGame = false;
         isPracticeMode = true;
         IsCpuPractice = cpu;
         LastMatchWasCpu = false;
+        LastMatchWasPlayground = false;
         returnToServerSelector = false;
         hasLoadedGameScene = false;
         receivedMatchResult = false;
@@ -828,10 +904,7 @@ private bool IsConnectedToServer()
         if (net == null)
         {
             Debug.LogError("[GameManager] Cannot start Practice. NetworkManager was not found.");
-            isPracticeMode = false;
-            IsCpuPractice = false;
-            isBusy = false;
-            SetState(GameState.Menu);
+            RestoreMenuAfterPracticeStartupFailure();
             yield break;
         }
 
@@ -842,18 +915,35 @@ private bool IsConnectedToServer()
             yield return null;
         }
 
-        if (!SetTransportAddressAndPort("127.0.0.1", 7777))
+        int practicePort = 7777;
+#if UNITY_EDITOR
+        // Parallel Test Runner processes must never join another fixture's local match.
+        if (int.TryParse(System.Environment.GetEnvironmentVariable("BOUNDARY_TEST_PRACTICE_PORT"), out int testPort) &&
+            testPort >= 1024 && testPort <= 65535) practicePort = testPort;
+#endif
+        if (!SetTransportAddressAndPort("127.0.0.1", practicePort))
         {
             Debug.LogError("[GameManager] Cannot start Practice. Local transport setup failed.");
-            isPracticeMode = false;
-            IsCpuPractice = false;
-            isBusy = false;
-            SetState(GameState.Menu);
+            RestoreMenuAfterPracticeStartupFailure();
             yield break;
         }
 
-        Debug.Log("[GameManager] Starting local Practice host on 127.0.0.1:7777.");
-        net.StartHost();
+        Debug.Log("[GameManager] Starting local Practice host on 127.0.0.1:" + practicePort);
+        bool hostStarted = false;
+        try
+        {
+            net.StartHost();
+            hostStarted = true;
+        }
+        catch (System.Exception exception)
+        {
+            Debug.LogError("[GameManager] Practice host failed to start. " + exception.Message);
+        }
+        if (!hostStarted)
+        {
+            RestoreMenuAfterPracticeStartupFailure(stopHost: true);
+            yield break;
+        }
 
         float startWait = 0f;
         while ((!net.isServer || !net.isClient) && startWait < 8f)
@@ -865,17 +955,35 @@ private bool IsConnectedToServer()
         if (!net.isServer || !net.isClient || net.sceneModule == null)
         {
             Debug.LogError("[GameManager] Practice host failed to start.");
-            try { net.StopClient(); } catch { }
-            try { net.StopServer(); } catch { }
-            isPracticeMode = false;
-            IsCpuPractice = false;
-            isBusy = false;
-            SetState(GameState.Menu);
+            RestoreMenuAfterPracticeStartupFailure(stopHost: true);
             yield break;
         }
 
         SetState(GameState.Loading);
-        net.sceneModule.LoadSceneAsync(gameSceneName, LoadSceneMode.Single);
+        AsyncOperation sceneLoad = null;
+        try
+        {
+            sceneLoad = net.sceneModule.LoadSceneAsync(gameSceneName, LoadSceneMode.Single);
+        }
+        catch (System.Exception exception)
+        {
+            Debug.LogError("[GameManager] Practice scene failed to load. " + exception.Message);
+        }
+        if (sceneLoad == null) RestoreMenuAfterPracticeStartupFailure(stopHost: true);
+    }
+
+    private void RestoreMenuAfterPracticeStartupFailure(bool stopHost = false)
+    {
+        if (stopHost)
+        {
+            try { net.StopClient(); } catch { }
+            try { net.StopServer(); } catch { }
+        }
+        isPracticeMode = false;
+        IsCpuPractice = false;
+        IsStarTutorial = false;
+        isBusy = false;
+        SetState(GameState.Menu);
     }
 
     public void DisconnectToMenu()
@@ -904,13 +1012,23 @@ private bool IsConnectedToServer()
         StartCoroutine(DisconnectRoutine());
     }
 
+    private Coroutine pendingMenuReturn;
+    private VictoryCinematic victoryCinematic;
+
     private IEnumerator DisconnectRoutine()
     {
+        waitingForRandomOpponent = false;
+        if (pendingMenuReturn != null)
+        {
+            StopCoroutine(pendingMenuReturn);
+            pendingMenuReturn = null;
+        }
+        if (victoryCinematic) victoryCinematic.Cancel();
         isBusy = true;
 
         bool wasPractice = isPracticeMode;
 
-        if (wasPractice && net != null && net.isServer)
+        if (net != null && net.isServer && (wasPractice || net.isHost))
         {
             try { net.StopServer(); } catch { }
 
@@ -946,12 +1064,13 @@ private bool IsConnectedToServer()
         hasLoadedGameScene = false;
         isPracticeMode = false;
         IsCpuPractice = false;
+        IsStarTutorial = false;
         SceneManager.LoadScene(menuSceneName);
     }
 
     public void EndGameWin(string reason = "You won!")
     {
-        EndGameInternal(MatchResult.Win, reason);
+        EndConfirmedMatch(true, reason, ResolveLobbyWinner(true));
     }
 
     public void EndGameLoss(string reason = "You lost!")
@@ -967,21 +1086,45 @@ private bool IsConnectedToServer()
             EndGameWin(reason);
     }
 
-    private void EndGameInternal(MatchResult result, string reason)
+    internal void EndConfirmedMatch(bool won, string reason, BoundaryPlayerState winner)
+    {
+        if (!winner) winner = ResolveLobbyWinner(won);
+        string skin = winner && winner.TryGetComponent(out PlayerAbilities abilities)
+            ? abilities.EquippedSkinId : null;
+        EndGameInternal(won ? MatchResult.Win : MatchResult.Loss, reason, winnerSkin: VictoryCinematic.AccentPath(skin) != null ? skin : "beard", winner: winner);
+    }
+
+    private static BoundaryPlayerState ResolveLobbyWinner(bool won)
+    {
+        Scene scene = SceneManager.GetActiveScene();
+        BoundaryPlayerState me = BoundaryPlayerState.LocalHuman(scene);
+        if (won || !me) return me;
+        if (!BoundaryPlayerState.TryGetMatchPair(scene, out var first, out var second)) return null;
+        return first == me ? second : second == me ? first : null;
+    }
+
+    internal void EndPlaygroundVoidFall()
+    {
+        if (IsPlayground && State == GameState.Playing)
+            EndGameInternal(MatchResult.Loss, "You fell into the void.", playgroundFall: true);
+    }
+
+    private bool UsesServerDomainResult => ColiseumMap.Selected && !IsPlayground;
+
+    private void EndGameInternal(MatchResult result, string reason, bool playgroundFall = false,
+        string winnerSkin = null, BoundaryPlayerState winner = null)
     {
         if (isEndingGame)
             return;
 
         isEndingGame = true;
 
-        if (result == MatchResult.Win)
-            SfxManager.PlayWin();
-
-        if (FirebaseManager.I != null && !string.IsNullOrEmpty(currentLobbyCode))
+        if (!UsesServerDomainResult && !isPracticeMode && FirebaseManager.I != null && !string.IsNullOrEmpty(currentLobbyCode))
             FirebaseManager.I.RecordMatchResult(currentLobbyCode, rematchRound);
 
         LastMatchWasCpu = IsCpuPractice;
-        if (IsPlayground)
+        LastMatchWasPlayground = playgroundFall;
+        if (IsPlayground && !playgroundFall)
         {
             lastMatchResult = MatchResult.None;
             lastEndReason = "";
@@ -998,20 +1141,33 @@ private bool IsConnectedToServer()
         Debug.Log("[GameManager] Match ended. Result=" + result + " Reason=" + reason);
 
         if (!IsServerBuild())
-            StartCoroutine(ReturnToMenuAfterDelay());
+        {
+            victoryCinematic = VictoryCinematic.TryBegin(transform, winnerSkin, menuSceneName, winner ? winner.transform : null);
+            if (!victoryCinematic && result == MatchResult.Win) SfxManager.PlayWin();
+            pendingMenuReturn = StartCoroutine(ReturnToMenuAfterDelay(victoryCinematic));
+        }
     }
 
-    private IEnumerator ReturnToMenuAfterDelay()
+    private IEnumerator ReturnToMenuAfterDelay(VictoryCinematic cinematic)
     {
-        yield return new WaitForSeconds(returnToMenuDelay);
+        if (cinematic)
+        {
+            while (cinematic && !cinematic.ReadyForResults) yield return null;
+            if (cinematic && !cinematic.Played && lastMatchResult == MatchResult.Win)
+                SfxManager.PlayWin();
+        }
+        else
+        {
+            yield return new WaitForSecondsRealtime(returnToMenuDelay);
+        }
 
         bool wasPractice = isPracticeMode;
 
         StopListeningForMatchResult();
 
-        if (wasPractice && net != null && net.isServer)
+        if (net != null && net.isServer && (wasPractice || net.isHost))
         {
-            Debug.Log("[GameManager] Stopping local Practice server.");
+            Debug.Log("[GameManager] Stopping local match server.");
             net.StopServer();
 
             float serverCleanupWait = 0f;
@@ -1049,6 +1205,7 @@ private bool IsConnectedToServer()
         isPracticeMode = false;
         IsCpuPractice = false;
 
+        pendingMenuReturn = null;
         SceneManager.LoadScene(menuSceneName);
     }
 
@@ -1061,6 +1218,12 @@ private bool IsConnectedToServer()
 
     public async void RequestPlayAgain()
     {
+        if (LastMatchWasPlayground && lastMatchResult != MatchResult.None)
+        {
+            PlayPractice();
+            return;
+        }
+
         if (LastMatchWasCpu && lastMatchResult != MatchResult.None)
         {
             PlayCpuPractice();
@@ -1083,7 +1246,7 @@ private bool IsConnectedToServer()
 
         try
         {
-            DocumentReference lobbyRef = db.Collection("lobbies").Document(lastLobbyCode);
+            DocumentReference lobbyRef = db.Collection(FirebaseLobbyManager.LobbyCollection).Document(lastLobbyCode);
             DocumentSnapshot snapshot = await lobbyRef.GetSnapshotAsync();
 
             if (!snapshot.Exists || !snapshot.ContainsField("matchEnded") ||
@@ -1277,6 +1440,7 @@ private bool IsConnectedToServer()
     public void ClearLastResult()
     {
         LastMatchWasCpu = false;
+        LastMatchWasPlayground = false;
         lastMatchResult = MatchResult.None;
         lastEndReason = "";
         isEndingGame = false;
@@ -1298,6 +1462,16 @@ private bool IsConnectedToServer()
 
     private void SetState(GameState newState)
     {
+        if (newState == GameState.Menu)
+        {
+            IsStarTutorial = false;
+            waitingForRandomOpponent = false;
+        }
+        if (State != newState && !IsStarTutorial)
+        {
+            if (newState == GameState.Playing) LocalMatchesStarted++;
+            if (newState == GameState.GameOver && State == GameState.Playing) LocalMatchesCompleted++;
+        }
         State = newState;
         Debug.Log("[GameManager] State => " + newState);
     }

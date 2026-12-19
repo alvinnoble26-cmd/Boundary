@@ -11,6 +11,13 @@ using UnityEngine.Networking;
 
 public class FirebaseLobbyManager : MonoBehaviour
 {
+    internal const string LobbyCollection = "coliseumLobbies117";
+    internal const string Protocol = "coliseum-dyson-1";
+    internal const string ClientVersion = "1.17";
+    internal const string ServerVersion = "v22";
+    internal static bool Compatible(string protocol, string clientVersion, string serverVersion) =>
+        protocol == Protocol && clientVersion == ClientVersion && serverVersion == ServerVersion;
+
     private const int LobbyMinutesUntilExpire = 10;
 
     public static FirebaseLobbyManager I { get; private set; }
@@ -42,6 +49,9 @@ public class FirebaseLobbyManager : MonoBehaviour
     private class DeploymentRequest
     {
         public string lobbyCode;
+        public string protocol = Protocol;
+        public string clientVersion = Application.version;
+        public string serverVersion = ServerVersion;
     }
 
     private void Awake()
@@ -67,6 +77,9 @@ public class FirebaseLobbyManager : MonoBehaviour
 
     private void Start()
     {
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
+        if (MetroLoopbackSmoke.Rendered) return;
+#endif
  db = FirebaseFirestore.DefaultInstance;
 
 try
@@ -130,12 +143,15 @@ catch (System.InvalidOperationException)
                 return;
             }
 
-            DocumentReference lobbyRef = db.Collection("lobbies").Document(code);
+            DocumentReference lobbyRef = db.Collection(LobbyCollection).Document(code);
             DateTime expiresAtUtc = DateTime.UtcNow.AddMinutes(LobbyMinutesUntilExpire);
 
             Dictionary<string, object> lobbyData = new Dictionary<string, object>
             {
                 { "code", code },
+                { "protocol", Protocol },
+                { "clientVersion", Application.version },
+                { "serverVersion", ServerVersion },
                 { "hostUid", account.UserId },
                 { "joinerUid", "" },
                 { "status", "waiting" },
@@ -161,7 +177,7 @@ catch (System.InvalidOperationException)
             {
                 code = attempt == 0 ? code : GenerateLobbyCode();
                 currentLobbyCode = code;
-                lobbyRef = db.Collection("lobbies").Document(code);
+                lobbyRef = db.Collection(LobbyCollection).Document(code);
                 lobbyData["code"] = code;
 
                 try
@@ -185,7 +201,13 @@ catch (System.InvalidOperationException)
             Debug.Log("[FirebaseLobby] Created lobby: " + code);
 
             if (hostCodeText != null)
+            {
                 hostCodeText.text = code;
+                hostCodeText.color = Color.white;
+                hostCodeText.enableVertexGradient = false;
+                hostCodeText.outlineColor = Color.black;
+                hostCodeText.outlineWidth = 0.08f;
+            }
 
             deploymentRequestRoutine = StartCoroutine(RequestEdgegapDeployment(code));
             StartListeningForLobbyFull(code);
@@ -209,9 +231,18 @@ catch (System.InvalidOperationException)
         }
     }
 
-    private string GenerateLobbyCode()
+    private static string GenerateLobbyCode()
     {
-        return UnityEngine.Random.Range(0, 10000).ToString("0000");
+        // Rejection sampling keeps all existing four-digit codes equally likely.
+        using var random = System.Security.Cryptography.RandomNumberGenerator.Create();
+        var bytes = new byte[2];
+        int sample;
+        do
+        {
+            random.GetBytes(bytes);
+            sample = bytes[0] | (bytes[1] << 8);
+        } while (sample >= 60000);
+        return (sample % 10000).ToString("D4", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private void OnCodeTyped(string value)
@@ -240,7 +271,7 @@ catch (System.InvalidOperationException)
 
         Debug.Log("[FirebaseLobby] Trying to join lobby: " + code);
 
-        DocumentReference lobbyRef = db.Collection("lobbies").Document(code);
+        DocumentReference lobbyRef = db.Collection(LobbyCollection).Document(code);
 
         try
         {
@@ -254,7 +285,9 @@ catch (System.InvalidOperationException)
             {
                 { "players", 2 },
                 { "status", "full" },
-                { "joinerUid", account.UserId }
+                { "joinerUid", account.UserId },
+                { "joinProtocol", Protocol },
+                { "joinVersion", Application.version }
             };
 
             await lobbyRef.UpdateAsync(updates);
@@ -269,8 +302,8 @@ catch (System.InvalidOperationException)
         }
         catch (Exception e)
         {
-            Debug.LogError("[FirebaseLobby] Failed to join lobby: " + e);
-            ShowError("Failed to join lobby.");
+            Debug.LogWarning("[FirebaseLobby] Join rejected: " + e.Message);
+            ShowError("Lobby unavailable. Check the code and make sure both players use 1.17.");
             joinInProgress = false;
         }
     }
@@ -281,7 +314,7 @@ catch (System.InvalidOperationException)
 
         Debug.Log("[FirebaseLobby] Host listening for lobby full: " + code);
 
-        DocumentReference lobbyRef = db.Collection("lobbies").Document(code);
+        DocumentReference lobbyRef = db.Collection(LobbyCollection).Document(code);
 
         lobbyListener = lobbyRef.Listen(snapshot =>
         {
@@ -326,7 +359,7 @@ catch (System.InvalidOperationException)
             if (db == null)
                 db = FirebaseFirestore.DefaultInstance;
 
-            Task<DocumentSnapshot> task = db.Collection("lobbies").Document(code).GetSnapshotAsync();
+            Task<DocumentSnapshot> task = db.Collection(LobbyCollection).Document(code).GetSnapshotAsync();
 
             yield return new WaitUntil(() => task.IsCompleted);
 
@@ -402,7 +435,7 @@ catch (System.InvalidOperationException)
     {
         Debug.Log("[FirebaseLobby] Reading lobby server info... Code=" + code);
 
-        var task = db.Collection("lobbies").Document(code).GetSnapshotAsync();
+        var task = db.Collection(LobbyCollection).Document(code).GetSnapshotAsync();
 
         yield return new WaitUntil(() => task.IsCompleted);
 
@@ -420,6 +453,14 @@ catch (System.InvalidOperationException)
             }
             else
             {
+                if (!snapshot.ContainsField("protocol") || !snapshot.ContainsField("clientVersion") ||
+                    !snapshot.ContainsField("serverVersion") ||
+                    !Compatible(snapshot.GetValue<string>("protocol"), snapshot.GetValue<string>("clientVersion"),
+                        snapshot.GetValue<string>("serverVersion")) || Application.version != ClientVersion)
+                {
+                    ShowError("Incompatible lobby. Both players need version 1.17.");
+                    yield break;
+                }
                 bool hasServerHost = snapshot.ContainsField("serverHost");
                 bool hasServerPort = snapshot.ContainsField("serverPort");
                 bool hasServerStatus = snapshot.ContainsField("serverStatus");
@@ -506,7 +547,7 @@ catch (System.InvalidOperationException)
         string json = JsonUtility.ToJson(new DeploymentRequest { lobbyCode = code });
         byte[] body = Encoding.UTF8.GetBytes(json);
 
-        using (UnityWebRequest request = new UnityWebRequest(createDeploymentUrl, UnityWebRequest.kHttpVerbPOST))
+        using (UnityWebRequest request = new UnityWebRequest("https://us-central1-entropy-7c113.cloudfunctions.net/createColiseumDeployment", UnityWebRequest.kHttpVerbPOST))
         {
             request.uploadHandler = new UploadHandlerRaw(body);
             request.downloadHandler = new DownloadHandlerBuffer();
@@ -551,6 +592,10 @@ catch (System.InvalidOperationException)
             return;
 
         errorText.text = message;
+        errorText.fontSize = 32f;
+        errorText.enableVertexGradient = false;
+        errorText.outlineColor = Color.black;
+        errorText.outlineWidth = 0.08f;
         errorText.gameObject.SetActive(true);
     }
 

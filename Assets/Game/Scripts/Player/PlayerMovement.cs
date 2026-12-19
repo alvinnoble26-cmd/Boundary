@@ -2,11 +2,12 @@ using UnityEngine;
 using PurrNet;
 
 [RequireComponent(typeof(Rigidbody))]
-public class PlayerMovement : NetworkBehaviour
+public partial class PlayerMovement : NetworkBehaviour
 {
     public const float CharacterScale = 1.3f;
     public const float StandingCenterHeight = 1.15f * CharacterScale;
-    public const float DefaultMaxSpeed = 10.92f;
+    public const float DefaultMaxSpeed = 25f;
+    private const float SpiderRecoilMomentumCarrySeconds = 1.25f;
 
     [Header("Slope Movement")]
     public float maxSlopeAngle = 45f;
@@ -14,15 +15,18 @@ public class PlayerMovement : NetworkBehaviour
     private bool exitingSlope;
 
     [Header("Movement")]
-    public float acceleration = 35f;
+    public float acceleration = 90f;
+    public float airborneAcceleration = 90f;
     public float maxSpeed = DefaultMaxSpeed;
     public float deceleration = 20f;
-    public float jumpForce = 7f;
-    public float fallGravityMultiplier = 12f;
+    public float jumpForce = 25.5f;
+    internal const float GravityY = -35f;
+    // Retained for prefab serialization compatibility.
+    public float fallGravityMultiplier = 1f;
 
     [Header("Mobile Input")]
     public float deadzone = 0.15f;
-    public float inputSmoothing = 12f;
+    public float inputSmoothing = 60f;
 
     [Header("Stopping Control")]
     [SerializeField, Min(1f)] private float groundedStopDeceleration = 42f;
@@ -31,13 +35,14 @@ public class PlayerMovement : NetworkBehaviour
 
     [Header("Detection")]
     public LayerMask groundMask = ~0;
+    private int looseDebrisMask;
     public float groundCheckDistance = 0.25f;
     public float wallCheckDistance = 0.7f;
     public float wallSphereRadius = 0.35f;
 
     [Header("Wall Settings")]
-    public float wallJumpUp = 7f;
-    public float wallJumpSide = 7f;
+    public float wallJumpUp = 25f;
+    public float wallJumpSide = 25f;
     public float wallStickTime = 0.25f;
     public float wallSlideSpeed = 3.5f;
     public float wallAttachForce = 15f;
@@ -61,7 +66,25 @@ public class PlayerMovement : NetworkBehaviour
 
     public bool IsCpuControlled { get; private set; }
     public bool IsPracticeDummy { get; private set; }
-    public bool HasSimulationAuthority => isOwner || (IsCpuControlled && isServer);
+    public bool IsPracticeAutopilot { get; private set; }
+    public Vector3 PracticeAutopilotAim { get; set; }
+
+    public void SetPracticeAutopilot(bool active)
+    {
+#if UNITY_EDITOR
+        active = active && isOwner && isServer && GameManager.I != null && GameManager.I.IsCpuPractice;
+#else
+        active = false;
+#endif
+        if (input != null) input.ConsumeJump();
+        IsPracticeAutopilot = active;
+        PracticeAutopilotAim = Vector3.zero;
+        cpuMoveInput = Vector2.zero;
+        smoothedMoveInput = Vector2.zero;
+        moveInput = Vector2.zero;
+    }
+
+    public bool HasSimulationAuthority => BoundarySkyline.Enabled ? isServer : isOwner || (IsCpuControlled && isServer);
     private Vector2 cpuMoveInput;
 
     public void ConfigureCpuControl()
@@ -77,20 +100,30 @@ public class PlayerMovement : NetworkBehaviour
 
     public void SetCpuInput(Vector3 worldDirection, bool jump)
     {
-        if (!IsCpuControlled || !isServer) return;
+        if ((!IsCpuControlled && !IsPracticeAutopilot) || !isServer) return;
+#if UNITY_EDITOR
+        if (IsPracticeAutopilot)
+        {
+            cpuMoveInput = Vector2.ClampMagnitude(new Vector2(worldDirection.x, worldDirection.z), 1f);
+            if (jump) RequestJump();
+            return;
+        }
+#endif
         Transform basis = orientation != null ? orientation : transform;
         cpuMoveInput = Vector2.ClampMagnitude(new Vector2(
             Vector3.Dot(worldDirection, basis.right), Vector3.Dot(worldDirection, basis.forward)), 1f);
         if (jump) RequestJump();
     }
 
-    public bool IsGrounded => isGrounded;
-    public bool IsWallRunning => !isGrounded && wallStickCounter > 0f;
-    public bool CanWallJump => !isGrounded && wallStickCounter > 0f;
+    public bool IsGrounded => UseCityReplica ? CityGrounded : isGrounded;
+    public bool IsWallRunning => UseCityReplica ? CityWallRunning : !isGrounded && wallStickCounter > 0f;
+    public bool CanWallJump => IsWallRunning;
     public Vector3 WallRunNormal => IsWallRunning ? wallNormal : Vector3.zero;
     public bool IsStableGrounded { get; private set; }
     public bool JumpPressedThisFrame { get; private set; }
+    internal uint GroundJumpCount { get; private set; }
     public bool MovementSuppressed { get; private set; }
+    public bool IsStunned => UseCityReplica ? CityStunned : Time.time < stunnedUntil;
     public float ExternalSpeedCap { get; private set; } = -1f;
     public float ExternalSpeedMultiplier { get; private set; } = 1f;
     private readonly System.Collections.Generic.Dictionary<int, float> externalSpeedModifiers =
@@ -116,9 +149,11 @@ public class PlayerMovement : NetworkBehaviour
 
     private bool isGrounded;
     private bool jumpRequested;
+    private bool airBrakePressWasSuppressed;
     private bool slideJumpExecutedThisStep;
     private bool heldJumpUsedOnCurrentGroundContact;
     private bool movementSuppressionAllowsEnvironmentalRelease = true;
+    private float stunnedUntil;
 
     private Vector3 wallNormal;
     private float wallStickCounter;
@@ -143,15 +178,18 @@ public class PlayerMovement : NetworkBehaviour
     }
 
 private SlideAbility slideAbility;
+private PlayerAbilities playerAbilities;
 
 void Awake()
 {
     transform.localScale *= CharacterScale;
     rb = GetComponent<Rigidbody>();
     myCol = GetComponent<Collider>();
+    if (BoundarySkyline.Enabled) { looseDebrisMask=LayerMask.GetMask("Debris"); groundMask |= looseDebrisMask; }
     if (input == null) input = GetComponent<PlayerInputReader>();
     if (orientation == null) orientation = transform;
     slideAbility = GetComponentInChildren<SlideAbility>();
+    playerAbilities = GetComponent<PlayerAbilities>();
     boundaryState = GetComponent<BoundaryPlayerState>();
     viewYaw = transform.eulerAngles.y;
     if (GetComponent<PlayerOutlinePresentation>() == null)
@@ -161,7 +199,16 @@ void Awake()
     public static float ScaleDistance(float distance) => distance * CharacterScale;
     protected override void OnSpawned()
 {
-    StartCoroutine(SetupPhysicsAuthority());
+    airBrakeSpentStock = 0;
+    rideArena = null;
+    ColiseumRideIndex = -1;
+    ColiseumRideSerial = 0;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+    jumpingFromCoach = -1;
+    if (isServer && occupiedTransitLine.value != -1) occupiedTransitLine.value = -1;
+#endif
+    if (BoundarySkyline.Enabled) ConfigurePhysicsAuthority();
+    else StartCoroutine(SetupPhysicsAuthority());
 }
 
 private System.Collections.IEnumerator SetupPhysicsAuthority()
@@ -170,6 +217,12 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
 
     yield return null;
 
+    ConfigurePhysicsAuthority();
+}
+
+private void ConfigurePhysicsAuthority()
+{
+    if (rb == null) rb = GetComponent<Rigidbody>();
     Debug.Log($"[Move] OnSpawned isOwner={isOwner} kinematic(before)={rb.isKinematic}");
 
     if (HasSimulationAuthority)
@@ -221,8 +274,9 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
         ExternalSpeedMultiplier = Mathf.Clamp(combined, 0.2f, 2.5f);
     }
 
-    public void ReleaseMovementSuppressionPreservingMomentum(float carryDuration = -1f)
+    public void ReleaseMovementSuppressionPreservingMomentum(float carryDuration = -1f, bool grapple = false)
     {
+        bool releasingGrapple = grapple && MovementSuppressed;
         MovementSuppressed = false;
         ExternalSpeedCap = -1f;
         movementSuppressionAllowsEnvironmentalRelease = true;
@@ -231,9 +285,15 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
             return;
 
         Vector3 velocity = rb.linearVelocity;
+        if (releasingGrapple)
+        {
+            velocity.y = Mathf.Min(velocity.y, jumpForce / rb.mass);
+            rb.linearVelocity = velocity;
+        }
         preservedMomentumSpeedCap = new Vector3(velocity.x, 0f, velocity.z).magnitude;
         preservedMomentumStartedAt = Time.time;
-        float duration = carryDuration >= 0f ? carryDuration : grappleMomentumCarryDuration;
+        float duration = carryDuration >= 0f ? carryDuration :
+            releasingGrapple ? Mathf.Min(.25f, grappleMomentumCarryDuration) : grappleMomentumCarryDuration;
         preservedMomentumUntil = Time.time + duration;
     }
 
@@ -245,8 +305,38 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
 
     void FixedUpdate()
     {
-        
+        StepMovement();
+        if (HasSimulationAuthority && rb && !rb.isKinematic && rb.useGravity)
+            rb.AddForce(Vector3.up * (GravityY - Physics.gravity.y), ForceMode.Acceleration);
+    }
+
+    private void StepMovement()
+    {
+        if (boundaryState && boundaryState.Respawning)
+        {
+            jumpRequested=JumpPressedThisFrame=false;
+            if (isOwner && input!=null) input.ConsumeJump();
+            ConsumeCityJump();
+            return;
+        }
+        CollectCityInput();
+        if (BoundarySkyline.Enabled && BoundaryMatchController.Instance != null &&
+            BoundaryMatchController.Instance.PhaseBreakFrozen)
+        {
+            if (isServer)
+            {
+                jumpRequested = false;
+                JumpPressedThisFrame = false;
+                if (isOwner && input != null) input.ConsumeJump();
+                ConsumeCityJump();
+            }
+            return;
+        }
+        UpdateTransitPassenger();
+
         if (!HasSimulationAuthority) return;
+        if (ColiseumMap.Selected) RecoverEmbeddedFeet();
+        PublishCityMotion();
         if (IsPracticeDummy)
         {
             if (rb != null)
@@ -261,7 +351,9 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
         slideJumpExecutedThisStep = false;
         if (slideJumpVerticalSpeedAllowance > 0f && rb != null && rb.linearVelocity.y <= 0f)
             slideJumpVerticalSpeedAllowance = -1f;
-        Vector2 raw = IsCpuControlled ? cpuMoveInput : input != null ? input.Move : Vector2.zero;
+        bool remoteInput = BoundarySkyline.Enabled && !isOwner && !IsCpuControlled;
+        Vector2 raw = (IsCpuControlled || IsPracticeAutopilot) ? cpuMoveInput :
+            remoteInput ? CityRemoteStick : input != null ? input.Move : Vector2.zero;
         raw = Vector2.ClampMagnitude(raw, 1f);
         if (raw.magnitude < deadzone)
             raw = Vector2.zero;
@@ -277,8 +369,17 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
         }
 
         moveInput = smoothedMoveInput;
+#if UNITY_EDITOR
+        if (IsPracticeAutopilot)
+        {
+            Transform basis = orientation != null ? orientation : transform;
+            Vector3 worldInput = new Vector3(moveInput.x, 0f, moveInput.y);
+            moveInput = new Vector2(Vector3.Dot(worldInput, basis.right), Vector3.Dot(worldInput, basis.forward));
+        }
+#endif
 
-        if (!IsCpuControlled && input != null && input.ConsumeJump())
+        if (!IsCpuControlled && !IsPracticeAutopilot &&
+            (remoteInput ? ConsumeCityJump() : input != null && input.ConsumeJump()))
         {
             RequestJump();
         }
@@ -288,13 +389,15 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
         {
             heldJumpUsedOnCurrentGroundContact = false;
         }
-        else if (!IsCpuControlled && input != null && input.IsJumpHeld && !heldJumpUsedOnCurrentGroundContact)
+        else if (!IsCpuControlled && !IsPracticeAutopilot && !heldJumpUsedOnCurrentGroundContact &&
+            (remoteInput ? CityRemoteJumpHeld : input != null && input.IsJumpHeld))
         {
             heldJumpUsedOnCurrentGroundContact = true;
             RequestJump();
         }
 
         UpdateBoundaryFooting();
+        if (StepTidalDrag() || StepColiseumMobility()) return;
         HandleWallDetection();
 
         if (slideJumpExecutedThisStep || TryExecuteRequestedSlideJump())
@@ -307,7 +410,7 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
             return;
         }
 
-        if (MovementSuppressed)
+        if (MovementSuppressed || IsStunned)
         {
             ApplyBoundaryForces();
             ApplyMasterRotation();
@@ -318,6 +421,7 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
 
         PerformNormalMovement();
         HandleGravityAndWallPhysics();
+        if (ColiseumMap.Selected && !isGrounded) AssistColiseumLedge();
         HandleJump();
         ApplyBoundaryForces();
         ApplyMasterRotation();
@@ -340,10 +444,16 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
             if (horizontalVelocity.magnitude <= maxSpeed)
                 preservedMomentumSpeedCap = -1f;
         }
+        var bowMatch = BoundaryMatchController.Instance;
+        if (Time.time >= preservedMomentumUntil && bowMatch && bowMatch.Stars.chargeStarted > 0 &&
+            bowMatch.CarryingStar(boundaryState))
+            cap *= 1f - .18f * Mathf.Abs(moveInput.x);
         ClampHorizontalSpeed(cap);
 
         Vector3 v = rb.linearVelocity;
-        if (float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) || v.sqrMagnitude > 5000f)
+        if (float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) ||
+            // Let intentional force-field knockback use its momentum-carry window.
+            (v.sqrMagnitude > cap * cap + 5000f && Time.time >= preservedMomentumUntil))
         {
             rb.linearVelocity = Vector3.zero;
             rb.angularVelocity = Vector3.zero;
@@ -399,6 +509,16 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
             QueryTriggerInteraction.Ignore
         );
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        // The collision bounds can be interpolated between the moving car's
+        // fixed poses. Confirm a resting passenger against that same physics frame.
+        if (!isGrounded && restingOnCoach >= 0 && rb && rb.linearVelocity.y <= .1f)
+        {
+            var bus = ColiseumHoverBus.Active;
+            if (bus && bus.gameObject.scene == gameObject.scene)
+                isGrounded = ColiseumHoverBus.Supports(bus.PhysicsLocalPoint(restingOnCoach, TransitPhysicsFeet));
+        }
+#endif
         if (isGrounded)
             exitingSlope = false;
     }
@@ -420,6 +540,7 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
         Vector3 vel = rb.linearVelocity;
         Vector3 flatVel = new Vector3(vel.x, 0f, vel.z);
 
+        float inputAcceleration = isGrounded ? acceleration : airborneAcceleration;
         float movementMultiplier = 1f;
         if (boundaryState != null && (boundaryState.State == BoundaryKnockoutState.EventHorizon ||
                                       boundaryState.State == BoundaryKnockoutState.OutOfBounds))
@@ -432,17 +553,26 @@ private System.Collections.IEnumerator SetupPhysicsAuthority()
                 Vector3 slopeDirNorm = GetSlopeMoveDirection(inputDirNorm);
                 Vector3 slopeDir = slopeDirNorm * inputMag;
 
-                rb.AddForce(slopeDir * (acceleration * movementMultiplier), ForceMode.Acceleration);
+                rb.AddForce(slopeDir * (inputAcceleration * movementMultiplier), ForceMode.Acceleration);
 
-                if (rb.linearVelocity.y > 0f)
+                if (BoundarySkyline.Enabled)
+                {
+                    // An upward velocity is expected on the station and bus ramps. Keep
+                    // traction without converting forward input into a downhill force.
+                    if (isGrounded && Vector3.Dot(slopeDirNorm, Vector3.up * GravityY) < 0f)
+                        rb.AddForce(-Vector3.ProjectOnPlane(Vector3.up * GravityY, slopeHit.normal), ForceMode.Acceleration);
+                }
+                else if (rb.linearVelocity.y > 0f)
+                {
                     rb.AddForce(Vector3.down * 80f, ForceMode.Acceleration);
+                }
 
                 rb.useGravity = true;
             }
             else
             {
                 rb.useGravity = true;
-                rb.AddForce(inputDirNorm * (acceleration * inputMag * movementMultiplier), ForceMode.Acceleration);
+                rb.AddForce(inputDirNorm * (inputAcceleration * inputMag * movementMultiplier), ForceMode.Acceleration);
             }
         }
         else if (Time.time >= preservedMomentumUntil)
@@ -510,21 +640,13 @@ void HandleWallDetection()
             rb.AddForce(-wallNormal * wallAttachForce, ForceMode.Acceleration);
 
             Vector3 v = rb.linearVelocity;
-            rb.linearVelocity = new Vector3(v.x, 0f, v.z);
+            float rise = ColiseumMap.Selected ? Mathf.Max(0f,v.y) : 0f;
+            rb.linearVelocity = new Vector3(v.x, rise, v.z);
             rb.useGravity = false;
             return;
         }
 
         rb.useGravity = true;
-        if (rb.linearVelocity.y < 0f)
-        {
-            BoundaryMatchController match = BoundaryMatchController.Instance;
-            float activeFallMultiplier = match != null && match.Phase != BoundaryPhase.Waiting
-                ? BoundaryMath.BoundaryFallGravityMultiplier(
-                    BoundaryMath.SingularityProximity01(rb.position, match.SingularityPosition))
-                : fallGravityMultiplier;
-            rb.AddForce(Vector3.up * Physics.gravity.y * (activeFallMultiplier - 1f), ForceMode.Acceleration);
-        }
     }
 
 void HandleJump()
@@ -541,8 +663,8 @@ void HandleJump()
         rb.linearVelocity = new Vector3(horizontalVelocity.x, 0f, horizontalVelocity.z);
         rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
         rb.linearVelocity = new Vector3(horizontalVelocity.x, rb.linearVelocity.y, horizontalVelocity.z);
-        if (isOwner)
-            SfxManager.PlayLocalJump(transform.position);
+        GroundJumpCount++;
+        PlayAcceptedJump();
     }
     else if (wallStickCounter > 0f)
     {
@@ -553,8 +675,11 @@ void HandleJump()
         rb.AddForce(jumpDir * (wallJumpUp + wallJumpSide), ForceMode.Impulse);
         rb.linearVelocity = new Vector3(horizontalVelocity.x, rb.linearVelocity.y, horizontalVelocity.z);
         wallStickCounter = 0f;
-        if (isOwner)
-            SfxManager.PlayLocalJump(transform.position);
+        PlayAcceptedJump();
+    }
+    else if (!airBrakePressWasSuppressed && CanCityAirBrake)
+    {
+        ApplyCityAirBrake();
     }
 
     jumpRequested = false;
@@ -563,9 +688,19 @@ void HandleJump()
 
     private void RequestJump()
     {
+        if (BoundarySkyline.Enabled && isServer && (BoundaryMatchController.Instance?.PhaseBreakFrozen == true ||
+            playerAbilities != null && playerAbilities.CityTeleportWinding))
+            return;
+        if (!jumpRequested) airBrakePressWasSuppressed = MovementSuppressed || IsStunned;
         jumpRequested = true;
         JumpPressedThisFrame = true;
-        GetComponent<PlayerAbilities>()?.CancelGrappleForJump();
+        if (playerAbilities != null && playerAbilities.ReleasePermanentGrapple())
+        {
+            jumpRequested = false;
+            heldJumpUsedOnCurrentGroundContact = true;
+            return;
+        }
+        playerAbilities?.CancelGrappleForJump();
 
         if (TryExecuteRequestedSlideJump())
         {
@@ -589,6 +724,55 @@ void HandleJump()
             return;
 
         rb.AddForce(Vector3.ClampMagnitude(velocityChange, 60f), ForceMode.VelocityChange);
+    }
+
+    public void ApplyAbilityStun(float durationSeconds)
+    {
+        if (!HasSimulationAuthority || durationSeconds <= 0f)
+            return;
+
+        stunnedUntil = Mathf.Max(stunnedUntil, Time.time + durationSeconds);
+        if (rb != null)
+        {
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
+    }
+
+    public void ApplySpiderSurfaceRecoil(Vector3 velocityChange)
+    {
+        if (!HasSimulationAuthority || rb == null)
+            return;
+
+        Vector3 impulse = Vector3.ClampMagnitude(velocityChange, SpiderAbility.MaximumSurfaceRecoil);
+        Vector3 nextVelocity = rb.linearVelocity + impulse;
+        Vector3 flatVelocity = new Vector3(nextVelocity.x, 0f, nextVelocity.z);
+        float speedCap = (ExternalSpeedCap > 0f ? ExternalSpeedCap : maxSpeed) * ExternalSpeedMultiplier;
+        if (IsWallRunning)
+            speedCap *= wallRunSpeedMultiplier;
+
+        // Preserve Spider's additive surface recoil through the normal
+        // movement cap, then blend it back down over the carry window.
+        if (Time.time >= preservedMomentumUntil)
+            preservedMomentumSpeedCap = -1f;
+        if (flatVelocity.magnitude > speedCap)
+        {
+            if (flatVelocity.magnitude > preservedMomentumSpeedCap)
+                preservedMomentumStartedAt = Time.time;
+            preservedMomentumSpeedCap = Mathf.Max(preservedMomentumSpeedCap, flatVelocity.magnitude);
+            preservedMomentumUntil = Mathf.Max(preservedMomentumUntil,
+                Time.time + SpiderRecoilMomentumCarrySeconds);
+        }
+        else if (flatVelocity.sqrMagnitude > 0.0001f)
+        {
+            preservedMomentumSpeedCap = Mathf.Max(preservedMomentumSpeedCap, flatVelocity.magnitude);
+            preservedMomentumStartedAt = Time.time;
+            preservedMomentumUntil = Mathf.Max(preservedMomentumUntil,
+                Time.time + SpiderRecoilMomentumCarrySeconds);
+        }
+
+        rb.WakeUp();
+        rb.linearVelocity = nextVelocity;
     }
 
     public void AllowSlideJumpVerticalSpeed(float launchSpeed)
@@ -622,19 +806,19 @@ void HandleJump()
         if (match == null || match.Phase == BoundaryPhase.Waiting || rb == null)
             return;
 
-        Vector3 acceleration = BoundaryMath.PlayerPullAcceleration(
-            rb.position,
-            match.SingularityPosition,
-            match.ArenaCenter,
-            match.ArenaFloorY,
-            match.RingRadius,
-            match.EffectivePullStrength,
-            IsStableGrounded);
-        rb.AddForce(acceleration, ForceMode.Acceleration);
-        rb.useGravity = !IsWallRunning;
+        rb.useGravity = !IsWallRunning || (ColiseumMap.Selected && rb.linearVelocity.y > 0f);
 
         Vector3 radial = rb.position - match.ArenaCenter;
         radial.y = 0f;
+        float horizontalDistance = radial.magnitude;
+        if (horizontalDistance > Mathf.Max(1f, match.RingRadius))
+        {
+            Vector3 inward = radial.sqrMagnitude > 0.01f ? -radial.normalized : Vector3.zero;
+            float outsideDistance = horizontalDistance - match.RingRadius;
+            float inwardAcceleration = Mathf.Min(19f, 5.5f + outsideDistance * 1.05f);
+            rb.AddForce(inward * inwardAcceleration, ForceMode.Acceleration);
+        }
+
         if (radial.sqrMagnitude > 0.1f && match.Phase == BoundaryPhase.InnerRing)
         {
             Vector3 tangent = Vector3.Cross(Vector3.up, radial.normalized) * match.CurrentDirection;
@@ -642,7 +826,7 @@ void HandleJump()
             rb.AddForce(tangent * currentStrength, ForceMode.Acceleration);
         }
 
-        if (match.FracturePulse > 0f)
+        if (!BoundarySkyline.Enabled && match.FracturePulse > 0f)
         {
             float angle = Mathf.Atan2(radial.z, radial.x);
             float stripe = Mathf.Abs(Mathf.Sin(angle * 4f + match.DisasterSeed * 0.001f));
@@ -669,9 +853,6 @@ void HandleJump()
         float zTilt = 0f;
         float xTilt = moveInput.y * backTiltAngle;
 
-        Transform basis = orientation ? orientation : transform;
-        float yaw = hasViewYaw ? viewYaw : basis.eulerAngles.y;
-
         zTilt = CurrentWallRunTilt;
 
         Vector3 currentEuler = rb.rotation.eulerAngles;
@@ -679,7 +860,7 @@ void HandleJump()
         float smoothedX = Mathf.LerpAngle(currentEuler.x, xTilt, tiltBlend);
         float smoothedZ = Mathf.LerpAngle(currentEuler.z, zTilt, tiltBlend);
 
-        rb.MoveRotation(Quaternion.Euler(smoothedX, yaw, smoothedZ));
+        rb.MoveRotation(Quaternion.Euler(smoothedX, FacingYaw, smoothedZ));
     }
 
     bool TryFindWall(out RaycastHit bestHit)
@@ -693,7 +874,7 @@ void HandleJump()
         for (int i = 0; i < dirs.Length; i++)
         {
             if (Physics.SphereCast(transform.position, ScaleDistance(wallSphereRadius), dirs[i],
-                    out RaycastHit hit, ScaleDistance(wallCheckDistance), groundMask,
+                    out RaycastHit hit, ScaleDistance(wallCheckDistance), groundMask & ~looseDebrisMask,
                     QueryTriggerInteraction.Ignore))
             {
                 if (!IsWallJumpSurface(hit.collider, hit.normal, transform))
@@ -737,7 +918,7 @@ void HandleJump()
 
         Vector3 castOrigin = myCol != null ? myCol.bounds.center : transform.position;
         if (!Physics.SphereCast(castOrigin, ScaleDistance(wallSphereRadius), direction.normalized,
-                out RaycastHit hit, ScaleDistance(wallCheckDistance), groundMask,
+                out RaycastHit hit, ScaleDistance(wallCheckDistance), groundMask & ~looseDebrisMask,
                 QueryTriggerInteraction.Ignore) ||
             !IsSlideWallSurface(hit.collider, hit.normal, transform) || hit.distance >= bestDistance)
             return;

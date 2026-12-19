@@ -1,0 +1,5 @@
+{
+    "name": "Boundary.Coliseum.PlayMode",
+    "optionalUnityReferences": ["TestAssemblies"],
+    "defineConstraints": ["UNITY_INCLUDE_TESTS", "!BOUNDARY_LEGACY_STADIUM"]
+}

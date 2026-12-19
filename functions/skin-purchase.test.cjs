@@ -1,0 +1,127 @@
+"use strict";
+// Offline handler tests: Apple signatures/authentication and Firestore are mocked.
+// No production service or real purchase is contacted.
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const product = "com.alvin.entropy.skin.stripes";
+
+function fixture({uid = "buyer", signed = {}, receipt, failWrite = false, rejectSignature = false} = {}) {
+  const records = new Map();
+  const commits = [];
+  const ref = (key) => ({path: key, collection: (name) => ({doc: (id) => ref(`${key}/${name}/${id}`)})});
+  const db = {
+    collection: (name) => ({doc: (id) => ref(`${name}/${id}`)}),
+    runTransaction: async (callback) => {
+      const staged = [];
+      await callback({
+        get: async (reference) => ({exists: records.has(reference.path), data: () => records.get(reference.path)}),
+        set: (reference, data) => staged.push([reference.path, data]),
+        delete: (reference) => staged.push([reference.path, null]),
+      });
+      if (failWrite) throw new Error("simulated save interruption");
+      for (const [key, value] of staged) value ? records.set(key, value) : records.delete(key);
+      commits.push(staged);
+    },
+  };
+  const transaction = {bundleId: "com.alvin.entropy", productId: product,
+    transactionId: "tx-1", originalTransactionId: "original-1", environment: "Sandbox", ...signed};
+  const modules = {
+    "./dyson-queue": {}, "./coliseum-routing": {},
+    "firebase-functions/v2/firestore": {onDocumentCreated: (_, handler) => handler},
+    "firebase-functions/v2/https": {onRequest: (_, handler) => handler},
+    "firebase-functions/v2/scheduler": {onSchedule: (_, handler) => handler},
+    "firebase-functions/params": {defineSecret: () => ({value: () => "mock"})},
+    "firebase-admin/app": {initializeApp() {}},
+    "firebase-admin/auth": {getAuth: () => ({verifyIdToken: async (token) => {
+      if (token !== "valid") throw new Error("unauthorized");
+      return {uid};
+    }})},
+    "firebase-admin/firestore": {getFirestore: () => db, Timestamp: {}, FieldValue: {
+      arrayUnion: (...values) => values, serverTimestamp: () => "timestamp",
+    }},
+    "firebase-functions": {logger: {warn() {}, info() {}, error() {}}},
+    "@apple/app-store-server-library": {
+      Environment: {PRODUCTION: "Production", SANDBOX: "Sandbox"},
+      SignedDataVerifier: class { async verifyAndDecodeTransaction() {
+        if (rejectSignature) throw new Error("bad signature");
+        return transaction;
+      } },
+    },
+    fs, path,
+  };
+  const context = {exports: {}, require: (name) => {
+    assert.ok(Object.hasOwn(modules, name), `unexpected dependency: ${name}`);
+    return modules[name];
+  }, __dirname, Buffer, process: {env: {APPLE_APP_ID: "1"}},
+  fetch: async () => ({ok: true, json: async () => receipt}),
+  setTimeout, clearTimeout};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "index.js"), "utf8"), context);
+  const jws = `mock.${Buffer.from(JSON.stringify(transaction)).toString("base64url")}.mock`;
+  async function request(body = {productId: product, jws}, token = "valid") {
+    let status, payload;
+    const response = {status(value) {status = value; return this;}, set() {return this;},
+      send(value) {payload = JSON.parse(value); assert.ok(status !== 200 || commits.length > 0,
+        "Never grant ownership before the save commits");}};
+    await context.exports.verifyAppleSkinPurchase({method: "POST", body,
+      get: () => `Bearer ${token}`}, response);
+    return {status, payload};
+  }
+  return {records, commits, request, jws};
+}
+
+test("Stripes ownership commits before success and duplicate delivery is idempotent", async () => {
+  const f = fixture();
+  assert.equal((await f.request()).status, 200);
+  assert.equal((await f.request()).status, 200);
+  assert.equal(f.records.size, 2);
+  assert.equal(f.records.get("players/buyer/skins/stripes").owned, true);
+  assert.equal(f.records.get("players/buyer/skins/stripes").productId, product);
+});
+
+test("Restore grants ownership to a new anonymous profile using the original Apple transaction", async () => {
+  const f = fixture({uid: "replacement-profile"});
+  assert.equal((await f.request()).status, 200);
+  assert.equal(f.records.get("players/replacement-profile/skins/stripes").owned, true);
+  assert.ok(f.records.has("purchaseEntitlements/original-1"));
+});
+
+for (const [name, options] of [
+  ["wrong product", {signed: {productId: "other"}}],
+  ["wrong app", {signed: {bundleId: "other"}}],
+  ["revoked purchase", {signed: {revocationDate: 123}}],
+  ["invalid signature", {rejectSignature: true}],
+  ["interrupted database save", {failWrite: true}],
+]) test(`Reject ${name} without granting ownership`, async () => {
+  const f = fixture(options);
+  assert.equal((await f.request()).status, 400);
+  assert.equal(f.records.size, 0);
+});
+
+test("Reject unauthenticated purchase", async () => {
+  const f = fixture();
+  assert.equal((await f.request(undefined, "invalid")).status, 401);
+  assert.equal(f.records.size, 0);
+});
+
+test("Legacy Apple receipt restores Stripes", async () => {
+  const f = fixture({receipt: {status: 0, environment: "Sandbox", receipt: {
+    bundle_id: "com.alvin.entropy", in_app: [{product_id: product,
+      transaction_id: "legacy-1", original_transaction_id: "original-legacy"}],
+  }}});
+  assert.equal((await f.request({productId: product, receipt: JSON.stringify({
+    Store: "AppleAppStore", Payload: "mock-receipt",
+  })})).status, 200);
+  assert.equal(f.records.get("players/buyer/skins/stripes").owned, true);
+});
+
+test("Existing paid products retain their mapping", async () => {
+  for (const [id, skin] of [["com.alvin.entropy.skin.turtle", "turtle"],
+    ["com.alvin.entropy.skin.sunducker", "sun_ducker"]]) {
+    const f = fixture({signed: {productId: id}});
+    assert.equal((await f.request({productId: id, jws: f.jws})).status, 200);
+    assert.equal(f.records.get(`players/buyer/skins/${skin}`).owned, true);
+  }
+});

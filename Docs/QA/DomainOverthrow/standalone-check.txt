@@ -1,0 +1,45 @@
+Domain Overthrow local two-process check, 4 December 2026
+Unity 6000.3.6f1 macOS Development player. Both processes used the same binary and loopback UDP.
+
+host
+[Metro smoke] CHECK host epoch=273 pillar=1
+[GameManager] Match ended. Result=Win Reason=Cyan secured the coliseum · 100% Domain Control
+[Metro smoke] PASS host epoch=273 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+Compiler errors, unhandled managed exceptions and smoke failures matched: 0
+
+guest
+[Metro smoke] CHECK guest epoch=273 pillar=1
+[GameManager] Match ended. Result=Loss Reason=Cyan secured the coliseum · 100% Domain Control
+[Metro smoke] PASS guest epoch=273 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+Compiler errors, unhandled managed exceptions and smoke failures matched: 0
+
+Transport disconnect and reconnect while the round and coach fields were active
+[Metro smoke] REJOIN host epoch=304 pillar=1
+[Metro smoke] PASS host epoch=304 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+[Metro smoke] REJOIN guest epoch=304 pillar=1
+[Metro smoke] PASS guest epoch=304 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+
+Final macOS development binary with spawned-object support
+[Metro smoke] REJOIN host epoch=221 pillar=1
+[Metro smoke] PASS host epoch=221 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+[Metro smoke] REJOIN guest epoch=221 pillar=1
+[Metro smoke] PASS guest epoch=221 replicated pillar, clash and knock-in; correct terminal result, four coach anchors after observer snapshot, error=0.000, eight field types, cleanup and guest disconnect
+
+Released dispatch comparison
+Released=56 candidate=56 differing released dispatch entries=0
+
+Linux Dedicated Server, linux/amd64
+Build Finished, Result: Success.
+
+macOS Development player
+Build Finished, Result: Success.
+
+Linux container startup on Apple Silicon, local AMD64 emulation
+* Assertion at ../../mono/arch/amd64/../x86/x86-codegen.h:410, condition `offset == (gint32)offset' not met
+Occurred during MonoManager ReloadAssembly, before the game booted.
+
+SHA-256 of captured screenshots
+ccf5a1e77e02b42048d780ba27772c859f5bda8dcccc57dd4bfb8b74adda88f9  01-cosmic-loadout.png
+25ad850da5a753d7e118709fd891764b49be85beb9c509ae2644bd9bbef581f9  02-domain-hud.png
+301351634314dc9054caf925bde2f5f54a6455a3398361f0da3177be9b5055b6  03-phone-landscape-hud.png
+f7596863c38a97ccf46365e73fe34b012568892373dfef3cb49c32cb5813c711  04-domain-result.png

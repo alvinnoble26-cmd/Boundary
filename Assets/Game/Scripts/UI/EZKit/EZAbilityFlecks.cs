@@ -27,7 +27,8 @@ public sealed class EZAbilityFlecks : MonoBehaviour
     {
         AbilityId.Teleport, AbilityId.Slide, AbilityId.Dash, AbilityId.BlackThrow,
         AbilityId.AttractThrow, AbilityId.RepelThrow, AbilityId.Grapple, AbilityId.Hollow,
-        AbilityId.Void, AbilityId.Bullseye, AbilityId.Charge, AbilityId.Slice, AbilityId.Base
+        AbilityId.Void, AbilityId.Bullseye, AbilityId.Charge, AbilityId.Slice, AbilityId.Base,
+        AbilityId.Spider
     };
 
     const int PoolSize = 4;

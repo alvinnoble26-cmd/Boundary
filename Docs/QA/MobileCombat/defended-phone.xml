@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results total="1" passed="1" failed="0" skipped="0" duration="189.6182529" start-time="2026-12-05 22:09:15Z" end-time="2026-12-05 22:12:24Z">
+  <test-case fullname="ColiseumPlayModeTests.DefendedDistrictDuel" result="Passed" duration="189.596038" />
+</test-results>

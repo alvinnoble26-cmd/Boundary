@@ -6,6 +6,9 @@ public class  ForceField : MonoBehaviour
 {
     public enum Mode { Attract, Repel }
 
+    public const float PlayerForceMultiplier = 50f;
+    public const float PlayerEffectRadius = 350f;
+
     public const float WindVisualRadius = 60f;
     public const float VisualBrightnessMultiplier = 9f;
     public const int MiniStarPointCount = 5;
@@ -34,7 +37,7 @@ public class  ForceField : MonoBehaviour
     [SerializeField, Min(0f), Tooltip("Maximum velocity response produced by one field pulse.")]
     private float fieldAcceleration = 88f;
     [Tooltip("Extra force applied only to player rigidbodies. Physics props remain unchanged.")]
-    [SerializeField] private float playerForceMultiplier = 1.5f;
+    [SerializeField] private float playerForceMultiplier = PlayerForceMultiplier;
     [SerializeField] private AnimationCurve falloff = AnimationCurve.EaseInOut(0, 1, 1, 0);
     [SerializeField] private bool affectOwner = true;
 
@@ -55,6 +58,11 @@ public class  ForceField : MonoBehaviour
     private Collider[] hits;
     private float timer;
     private bool pulsed;
+    internal PlayerAbilities launchKit;
+    internal Vector3 launchDirection;
+    private Rigidbody orbBody;
+    private float orbRadius;
+    private bool anchored;
     private bool buildPresentation;
     private Material attractVisualMaterial;
     private LineRenderer[] attractSpirals;
@@ -70,8 +78,7 @@ public class  ForceField : MonoBehaviour
     private float nextFieldWindParticleTime;
     private int fieldWindSequence;
 
-    // Repel is a caster-centered burst. The server follows the authoritative
-    // caster; observers receive that position through NetworkTransform.
+    // Optional caster-follow behavior for callers that attach a field to a player.
     private bool casterCentered;
     private Transform caster;
     private Vector3 casterOffset;
@@ -93,10 +100,10 @@ public class  ForceField : MonoBehaviour
 
     void Awake()
     {
+        orbBody=GetComponent<Rigidbody>();
+        if (TryGetComponent<SphereCollider>(out var shell))
+            orbRadius=shell.radius*Mathf.Max(transform.lossyScale.x,transform.lossyScale.y,transform.lossyScale.z);
         hits = new Collider[Mathf.Max(8, maxHits)];
-
-        if (mode == Mode.Repel)
-            PrepareCasterCenteredCarrier();
 
         buildPresentation = !Application.isBatchMode &&
             SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
@@ -137,9 +144,11 @@ public class  ForceField : MonoBehaviour
     /// </summary>
     public void AttachToCaster(Transform casterRoot, Rigidbody casterBody)
     {
+        casterCentered = true;
         caster = casterRoot;
         ownerRb = casterBody;
         affectOwner = false;
+        PrepareCasterCenteredCarrier();
         if (caster != null)
             casterOffset = transform.position - caster.position;
     }
@@ -190,6 +199,25 @@ public class  ForceField : MonoBehaviour
         return rb.transform == caster || rb.transform.IsChildOf(caster);
     }
 
+    // The fuse continues after architectural contact. A bouncing orb used to put
+    // the pulse behind the thrower even when the crosshair hit a nearby wall.
+    private void FixedUpdate()
+    {
+        if (!ColiseumMap.Selected || !launchKit || !launchKit.isServer || pulsed || anchored ||
+            !orbBody || orbBody.isKinematic || orbRadius<=0f) return;
+        Vector3 step=orbBody.linearVelocity*Time.fixedDeltaTime;
+        if (step.sqrMagnitude<.000001f) return;
+        var physics=gameObject.scene.GetPhysicsScene();
+        if (!physics.SphereCast(orbBody.position,orbRadius,step.normalized,out var hit,
+            step.magnitude+.025f,1<<3,QueryTriggerInteraction.Ignore)) return;
+        anchored=true;
+        orbBody.linearVelocity=orbBody.angularVelocity=Vector3.zero;
+        orbBody.collisionDetectionMode=CollisionDetectionMode.ContinuousSpeculative;
+        orbBody.isKinematic=true;
+        orbBody.position=hit.point+hit.normal*(orbRadius+.01f);
+        transform.position=orbBody.position;
+    }
+
     void Update()
     {
         UpdateFieldWindVisual();
@@ -200,7 +228,7 @@ public class  ForceField : MonoBehaviour
 
         if (pulsed) return;
 
-        // Keep the pulse centered on the caster even if this runs before LateUpdate.
+        // Keep attached fields centered on their caster even if this runs before LateUpdate.
         FollowCaster();
         timer += Time.deltaTime;
         if (timer >= delayBeforePulse)
@@ -263,7 +291,7 @@ public class  ForceField : MonoBehaviour
             else
                 SpawnRepelShockwavePulse(transform.position);
 
-            ReportPulseHitToThrower();
+            if (!BoundarySkyline.Enabled) ReportPulseHitToThrower();
         }
 
         Vector3 center = transform.position;
@@ -278,6 +306,11 @@ public class  ForceField : MonoBehaviour
             return;
         }
 
+        if (BoundarySkyline.Enabled && launchKit) launchKit.ServerCityTelekinesis(FeedbackAbilityId, center, launchDirection);
+
+        if (BoundarySkyline.Enabled && !ColiseumMap.Selected && mode == Mode.Repel && ownerRb != null)
+            CityCombatImpact.ActivateRepel(ownerRb.GetComponentInParent<BoundaryPlayerState>());
+
         // Arena masses have a dedicated authoritative registry. A 220-unit
         // overlap contains hundreds of floor colliders and can saturate the
         // fixed query buffer before returning a single cube or black hole.
@@ -290,6 +323,10 @@ public class  ForceField : MonoBehaviour
             fieldAcceleration,
             falloff);
 
+        // Player bodies are resolved directly from the server's player list;
+        // the large field radius can otherwise fill the overlap buffer with floor colliders.
+        if (!ColiseumMap.Selected || mode != Mode.Repel) ApplyPlayerField(center);
+
         int count = Physics.OverlapSphereNonAlloc(center, radius, hits, affectMask, triggerInteraction);
 
         for (int i = 0; i < count; i++)
@@ -300,14 +337,20 @@ public class  ForceField : MonoBehaviour
             Rigidbody rb = c.attachedRigidbody;
             if (!rb) continue;
 
+            if (BoundarySkyline.Enabled && mode == Mode.Repel && rb.TryGetComponent(out NetworkProjectilePhysics shot) &&
+                shot.IsCityBlackHole) continue; // The swept parry sets exactly double the incident speed.
             BoundaryHazard registeredHazard = rb.GetComponent<BoundaryHazard>();
             if (registeredHazard != null && registeredHazard.IsArenaMass)
+                continue;
+
+            // Players have already been handled through the authoritative player list.
+            if (rb.GetComponentInParent<PlayerMovement>() != null)
                 continue;
 
             if (!affectOwner && ownerRb != null && rb == ownerRb)
                 continue;
 
-            // The caster is the source of Repel and is never pushed by it.
+            // An attached field never pushes its own caster.
             if (casterCentered && IsCasterBody(rb))
                 continue;
 
@@ -329,47 +372,84 @@ public class  ForceField : MonoBehaviour
                 f,
                 rb.mass);
 
-            PlayerMovement player = rb.GetComponentInParent<PlayerMovement>();
-            if (player != null)
-            {
-                velocityChange = Mathf.Min(
-                    fieldAcceleration,
-                    velocityChange * playerForceMultiplier);
-
-                BoundaryPlayerState boundaryState = player.GetComponent<BoundaryPlayerState>();
-                BoundaryMatchController match = BoundaryMatchController.Instance;
-                if (boundaryState != null && boundaryState.State != BoundaryKnockoutState.Grounded &&
-                    match != null && match.Phase == BoundaryPhase.InnerRing)
-                {
-                    // Airborne targets have less stability in the vortex, so
-                    // Repel becomes the intended final-phase knockout tool.
-                    velocityChange = Mathf.Min(
-                        fieldAcceleration,
-                        velocityChange * (mode == Mode.Repel ? 1.42f : 1.12f));
-                }
-
-                if (boundaryState != null)
-                {
-                    // Player rigidbodies are owner-authoritative and kinematic
-                    // on the server. Send the velocity change to that owner;
-                    // applying AddForce here would silently do nothing.
-                    boundaryState.ServerPushOwner(dir * velocityChange);
-                    continue;
-                }
-            }
-
             rb.AddForce(dir * velocityChange, ForceMode.VelocityChange);
         }
 
         Destroy(gameObject, destroyAfterPulse);
     }
 
+    private void ApplyPlayerField(Vector3 center)
+    {
+        BoundaryPlayerState[] players = FindObjectsByType<BoundaryPlayerState>(FindObjectsSortMode.None);
+        float playerVelocityChangeCap = fieldAcceleration * playerForceMultiplier;
+        BoundaryMatchController match = BoundaryMatchController.Instance;
+
+        for (int index = 0; index < players.Length; index++)
+        {
+            BoundaryPlayerState playerState = players[index];
+            if (playerState == null)
+                continue;
+
+            PlayerMovement player = playerState.GetComponent<PlayerMovement>();
+            Rigidbody rb = player != null ? player.rb : null;
+            if (rb == null || (affectMask.value & (1 << rb.gameObject.layer)) == 0)
+                continue;
+
+            if ((!affectOwner && ownerRb != null && rb == ownerRb) ||
+                (casterCentered && IsCasterBody(rb)))
+            {
+                continue;
+            }
+
+            Vector3 toBody = rb.position - center;
+            float distance = toBody.magnitude;
+            if (distance < 0.01f || distance > PlayerEffectRadius)
+                continue;
+            if (BoundarySkyline.Enabled && !CityShotAim.HasExposure(Physics.defaultPhysicsScene, center, rb.position))
+                continue;
+
+            Vector3 direction = toBody / distance;
+            if (mode == Mode.Attract)
+                direction = -direction;
+
+            float influence = Mathf.Clamp01(falloff.Evaluate(distance / PlayerEffectRadius));
+            float velocityChange = BoundaryMath.FieldVelocityChange(
+                fieldForce, fieldAcceleration, influence, rb.mass);
+            velocityChange = Mathf.Min(playerVelocityChangeCap,
+                velocityChange * playerForceMultiplier);
+
+            if (playerState.State != BoundaryKnockoutState.Grounded &&
+                match != null && match.Phase == BoundaryPhase.InnerRing)
+            {
+                // Airborne targets have less stability in the vortex, so
+                // Repel becomes the intended final-phase knockout tool.
+                velocityChange = Mathf.Min(playerVelocityChangeCap,
+                    velocityChange * (mode == Mode.Repel ? 1.42f : 1.12f));
+            }
+
+            if (BoundarySkyline.Enabled && ownerRb != null)
+            {
+                var attacker = ownerRb.GetComponentInParent<BoundaryPlayerState>();
+                CityCombatImpact.ArmSlam(playerState,attacker,direction*velocityChange);
+                if (attacker != null && attacker != playerState)
+                {
+                    playerState.GetComponent<PlayerAbilities>()?.ServerCityImpactFeedback();
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+                    attacker.GetComponent<PlayerAbilities>()?.ServerConfirmCityFieldPush(FeedbackAbilityId, rb.position);
+#endif
+                }
+            }
+            playerState.ServerPushOwner(direction * velocityChange);
+        }
+    }
+
     public void SetOwner(Rigidbody owner) => ownerRb = owner;
 
     public void ConfigureField(float force, float acceleration)
     {
-        fieldForce = Mathf.Max(0f, force);
-        fieldAcceleration = Mathf.Max(0f, acceleration);
+        float scale = ColiseumMap.Selected ? 2f : 1f;
+        fieldForce = Mathf.Max(0f, force) * scale;
+        fieldAcceleration = Mathf.Max(0f, acceleration) * scale;
     }
 
     public void ConfigureRepel(float force, float acceleration, float effectRadius,
@@ -416,7 +496,7 @@ public class  ForceField : MonoBehaviour
         coreMain.simulationSpace = ParticleSystemSimulationSpace.Local;
         ParticleSystem.EmissionModule coreEmission = core.emission;
         coreEmission.rateOverTime = 0f;
-        coreEmission.SetBurst(0, new ParticleSystem.Burst(0f, 1));
+        coreEmission.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
         core.GetComponent<ParticleSystemRenderer>().sharedMaterial = attractVisualMaterial;
         core.Play();
 
@@ -474,7 +554,7 @@ public class  ForceField : MonoBehaviour
         main.simulationSpace = ParticleSystemSimulationSpace.Local;
         ParticleSystem.EmissionModule emission = core.emission;
         emission.rateOverTime = 0f;
-        emission.SetBurst(0, new ParticleSystem.Burst(0f, 1));
+        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
         core.GetComponent<ParticleSystemRenderer>().sharedMaterial = repelVisualMaterial;
         core.Play();
 

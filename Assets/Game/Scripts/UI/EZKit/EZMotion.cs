@@ -346,9 +346,17 @@ public sealed class EZTogglePill : MonoBehaviour
     Image track, knob;
     float pos;
     bool built;
+    System.Func<bool> isOn = () => SettingsMenu.ScreenShakeEnabled;
 
     public void Build(Button button)
     {
+        Build(button, null);
+    }
+
+    /// <summary>Builds the pill bound to a preference; null keeps the screen shake binding.</summary>
+    public void Build(Button button, System.Func<bool> binding)
+    {
+        if (binding != null) isOn = binding;
         if (built) return;
         built = true;
 
@@ -362,14 +370,14 @@ public sealed class EZTogglePill : MonoBehaviour
 
         knob = EZ.Img(track.transform, "EZ Knob", EZSprites.Disc, EZTheme.Ink);
         EZ.Center(knob.rectTransform, new Vector2(36f, 36f), new Vector2(-24f, 0f));
-        pos = SettingsMenu.ScreenShakeEnabled ? 1f : 0f;
+        pos = isOn() ? 1f : 0f;
         knob.rectTransform.anchoredPosition = new Vector2(Mathf.Lerp(-24f, 24f, pos), 0f);
     }
 
     void Update()
     {
         if (track == null || knob == null) return;
-        bool on = SettingsMenu.ScreenShakeEnabled;
+        bool on = isOn();
         pos = Mathf.Lerp(pos, on ? 1f : 0f, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
         knob.rectTransform.anchoredPosition = new Vector2(Mathf.Lerp(-24f, 24f, pos), 0f);
         track.color = Color.Lerp(new Color(1f, 1f, 1f, 0.16f), EZTheme.WithAlpha(EZTheme.Accent, 0.85f), pos);

@@ -28,6 +28,7 @@ public class DualChargeCooldownButton : MonoBehaviour
     private static readonly Color RechargeColor = new Color(0.80f, 0.93f, 1f, 1f);
     private static readonly Color DividerColor = new Color(0f, 0f, 0f, 0.65f);
 
+    private ColiseumTouchArc sector;
     private Button button;
     private Image baseImage;
     private readonly Image[] halfShade = new Image[ChargeCount];
@@ -61,6 +62,11 @@ public class DualChargeCooldownButton : MonoBehaviour
     }
 
     /// <summary>Starts (or restarts) the cooldown wipe for one charge (0 = left half, 1 = right half).</summary>
+    internal void AdvanceRecovery(float extra)
+    {
+        for (int i=0;i<ChargeCount;i++) cooldownStart[i] -= extra;
+    }
+
     public void BeginCooldown(int charge, float duration)
     {
         if (!ValidCharge(charge) || baseImage == null)
@@ -76,9 +82,11 @@ public class DualChargeCooldownButton : MonoBehaviour
         cooldownDuration[charge] = duration;
         coolingDown[charge] = true;
 
-        halfShade[charge].enabled = true;
+        if(!sector && ColiseumMap.Selected) sector=GetComponentInChildren<ColiseumTouchArc>(true);
+        if(sector) sector.SetRecovery(charge,0);
+        halfShade[charge].enabled = !sector;
         halfFill[charge].fillAmount = 0f;
-        halfFill[charge].enabled = true;
+        halfFill[charge].enabled = !sector;
     }
 
     /// <summary>True while that charge is still recharging.</summary>
@@ -90,6 +98,7 @@ public class DualChargeCooldownButton : MonoBehaviour
         if (!ValidCharge(charge))
             return;
         coolingDown[charge] = false;
+        if(sector) sector.SetRecovery(charge,-1);
         if (halfShade[charge] != null)
             halfShade[charge].enabled = false;
         if (halfFill[charge] != null)
@@ -110,6 +119,7 @@ public class DualChargeCooldownButton : MonoBehaviour
             float elapsed = Time.time - cooldownStart[charge];
             float progress = Mathf.Clamp01(elapsed / Mathf.Max(0.0001f, cooldownDuration[charge]));
             halfFill[charge].fillAmount = progress;
+            if(sector) sector.SetRecovery(charge,progress);
             if (progress >= 1f)
                 ShowReadyState(charge);
         }

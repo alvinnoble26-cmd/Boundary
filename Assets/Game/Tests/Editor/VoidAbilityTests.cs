@@ -4,6 +4,31 @@ using UnityEngine;
 public sealed class VoidAbilityTests
 {
     [Test]
+    public void DomainShotPushesInOnTheCasterBeforeUnfurling()
+    {
+        var caster = new Vector3(12, 17, 23);
+        Cam.SampleVoidShot(0, caster, Vector3.forward, out var setup, out _, out var setupFov);
+        Cam.SampleVoidShot(Cam.VoidImpactTime, caster, Vector3.forward, out var close, out var focus, out var impactFov);
+        Cam.SampleVoidShot(1, caster, Vector3.forward, out var wide, out _, out var wideFov);
+
+        Assert.Less(Vector3.Distance(close, caster), Vector3.Distance(setup, caster));
+        Assert.Less(impactFov, setupFov);
+        Assert.Greater(focus.y, caster.y);
+        Assert.Greater(Vector3.Distance(wide, caster), Vector3.Distance(setup, caster));
+        Assert.Greater(wideFov, setupFov);
+    }
+
+    [Test]
+    public void ColiseumSkyFinishesTakingOverAsTheTwoSecondShotEnds()
+    {
+        Assert.AreEqual(2f, Cam.VoidShotDuration);
+        Assert.AreEqual(0f, VoidAbility.SkyTakeoverProgress(0f, true));
+        Assert.That(VoidAbility.SkyTakeoverProgress(1f, true), Is.InRange(0.01f, 0.99f));
+        Assert.AreEqual(1f, VoidAbility.SkyTakeoverProgress(Cam.VoidShotDuration, true));
+        Assert.Less(VoidAbility.SkyTakeoverProgress(Cam.VoidShotDuration, false), 1f);
+    }
+
+    [Test]
     public void UsesRequestedTimingAndRadius()
     {
         Assert.AreEqual(45f, VoidAbility.CooldownSeconds, 0.001f);

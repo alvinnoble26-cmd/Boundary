@@ -15,3 +15,12 @@ MonoBehaviour:
   turtleModel: {fileID: 100050, guid: b2a71085a2e02d240ac2b4e4fa90fc4b, type: 3}
   turtleBodyMaterial: {fileID: 2100000, guid: 09d8eba932fc047359df0f6ce6423f9e, type: 2}
   turtleAccentMaterial: {fileID: 2100000, guid: 8b2d9b667f2924e4d8c1d9722f3dd45b, type: 2}
+  stripesBodyMaterial: {fileID: 2100000, guid: e5f94aa857eac4933993aa4baed815b6, type: 2}
+  tutorialFeat:
+    id: first_ignition
+    displayName: First Ignition
+    skinTint: {r: 0.62, g: 0.42, b: 0.96, a: 1}
+    rematerialization: {r: 0.64, g: 0.37, b: 1, a: 1}
+    trailStart: {r: 0.88, g: 0.69, b: 1, a: 0.85}
+    trailEnd: {r: 0.30, g: 0.43, b: 0.92, a: 0}
+    dysonRim: {r: 0.42, g: 1.1, b: 1.55, a: 1}

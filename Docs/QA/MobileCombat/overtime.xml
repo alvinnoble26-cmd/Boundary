@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results duration="41.0109098" start-time="2026-12-05 21:58:40Z" end-time="2026-12-05 21:59:21Z" total="3" passed="3" failed="0" skipped="0" source="mobile-overtime.xml">
+  <test-case fullname="ColiseumPlayModeTests.OvertimeClaimsOncePerExchange" result="Passed" duration="14.510402" />
+  <test-case fullname="ColiseumPlayModeTests.PassiveIncomeRequiresCombatFinish" result="Passed" duration="7.689433" />
+  <test-case fullname="ColiseumPlayModeTests.PhoneTouchAndSafeAreas" result="Passed" duration="18.777221" />
+</test-results>

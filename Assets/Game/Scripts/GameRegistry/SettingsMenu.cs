@@ -5,9 +5,33 @@ using UnityEngine.UI;
 public class SettingsMenu : MonoBehaviour
 {
     private const string VolumePreferenceKey = "settings.volumePercent";
-    private const string ScreenShakePreferenceKey = "settings.damageScreenShake";
+    public const string ScreenShakePreferenceKey = "settings.damageScreenShake";
+    public const string ScreenFlashesPreferenceKey = "settings.screenFlashes";
+    public const string ScreenFlashesLabel = "SCREEN FLASHES";
 
     public static bool ScreenShakeEnabled => PlayerPrefs.GetInt(ScreenShakePreferenceKey, 1) == 1;
+
+    /// <summary>
+    /// Full-screen flashes from ability hits (separate from screen shake so a
+    /// player sensitive to flashing can turn them off and keep shake, or the
+    /// reverse). On by default; a missing preference means on.
+    /// </summary>
+    public static bool ScreenFlashesEnabled =>
+        IsPreferenceOn(PlayerPrefs.GetInt(ScreenFlashesPreferenceKey, 1));
+
+    /// <summary>Pure: how a stored on/off preference value is read.</summary>
+    public static bool IsPreferenceOn(int storedValue) => storedValue == 1;
+
+    public static void SetScreenFlashes(bool enabled)
+    {
+        PlayerPrefs.SetInt(ScreenFlashesPreferenceKey, enabled ? 1 : 0);
+        PlayerPrefs.Save();
+    }
+
+    public static void ToggleScreenFlashes()
+    {
+        SetScreenFlashes(!ScreenFlashesEnabled);
+    }
 
     public AudioMixer audioMixer;
     [SerializeField] private Slider volumeSlider;

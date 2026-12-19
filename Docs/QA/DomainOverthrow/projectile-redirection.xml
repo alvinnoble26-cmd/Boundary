@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-run id="2" testcasecount="3" result="Passed" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-04 22:35:13Z" end-time="2026-12-04 22:35:39Z" duration="26.2073358">
+  <test-suite type="TestSuite" id="1030" name="Entropy Zero" fullname="Entropy Zero" runstate="Runnable" testcasecount="24" result="Passed" start-time="2026-12-04 22:35:13Z" end-time="2026-12-04 22:35:39Z" duration="26.207336" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1026" name="Boundary.Coliseum.PlayMode.dll" fullname="Boundary.Coliseum.PlayMode.dll" runstate="Runnable" testcasecount="24" result="Passed" start-time="2026-12-04 22:35:13Z" end-time="2026-12-04 22:35:39Z" duration="26.199382" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestFixture" id="1001" name="ColiseumPlayModeTests" fullname="ColiseumPlayModeTests" classname="ColiseumPlayModeTests" runstate="Runnable" testcasecount="24" result="Passed" start-time="2026-12-04 22:35:13Z" end-time="2026-12-04 22:35:39Z" duration="26.195554" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-case id="1006" name="GlassOrbitAndBeamCarving" fullname="ColiseumPlayModeTests.GlassOrbitAndBeamCarving" methodname="GlassOrbitAndBeamCarving" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1673763780" result="Passed" start-time="2026-12-04 22:35:13Z" end-time="2026-12-04 22:35:24Z" duration="11.286084" asserts="0">
+          </test-case>
+        <test-case id="1002" name="LensingAndSnapRedirectOrdnance" fullname="ColiseumPlayModeTests.LensingAndSnapRedirectOrdnance" methodname="LensingAndSnapRedirectOrdnance" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1949551088" result="Passed" start-time="2026-12-04 22:35:24Z" end-time="2026-12-04 22:35:30Z" duration="5.317448" asserts="0">
+          </test-case>
+        <test-case id="1004" name="OrbDwarfAndMirage" fullname="ColiseumPlayModeTests.OrbDwarfAndMirage" methodname="OrbDwarfAndMirage" classname="ColiseumPlayModeTests" runstate="Runnable" seed="952845304" result="Passed" start-time="2026-12-04 22:35:30Z" end-time="2026-12-04 22:35:39Z" duration="9.569309" asserts="0">
+          </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

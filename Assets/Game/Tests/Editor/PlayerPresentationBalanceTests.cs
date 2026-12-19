@@ -31,7 +31,7 @@ public sealed class PlayerPresentationBalanceTests
     public void RequestedMovementAndKnifeSpeedMultipliersAreApplied()
     {
         Assert.AreEqual(570f, BullseyeAbility.ProjectileSpeed, 0.001f);
-        Assert.AreEqual(10.92f, PlayerMovement.DefaultMaxSpeed, 0.001f);
+        Assert.AreEqual(25f, PlayerMovement.DefaultMaxSpeed, 0.001f);
     }
 
     [Test]

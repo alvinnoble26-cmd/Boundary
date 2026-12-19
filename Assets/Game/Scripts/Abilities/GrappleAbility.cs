@@ -9,14 +9,20 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     public const float MaximumRange = 50f;
     public const float MaximumActiveDuration = 4f;
     public const float MaximumServerFacingAngle = 60f;
-    public const float MaximumTraversalSpeed = 96f;
-    public const float MinimumTraversalSpeed = 24f;
-    public const float TraversalAcceleration = 95f;
-    public const float DirectionRedirectRadiansPerSecond = 8f;
+    public const float MaximumTraversalSpeed = 100f;
+    public const float MinimumTraversalSpeed = 48f;
+    public const float TraversalAcceleration = 360f;
+    private const float SwingSteeringAcceleration = 38f;
     public const float ReleaseDistance = 4f;
-    private const float CableSpeed = 115f;
-    private const float MinimumCableTravelTime = 0.08f;
-    private const float MaximumCableTravelTime = 0.38f;
+    public static bool IsOutsideCentralVoid(Vector3 point) =>
+        point.y >= ColiseumVortex.LandingY || point.x * point.x + point.z * point.z >= 50f * 50f;
+    public static bool IsColiseumAnchor(Vector3 point) =>
+        point.x * point.x + point.z * point.z <= ColiseumTerraces.OuterRadius * ColiseumTerraces.OuterRadius &&
+        IsOutsideCentralVoid(point);
+
+    private const float CableSpeed = 160f;
+    private const float MinimumCableTravelTime = 0.06f;
+    private const float MaximumCableTravelTime = 0.29f;
 
     private PlayerMovement movement;
     private PlayerWindPresentation windPresentation;
@@ -30,6 +36,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     private float cableTravelDuration;
     private bool attached;
     private bool yankApplied;
+    private bool followingMovingSupport;
     private Cam localCamera;
     private Material electricMaterial;
     private ParticleSystem anchorSparks;
@@ -38,6 +45,12 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
 
     private static readonly Color CableCyan = new Color(0.15f, 0.82f, 1f, 0.96f);
     private static readonly Color CableWhite = new Color(0.95f, 1f, 1f, 1f);
+    private static readonly Color CableGlow = new Color(0.1f, 1.3f, 2.6f, 0.38f);
+
+    private const int CablePoints = 27;
+    private const float SnapSeconds = 0.16f;
+    private LineRenderer cableGlow;
+    private float attachedAt = -10f;
 
     private void Awake()
     {
@@ -47,7 +60,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
 
     private void FixedUpdate()
     {
-        if (!active || !attached || movable || movement == null || !movement.HasSimulationAuthority || movement.rb == null)
+        if (BoundarySkyline.Enabled || !active || !attached || movable || movement == null || !movement.HasSimulationAuthority || movement.rb == null)
             return;
 
         Vector3 delta = anchor - movement.rb.worldCenterOfMass;
@@ -56,15 +69,16 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
 
         movement.SetMovementSuppressed(true, MaximumTraversalSpeed, false);
         windPresentation?.TriggerAbilityWind(0.88f, 0.16f);
-        if (!yankApplied)
+        bool catchTick = !yankApplied;
+        if (catchTick)
         {
             yankApplied = true;
             localCamera?.PlayGrappleYank();
         }
         movement.rb.linearVelocity = CalculateTraversalVelocity(
             movement.rb.linearVelocity,
-            delta.normalized,
-            Time.fixedDeltaTime);
+            delta,
+            Time.fixedDeltaTime, catchTick, SwingInput(movement));
     }
 
     private void LateUpdate()
@@ -80,26 +94,58 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
         if (!attached && travelProgress >= 1f)
             Attach(anchorPosition);
         Vector3 delta = end - start;
-        Vector3 sideways = Vector3.Cross(delta.normalized, Vector3.up);
+        Vector3 sideways = Vector3.Cross(delta, Vector3.up);
         if (sideways.sqrMagnitude < 0.001f)
             sideways = Vector3.right;
         sideways.Normalize();
+        Vector3 lift = Vector3.Cross(sideways, delta.normalized).normalized;
+
+        float snap = attached ? 1f - Mathf.Clamp01((Time.time - attachedAt) / SnapSeconds) : 0f;
+        float reach = Mathf.Min(delta.magnitude * .18f,3.6f);
+        float wave = attached ? snap*snap*.22f : 1f-travelProgress*.65f;
+        float phase = attached ? 1f+(1f-snap)*.5f : travelProgress;
         for (int index = 0; index < rope.positionCount; index++)
         {
             float t = index / (float)(rope.positionCount - 1);
-            float wave = Mathf.Sin((Time.time - ropeStartTime) * 34f + index * 2.1f) *
-                Mathf.Sin(t * Mathf.PI) * 0.075f;
-            rope.SetPosition(index, Vector3.Lerp(start, end, t) + sideways * wave);
+            float envelope = Mathf.Sin(t * Mathf.PI) * reach * wave;
+            float bend = (t-phase)*Mathf.PI*2.5f;
+            Vector3 point = Vector3.Lerp(start,end,t) + envelope *
+                (sideways*Mathf.Sin(bend) + lift*(.55f*Mathf.Cos(bend)-.15f));
+            rope.SetPosition(index, point);
+            if (cableGlow != null)
+                cableGlow.SetPosition(index, point);
+        }
+        rope.widthMultiplier = 0.08f + snap * 0.12f;
+        if (cableGlow != null)
+        {
+            cableGlow.widthMultiplier = 0.42f + snap * 0.5f;
+            Color glow = CableGlow;
+            glow.a = Mathf.Clamp01(CableGlow.a + snap * 0.45f);
+            cableGlow.startColor = cableGlow.endColor = glow;
         }
         UpdateElectricEffects(start, end);
     }
 
     public void Activate() { }
 
+    internal void FollowMovingSupport(Vector3 point)
+    {
+        if (!active || movable || target != null || !IsOutsideCentralVoid(point))
+            return;
+
+        // A terrain support can arrive after the cast RPC. Bind only near its confirmed hit.
+        if (!followingMovingSupport && (point - anchor).sqrMagnitude > 3f * 3f)
+            return;
+
+        followingMovingSupport = true;
+        anchor = point;
+    }
+
     public void BeginPresentation(Vector3 hitPoint, Transform liveTarget, bool pullsTarget,
         float elapsed = 0f)
     {
         anchor = hitPoint;
+        followingMovingSupport = false;
         target = liveTarget;
         targetLocalAnchor = target != null ? target.InverseTransformPoint(hitPoint) : Vector3.zero;
         movable = pullsTarget;
@@ -121,8 +167,9 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
         if (rope == null)
         {
             rope = gameObject.AddComponent<LineRenderer>();
-            rope.positionCount = 9;
-            rope.startWidth = rope.endWidth = 0.115f;
+            rope.positionCount = CablePoints;
+            rope.startWidth = rope.endWidth = 1f;
+            rope.widthMultiplier = 0.08f;
             rope.numCornerVertices = 3;
             rope.numCapVertices = 3;
         }
@@ -130,39 +177,31 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
         rope.startColor = CableWhite;
         rope.endColor = CableCyan;
         rope.enabled = true;
+        EnsureCableGlow();
+        if (cableGlow != null)
+            cableGlow.enabled = true;
         SfxManager.PlayGrappleActivation(transform.position);
         CreateLaunchEffects();
     }
 
     public void EndPresentation()
     {
+        bool wasActive = active;
         active = false;
         attached = false;
-        if (movement != null && movement.HasSimulationAuthority)
+        if (wasActive && yankApplied && !BoundarySkyline.Enabled && movement != null && movement.HasSimulationAuthority)
+            movement.ReleaseMovementSuppressionPreservingMomentum(grapple:true);
+        if (movement != null && movement.isOwner)
         {
-            movement.ReleaseMovementSuppressionPreservingMomentum();
             localCamera?.SetGrappleArmActive(false, Vector3.forward);
+            if (wasActive)
+                localCamera?.RequestImpactShake(0.1f, 0.035f);
         }
         if (rope != null)
             rope.enabled = false;
+        if (cableGlow != null)
+            cableGlow.enabled = false;
         ClearElectricEffects();
-    }
-
-    public void CancelForJump()
-    {
-        if (active && attached && !movable && movement != null && movement.HasSimulationAuthority && movement.rb != null)
-        {
-            Vector3 delta = anchor - movement.rb.worldCenterOfMass;
-            if (delta.sqrMagnitude > 1.5f * 1.5f)
-            {
-                movement.rb.linearVelocity = CalculateTraversalVelocity(
-                    movement.rb.linearVelocity,
-                    delta.normalized,
-                    Time.fixedDeltaTime);
-            }
-        }
-
-        EndPresentation();
     }
 
     public static float GetCableTravelDuration(float distance)
@@ -170,25 +209,28 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
         return Mathf.Clamp(distance / CableSpeed, MinimumCableTravelTime, MaximumCableTravelTime);
     }
 
-    public static Vector3 CalculateTraversalVelocity(Vector3 currentVelocity, Vector3 anchorDirection,
-        float deltaTime)
+    internal static Vector3 SwingInput(PlayerMovement movement)
     {
-        if (anchorDirection.sqrMagnitude < 0.0001f || deltaTime <= 0f)
-            return currentVelocity;
+        Transform basis=movement.orientation ? movement.orientation : movement.transform;
+        return Vector3.ClampMagnitude(basis.right*movement.moveInput.x + basis.forward*movement.moveInput.y,1);
+    }
 
-        float currentSpeed = currentVelocity.magnitude;
-        float nextSpeed = Mathf.Min(
-            MaximumTraversalSpeed,
-            Mathf.Max(currentSpeed, MinimumTraversalSpeed) + TraversalAcceleration * deltaTime);
-        Vector3 currentDirection = currentSpeed > 0.0001f
-            ? currentVelocity / currentSpeed
-            : anchorDirection.normalized;
-        Vector3 redirectedDirection = Vector3.RotateTowards(
-            currentDirection,
-            anchorDirection.normalized,
-            DirectionRedirectRadiansPerSecond * deltaTime,
-            0f);
-        return redirectedDirection * nextSpeed;
+    public static Vector3 CalculateTraversalVelocity(Vector3 currentVelocity, Vector3 anchorOffset,
+        float deltaTime, bool catchTick=false, Vector3 steering=default)
+    {
+        float distance=anchorOffset.magnitude;
+        if(distance<.001f || deltaTime<=0) return currentVelocity;
+        Vector3 inward=anchorOffset/distance;
+        float tension=Mathf.SmoothStep(0,1,Mathf.InverseLerp(ReleaseDistance,MaximumRange,distance));
+        float inwardSpeed=Vector3.Dot(currentVelocity,inward);
+        Vector3 lateral=currentVelocity-inward*inwardSpeed;
+        if(catchTick)
+            inwardSpeed+=Mathf.Lerp(MinimumTraversalSpeed,64.8f,tension);
+        // Accelerate along the tether. Crosswise velocity carries the fighter around the anchor.
+        float pull=TraversalAcceleration*Mathf.Lerp(.40f,.70f,tension);
+        inwardSpeed+=pull*deltaTime;
+        lateral+=Vector3.ProjectOnPlane(steering,inward)*(SwingSteeringAcceleration*deltaTime);
+        return Vector3.ClampMagnitude(lateral+inward*inwardSpeed,MaximumTraversalSpeed);
     }
 
     public static bool HasTimedOut(float activatedAt, float currentTime)
@@ -215,8 +257,47 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
             return;
 
         attached = true;
+        attachedAt = Time.time;
         anchor = anchorPosition;
+        if (BoundarySkyline.Enabled && !movable)
+        {
+            windPresentation?.TriggerAbilityWind(0.88f, 0.16f);
+            localCamera?.PlayGrappleYank();
+        }
         CreateAnchorEffects();
+        PlayAttachSnap(anchorPosition);
+    }
+
+    /// <summary>The cable snapping taut: a quick flash at the anchor, sparks and an owner jolt.</summary>
+    private void PlayAttachSnap(Vector3 anchorPosition)
+    {
+        if (!ImpactJuice.Enabled)
+            return;
+        ImpactJuice.Burst(anchorPosition, new Color(1f, 2.4f, 3f, 1f), 1.5f, 0.18f, 18f);
+        Vector3 back = movement != null ? movement.transform.position - anchorPosition : Vector3.up;
+        ImpactJuice.Sparks(anchorPosition, back, new Color(1f, 2.4f, 3f, 1f), new Color(2.8f, 3f, 3f, 1f),
+            20, 14f, 110f, 0.07f, 0.3f);
+        if (movement != null && movement.isOwner && !movement.IsCpuControlled)
+        {
+            ImpactJuice.HitStop(0.035f);
+            localCamera?.RequestImpactShake(0.18f, 0.08f);
+        }
+    }
+
+    private void EnsureCableGlow()
+    {
+        if (cableGlow != null || Application.isBatchMode)
+            return;
+        GameObject glowObject = new GameObject("Grapple Cable Glow");
+        glowObject.transform.SetParent(transform, false);
+        cableGlow = glowObject.AddComponent<LineRenderer>();
+        cableGlow.useWorldSpace = true;
+        cableGlow.positionCount = CablePoints;
+        cableGlow.numCapVertices = 3;
+        cableGlow.sharedMaterial = ImpactJuice.GlowLineMaterial();
+        cableGlow.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        cableGlow.receiveShadows = false;
+        cableGlow.startColor = cableGlow.endColor = CableGlow;
     }
 
     private static Material CreateMobileSafeRopeMaterial()

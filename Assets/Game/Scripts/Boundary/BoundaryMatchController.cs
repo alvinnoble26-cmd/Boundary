@@ -4,7 +4,7 @@ using PurrNet;
 using UnityEngine;
 
 [DisallowMultipleComponent]
-public sealed class BoundaryMatchController : NetworkBehaviour
+public sealed partial class BoundaryMatchController : NetworkBehaviour
 {
     private static readonly BoundaryDisaster[] MiddleRingDisasterPool =
     {
@@ -17,7 +17,7 @@ public sealed class BoundaryMatchController : NetworkBehaviour
     public const int FloatingArenaMassesPerKind = 10;
     public const int ArenaMassPopulation = (GroundArenaMassesPerKind + FloatingArenaMassesPerKind) * 2;
     public const int ArenaMassInnerSurvivors = 5;
-    public const int PlatformHitsToCollapse = 6;
+    public const int PlatformHitsToCollapse = 10;
     public const float HazardSizeMultiplier = 1.6f;
     public const float EventHazardSizeMultiplier = 1.5f;
     public const float ArenaMassCubeScale = 2.8f * HazardSizeMultiplier;
@@ -27,6 +27,10 @@ public sealed class BoundaryMatchController : NetworkBehaviour
     [SerializeField, Min(10f)] private float outerRingDuration = 90f;
     [SerializeField, Min(15f)] private float middleRingDuration = 80f;
     [SerializeField, Range(3f, 12f)] private float transitionDuration = 7f;
+
+    [Header("Alien city pacing")]
+    [SerializeField, Range(35f, 40f)] private float cityOuterSeconds = SoulStockRules.OuterSeconds;
+    [SerializeField, Range(35f, 40f)] private float cityMiddleSeconds = SoulStockRules.MiddleSeconds;
 
     [Header("Arena")]
     [SerializeField] private float arenaFloorY = -0.9f;
@@ -90,7 +94,7 @@ public sealed class BoundaryMatchController : NetworkBehaviour
     public BoundaryTransition Transition => transition.value;
     public BoundaryDisaster Disaster => disaster.value;
     public BoundaryDisasterStage DisasterStage => disasterStage.value;
-    public float RingRadius => ringRadius.value;
+    public float RingRadius => Phase == BoundaryPhase.Waiting ? OuterRadius : ringRadius.value;
     public float OuterRadius => outerRadius;
     public float MiddleRadius => middleRadius;
     public float InnerRadius => innerRadius;
@@ -102,6 +106,8 @@ public sealed class BoundaryMatchController : NetworkBehaviour
     public Vector3 SingularityPosition => transform.position;
     public Vector3 ArenaCenter => new Vector3(transform.position.x, arenaFloorY, transform.position.z);
     public int DisasterSeed => disasterSeed.value;
+    public float PhaseDuration => Phase == BoundaryPhase.OuterRing ? outerRingDuration : middleRingDuration;
+
     public bool IsDisasterActive => disasterStage.value == BoundaryDisasterStage.Active;
 
     public int PlatformContactCount(int platformIndex)
@@ -218,6 +224,16 @@ public sealed class BoundaryMatchController : NetworkBehaviour
 
     private void Awake()
     {
+        if (BoundarySkyline.Enabled)
+        {
+            outerRingDuration = Mathf.Clamp(cityOuterSeconds, 35f, 40f);
+            middleRingDuration = Mathf.Clamp(cityMiddleSeconds, 35f, 40f);
+            float scale = Mathf.Sqrt(BoundarySkyline.AreaMultiplier);
+            outerRadius *= scale;
+            middleRadius *= scale;
+            innerRadius *= scale;
+            minimumInnerRadius *= scale;
+        }
         Instance = this;
         overlapBuffer = new Collider[Mathf.Max(16, overlapCapacity)];
         hazardPrefab = Resources.Load<GameObject>("Boundary/BoundaryHazard");
@@ -237,6 +253,7 @@ public sealed class BoundaryMatchController : NetworkBehaviour
 
     private void FixedUpdate()
     {
+        SyncDysonDeck();
         if (!isServer)
             return;
 
@@ -246,9 +263,7 @@ public sealed class BoundaryMatchController : NetworkBehaviour
             int loadedPlayers = FindObjectsByType<PlayerMovement>(FindObjectsInactive.Exclude, FindObjectsSortMode.None).Length;
             NetworkManager manager = NetworkManager.main;
             int connectedPlayers = manager != null ? manager.playerCount : 0;
-            if (awaitingFreshConnections && connectedPlayers < requiredPlayers)
-                return;
-            if (Mathf.Max(loadedPlayers, connectedPlayers) < requiredPlayers)
+            if (!CanStartRound(loadedPlayers, connectedPlayers, requiredPlayers, awaitingFreshConnections))
                 return;
 
             roundStarted = true;
@@ -271,17 +286,38 @@ public sealed class BoundaryMatchController : NetworkBehaviour
 
         emptyRoundStartedAt = -1f;
 
-        if (!arenaMassesSpawned && Time.unscaledTime >= nextArenaMassRetryAt)
+        if (!BoundarySkyline.Enabled && !arenaMassesSpawned && Time.unscaledTime >= nextArenaMassRetryAt)
         {
             nextArenaMassRetryAt = Time.unscaledTime + 0.5f;
             SpawnArenaMassPopulation();
         }
 
-        TickMatchState();
-        TickDisaster();
-        TickTornado();
+        if (StarObjectivesEnabled)
+        {
+            TickOverthrow();
+            if (OverthrowActive) return;
+        }
+        if (GameManager.I == null || !GameManager.I.IsPlayground)
+        {
+            if (BoundarySkyline.Enabled && TickSoulBreak()) return;
+            TickMatchState();
+            if (BoundarySkyline.Enabled) TickCityEscalations();
+            else
+            {
+                TickDisaster();
+                TickTornado();
+            }
+        }
         PullSharedObjects();
         SyncContinuousState();
+    }
+
+    private static bool CanStartRound(int loadedPlayers, int connectedPlayers, int requiredPlayers,
+        bool awaitingFreshConnections)
+    {
+        // A transport connection does not mean its player has loaded the arena.
+        return loadedPlayers >= requiredPlayers &&
+            (!awaitingFreshConnections || connectedPlayers >= requiredPlayers);
     }
 
     private void TickMatchState()
@@ -324,15 +360,16 @@ public sealed class BoundaryMatchController : NetworkBehaviour
                 ringRadius.value = outerRadius;
                 pullStrength.value = outerPull;
                 ResetDisaster();
-                SpawnArenaMassPopulation();
+                if (BoundarySkyline.Enabled) ServerResetTransitClock();
+                else SpawnArenaMassPopulation();
                 break;
             case BoundaryPhase.MiddleRing:
-                ringRadius.value = middleRadius;
+                ringRadius.value = middleRadius * cityRingFactor;
                 pullStrength.value = middlePull;
                 ResetDisaster();
                 break;
             case BoundaryPhase.InnerRing:
-                ringRadius.value = innerRadius;
+                ringRadius.value = innerRadius * cityRingFactor;
                 pullStrength.value = innerPull;
                 ResetDisaster();
                 break;
@@ -362,11 +399,15 @@ public sealed class BoundaryMatchController : NetworkBehaviour
         unstableMassPulsed = false;
         disasterWave = 0;
         nextWaveTick = 0u;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        cityLineArmed = false;
+#endif
     }
 
     private void ResetForRematch()
     {
         Debug.Log("[Boundary] Resetting authoritative arena for a fresh rematch.");
+        if (BoundarySkyline.Enabled) NetworkProjectilePhysics.ServerClearBlackHoles(gameObject.scene);
 
         BoundaryHazard[] hazards = FindObjectsByType<BoundaryHazard>(
             FindObjectsInactive.Exclude, FindObjectsSortMode.None);
@@ -376,6 +417,8 @@ public sealed class BoundaryMatchController : NetworkBehaviour
                 identity.Despawn();
         }
 
+        ResetOverthrow();
+        ResetSoulRound();
         roundStarted = false;
         awaitingFreshConnections = true;
         emptyRoundStartedAt = -1f;
@@ -383,6 +426,7 @@ public sealed class BoundaryMatchController : NetworkBehaviour
         nextArenaMassRetryAt = 0f;
         tornadoStarted = false;
         platformContactCounts.Clear();
+        ServerResetFractures();
         phase.value = BoundaryPhase.Waiting;
         transition.value = BoundaryTransition.None;
         phaseStartTick.value = 0u;
@@ -396,18 +440,20 @@ public sealed class BoundaryMatchController : NetworkBehaviour
     [ObserversRpc(runLocally: true)]
     private void ResetArenaPresentation()
     {
+        BoundarySkyline.RestoreBridges();
         BoundaryArenaPresentation.Instance?.ResetForNewRound();
     }
 
     private void TickDisaster()
     {
-        if (phase.value != BoundaryPhase.MiddleRing || transition.value != BoundaryTransition.None)
+        if (transition.value != BoundaryTransition.None ||
+            (BoundarySkyline.Enabled ? !SoulStockRules.EscalationsAllowed(CityAct, Phase) : Phase != BoundaryPhase.MiddleRing))
             return;
 
         if (!disasterChosen && PhaseElapsed >= disasterRevealDelay)
         {
             disasterChosen = true;
-            disaster.value = PickDisaster();
+            disaster.value = BoundarySkyline.Enabled ? SoulStockRules.Escalation(cityEscalationIndex++) : PickDisaster();
             disasterSeed.value = BoundaryMath.StableHash(Environment.TickCount, (int)CurrentTick);
             disasterRandom = new System.Random(disasterSeed.value);
             disasterRevealTick.value = CurrentTick;
@@ -461,6 +507,9 @@ public sealed class BoundaryMatchController : NetworkBehaviour
 
         switch (disaster.value)
         {
+            case BoundaryDisaster.FractureLines:
+                TickCityFractureLine();
+                break;
             case BoundaryDisaster.BlackRain:
                 SpawnRainWave(6);
                 ScheduleWave(3.8f, 5);
@@ -707,7 +756,19 @@ public sealed class BoundaryMatchController : NetworkBehaviour
     [ObserversRpc(runLocally: true)]
     private void ApplyPlatformContact(int platformIndex, int hitCount)
     {
-        BoundaryArenaPresentation.Instance?.ApplyBlackHoleContact(platformIndex, hitCount);
+        if (BoundarySkyline.Enabled)
+            BoundarySkyline.SetBridgeReleased(platformIndex);
+        else
+            BoundaryArenaPresentation.Instance?.ApplyBlackHoleContact(platformIndex, hitCount);
+    }
+
+    protected override void OnObserverAdded(PlayerID player)
+    {
+        base.OnObserverAdded(player);
+        if (!isServer || !BoundarySkyline.Enabled) return;
+        // Idempotently replay the few released spans using the existing contact RPC.
+        foreach (var contact in platformContactCounts)
+            ApplyPlatformContact(contact.Key, contact.Value);
     }
 
     public static bool IsFloatingArenaMass(int populationIndex)
@@ -810,19 +871,20 @@ public sealed class BoundaryMatchController : NetworkBehaviour
             return;
 
         lastContinuousSyncTick = CurrentTick;
+        float radiusFactor = BoundarySkyline.Enabled ? cityRingFactor : 1f;
         if (transition.value == BoundaryTransition.ClosingOuterRing)
         {
-            ringRadius.value = BoundaryMath.TransitionRadius(outerRadius, middleRadius, TransitionElapsed, transitionDuration);
+            ringRadius.value = BoundaryMath.TransitionRadius(outerRadius, middleRadius, TransitionElapsed, transitionDuration) * radiusFactor;
             pullStrength.value = outerPull;
         }
         else if (transition.value == BoundaryTransition.ClosingMiddleRing)
         {
-            ringRadius.value = BoundaryMath.TransitionRadius(middleRadius, innerRadius, TransitionElapsed, transitionDuration);
+            ringRadius.value = BoundaryMath.TransitionRadius(middleRadius, innerRadius, TransitionElapsed, transitionDuration) * radiusFactor;
             pullStrength.value = middlePull;
         }
         else if (phase.value == BoundaryPhase.InnerRing)
         {
-            ringRadius.value = Mathf.Max(minimumInnerRadius, innerRadius - PhaseElapsed * innerShrinkPerSecond);
+            ringRadius.value = Mathf.Max(minimumInnerRadius, innerRadius - PhaseElapsed * innerShrinkPerSecond) * radiusFactor;
             pullStrength.value = innerPull + PhaseElapsed * innerPullGrowthPerSecond;
         }
     }
@@ -869,7 +931,14 @@ public sealed class BoundaryMatchController : NetworkBehaviour
     {
         NetworkManager manager = NetworkManager.main;
         int rate = manager != null && manager.tickModule != null ? manager.tickModule.tickRate : 20;
-        return (to - from) / (float)rate;
+        return SignedTickDelta(from, to) / (float)rate;
+    }
+
+    private static int SignedTickDelta(uint from, uint to)
+    {
+        // Tick intervals are shorter than half the uint range. Signed subtraction
+        // preserves negative countdowns and elapsed time across tick wraparound.
+        return unchecked((int)(to - from));
     }
 
     private bool TickReached(uint target)

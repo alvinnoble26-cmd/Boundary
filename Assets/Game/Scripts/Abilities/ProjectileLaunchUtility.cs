@@ -47,7 +47,13 @@ public static class ProjectileLaunchUtility
             float projectileExtent = ProjectedExtent(projectileBounds, placementDirection);
             Vector3 desiredProjectileCenter = ownerBounds.center + placementDirection *
                 (ownerExtent + projectileExtent + MinimumClearance);
-            desiredProjectileCenter = ElevatedLaunchCenter(
+            if (BoundarySkyline.Enabled)
+            {
+                desiredProjectileCenter = CityLaunchCenter(ownerBounds, projectileBounds, fallbackPosition, direction);
+                if (projectile.TryGetComponent(out ForceField field))
+                    field.SetOwner(owner.GetComponent<Rigidbody>());
+            }
+            else desiredProjectileCenter = ElevatedLaunchCenter(
                 ownerBounds, desiredProjectileCenter, minimumCenterHeightAboveOwner);
             projectile.transform.position += desiredProjectileCenter - projectileBounds.center;
         }
@@ -59,8 +65,28 @@ public static class ProjectileLaunchUtility
                 ownerBounds, projectile.transform.position, minimumCenterHeightAboveOwner);
         }
 
+        // The provisional spawn can be on the far side of thin glass. Publish
+        // the clipped muzzle to PhysX before the first impulse or network sample.
+        if (projectile.TryGetComponent<Rigidbody>(out var launchBody))
+            launchBody.position=projectile.transform.position;
         IgnoreOwnerCollision(projectile, owner);
         return projectile;
+    }
+
+    public static Vector3 CityLaunchCenter(Bounds owner, Bounds orb, Vector3 eye, Vector3 aim)
+    {
+        aim.Normalize();
+        // Project the muzzle forward along the actual crosshair ray until the
+        // back of this orb clears the owner, including for steep up/down shots.
+        float clearance = ProjectedExtent(owner, aim) + ProjectedExtent(orb, aim) + MinimumClearance;
+        float advance = Mathf.Max(0f, clearance - Vector3.Dot(eye - owner.center, aim));
+        float radius = Mathf.Min(orb.extents.x, Mathf.Min(orb.extents.y, orb.extents.z));
+        return CityShotAim.ClipLaunch(Physics.defaultPhysicsScene, owner.center, eye + aim * advance, radius);
+    }
+
+    public static Vector3 LaunchForce(Vector3 aim, float forwardForce, float upwardForce, bool city)
+    {
+        return aim * forwardForce + Vector3.up * (city ? 0f : upwardForce);
     }
 
     public static Vector3 ElevatedLaunchCenter(

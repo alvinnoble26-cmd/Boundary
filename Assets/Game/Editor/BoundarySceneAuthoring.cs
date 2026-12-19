@@ -12,6 +12,7 @@ public static class BoundarySceneAuthoring
     private const string ArenaPreviewSnapshotFileName = "BoundaryArenaPreview.PlayMode.json";
     private const string ArenaAuthoringAssetPath = "Assets/Game/Resources/Boundary/BoundaryArenaAuthoring.json";
     private const string GameScenePath = "Assets/Game/Scenes/Game.unity";
+    private const string BootScenePath = "Assets/Game/Scenes/Boot.unity";
     private const string MenuScenePath = "Assets/Game/Scenes/Menu.unity";
     private const string PreviewName = "Boundary Arena Preview (Editor Only)";
     private const string RuntimeAuthoredArenaName = "Boundary Authored Stadium";
@@ -25,6 +26,7 @@ public static class BoundarySceneAuthoring
     {
         EditorApplication.playModeStateChanged += OnPlayModeChanged;
         EditorSceneManager.sceneSaving += OnSceneSaving;
+        EditorSceneManager.activeSceneChangedInEditMode += (_, scene) => SetPlayStartScene(scene);
         EditorSceneManager.sceneOpened += (scene, _) =>
         {
             ConvertLoadedArenaPreviewToSceneObject();
@@ -33,8 +35,23 @@ public static class BoundarySceneAuthoring
         EditorApplication.delayCall += () =>
         {
             ConvertLoadedArenaPreviewToSceneObject();
+            SetPlayStartScene(SceneManager.GetActiveScene());
             EnsureMenuAbilitySelectors(SceneManager.GetActiveScene());
         };
+    }
+
+    private static void SetPlayStartScene(Scene scene)
+    {
+        if (EditorApplication.isPlaying) return;
+        // Play from a shipping scene should take the same launch path as the installed app.
+        // Leave standalone test scenes and other tools' explicit start scenes alone.
+        SceneAsset current = EditorSceneManager.playModeStartScene;
+        bool ownsOverride = current != null && AssetDatabase.GetAssetPath(current) == BootScenePath;
+        if (current != null && !ownsOverride) return;
+        if (scene.path == MenuScenePath || scene.path == GameScenePath)
+            EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(BootScenePath);
+        else if (ownsOverride)
+            EditorSceneManager.playModeStartScene = null;
     }
 
     private static void OnPlayModeChanged(PlayModeStateChange state)

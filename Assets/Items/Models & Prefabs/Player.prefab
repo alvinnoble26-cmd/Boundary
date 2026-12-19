@@ -753,12 +753,13 @@ MonoBehaviour:
   _visitiblityRules: {fileID: 0}
   maxSlopeAngle: 75
   acceleration: 90
-  maxSpeed: 23.4
+  airborneAcceleration: 90
+  maxSpeed: 25
   deceleration: 50
-  jumpForce: 14
-  fallGravityMultiplier: 13
+  jumpForce: 25.5
+  fallGravityMultiplier: 1
   deadzone: 0.1
-  inputSmoothing: 12
+  inputSmoothing: 60
   groundedStopDeceleration: 42
   airborneStopDeceleration: 6
   stopSpeedThreshold: 0.12
@@ -768,8 +769,8 @@ MonoBehaviour:
   groundCheckDistance: 0.1
   wallCheckDistance: 0.8
   wallSphereRadius: 0.1
-  wallJumpUp: 20
-  wallJumpSide: 20
+  wallJumpUp: 25
+  wallJumpSide: 25
   wallStickTime: 0.3
   wallSlideSpeed: 10
   wallAttachForce: 40
@@ -872,9 +873,12 @@ MonoBehaviour:
   registry: {fileID: 3796896326780223965}
   bullseyeKnifePrefab: {fileID: 1014989259798498, guid: 8fc40ebf5a41b30428929f5ba3697759, type: 3}
   bullseyeHitEffectPrefab: {fileID: 2944396702758532163, guid: e190bf97c041e58448af6b043116cba0, type: 3}
-  bullseyeThrowClip: {fileID: 8300000, guid: 58bb2ed36d4ae4791b190261b10827c6, type: 3}
+  bullseyeThrowClip: {fileID: 8300000, guid: fc1b252c5e954e45b853ac7b52a670d1, type: 3}
   bullseyeDragonOverlay: {fileID: 21300000, guid: b430a712c9a74da7aab4c3d4f55c7c91, type: 3}
   bullseyeRingHitClip: {fileID: 8300000, guid: 179239598418c9b1cdbc55ef2326807d, type: 3}
+  bullseyeDragonHitClip: {fileID: 8300000, guid: d841317b6a4d4dba956ff4ab7b851b42, type: 3}
+  blackHoleContactClip: {fileID: 8300000, guid: 64a99c59af9041938ea20e93ff44150a, type: 3}
+  blackCubeContactClip: {fileID: 8300000, guid: c3307bc394ac499992147b7293bfc377, type: 3}
   chargeSwordPrefab: {fileID: 8947079371753237599, guid: 1dbf24f8a486a5d43aa8eef186e3375d, type: 3}
   chargeLightningAuraPrefab: {fileID: 7131401307255788800, guid: 4d9a3b35b3bc07649b697df7fb497b6d, type: 3}
   chargeMagicBallAsset: {fileID: 8926484042661614526, guid: 851c87b601a57e443b19b37b6ae92621, type: 3}
@@ -889,7 +893,7 @@ MonoBehaviour:
   sliceDistortionMaterial: {fileID: 2100000, guid: baaa2cec864f7754f85ffc033e90a187, type: 2}
   sliceEnergyTexture: {fileID: 2800000, guid: 6f2550861d7935849be9ceb2fcd8ac83, type: 3}
   sliceFractureShader: {fileID: 4800000, guid: f2ce80d5df174aaca8db86a7763010a0, type: 3}
-  sliceSwingClip: {fileID: 8300000, guid: a076ce3cc351fab44adf5e7d2d346be2, type: 3}
+  sliceSwingClip: {fileID: 8300000, guid: e0f5d028aa834328b7b4a8291cdc098e, type: 3}
   sliceHitClip: {fileID: 8300000, guid: 8e32cb23740523749a8efe9c993b3961, type: 3}
 --- !u!114 &1173946358291047260
 MonoBehaviour:
@@ -954,10 +958,10 @@ MonoBehaviour:
   trailSpawnPoint: {fileID: 8838511142765693811}
   visuals: {fileID: 9128806296215731779}
   tiltVisual: {fileID: 4331584949348465641}
-  duration: 0.3
-  dashSpeed: 70
+  duration: 0.38
+  dashSpeed: 90
   maintainAccel: 70
-  dashSpeedCap: 70
+  dashSpeedCap: 90
   flattenY: 0
   leanForwardAngle: 10
   leanLerp: 20
@@ -996,8 +1000,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: '::'
   objectToThrow: {fileID: 5380649617664587886, guid: d82507865fb064c5e93cd29965798bb3, type: 3}
-  throwForce: 25
-  throwUpwardForce: 8
+  throwForce: 40
+  throwUpwardForce: 0
   cooldown: 3
   launchHeightAbovePlayerCenter: 1.35
   attractionForce: 200
@@ -1019,8 +1023,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: '::'
   objectToThrow: {fileID: 5883653943848685551, guid: 0316e51d9f81b4e5b9df63b1ea59ac4e, type: 3}
-  throwForce: 0.25
-  throwUpwardForce: 2
+  throwForce: 30
+  throwUpwardForce: 0
   cooldown: 3
   launchHeightAbovePlayerCenter: 1.35
   repulsionForce: 200

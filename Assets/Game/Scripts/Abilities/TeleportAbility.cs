@@ -40,6 +40,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
     private Transform tiltVisual;
     private Quaternion windupBaseRotation;
     private bool windupPresentationActive;
+    private bool cityMotionLocked;
     private float windupStartedAt;
     private ParticleSystem windupStartVFX;
     private GameObject windupFlashRoot;
@@ -51,7 +52,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
     private static readonly Color TeleportMagenta = new Color(1f, 0.08f, 0.72f, 0.88f);
     private const float AfterimageLifetime = 0.55f;
 
-    public const float WindupDuration = 0.5f;
+    public const float WindupDuration = 0.25f;
 
     void Awake()
     {
@@ -64,6 +65,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
         // Unity stops this component's coroutines on disable. Clear the handle
         // so a respawn or scene re-entry cannot retain a stale pending state.
         pendingTeleport = null;
+        EndCityWindupMotion();
         ClearWindupPresentation();
     }
 
@@ -157,6 +159,31 @@ public class TeleportAbility : MonoBehaviour, IAbility
         pendingTeleport = null;
     }
 
+    internal Vector3 BeginCityWindupMotion()
+    {
+        if (playerMovement == null || !playerMovement.HasSimulationAuthority || rb == null) return Vector3.zero;
+        Vector3 entryVelocity = rb.linearVelocity;
+        cityMotionLocked = true;
+        playerMovement.SetMovementSuppressed(true, -1f, false);
+        rb.linearVelocity = Vector3.zero;
+        return entryVelocity;
+    }
+
+    internal void RestoreCityPortalMomentum(Vector3 velocity)
+    {
+        if (playerMovement == null || !playerMovement.HasSimulationAuthority || rb == null) return;
+        rb.linearVelocity = velocity;
+        if (!playerMovement.MovementSuppressed)
+            playerMovement.ReleaseMovementSuppressionPreservingMomentum(WindupDuration);
+    }
+
+    internal void EndCityWindupMotion()
+    {
+        if (!cityMotionLocked) return;
+        cityMotionLocked = false;
+        playerMovement?.SetMovementSuppressed(false);
+    }
+
     public void BeginWindupPresentation(Vector3 start, Vector3 dir)
     {
         if (windupPresentationActive)
@@ -169,15 +196,14 @@ public class TeleportAbility : MonoBehaviour, IAbility
         windupPresentationActive = true;
         windupStartedAt = Time.time;
 
-        if (playerMovement != null && playerMovement.HasSimulationAuthority)
+        if (!BoundarySkyline.Enabled && playerMovement != null && playerMovement.HasSimulationAuthority)
         {
             playerMovement.SetMovementSuppressed(true, -1f, false);
-            if (rb != null)
-                rb.linearVelocity = Vector3.zero;
-
-            Cam cameraController = playerMovement.isOwner && playerAbilities != null
-                ? playerAbilities.GetComponentInChildren<Cam>(true)
-                : null;
+            if (rb != null) rb.linearVelocity = Vector3.zero;
+        }
+        if (playerMovement != null && playerMovement.isOwner && !playerMovement.IsCpuControlled)
+        {
+            Cam cameraController = playerAbilities?.GetComponentInChildren<Cam>(true);
             cameraController?.SetLookInputSuppressed(true);
             cameraController?.ShowTeleportArm();
         }
@@ -195,12 +221,14 @@ public class TeleportAbility : MonoBehaviour, IAbility
         // Re-run clearance after the wind-up because a platform can start
         // collapsing while the teleport is charging.
         destination = ClampAboveFloor(rb.position, destination);
+        if (ColiseumMap.Selected)
+            destination = StopBeforeObstacle(rb.position, destination);
         if (!CanStandAt(destination))
             return false;
 
         // Retain compatibility with older prefabs that enabled this serialized
         // option, without restoring forced floor-only teleporting.
-        if (snapToGround)
+        if (snapToGround && !ColiseumMap.Selected)
             destination = ClampAboveFloor(destination, destination);
         rb.position = destination;
         rb.linearVelocity = Vector3.zero;
@@ -213,13 +241,24 @@ public class TeleportAbility : MonoBehaviour, IAbility
         TryCompleteServerTeleport(ref destination);
     }
 
+    public const float ArrivalReactionRadius = 7f;
+
+    /// <summary>Pure: whether a teleport landing this close should jolt the other player's screen.</summary>
+    public static bool ShouldJoltNearbyPlayer(Vector3 destination, Vector3 otherPlayerPosition)
+    {
+        return Vector3.Distance(destination, otherPlayerPosition) <= ArrivalReactionRadius;
+    }
+
     public void CompleteWindupPresentation(Vector3 destination, Vector3 dir)
     {
+        Vector3 streakStart = windupFlashRoot != null
+            ? windupFlashRoot.transform.position
+            : (rb != null ? rb.position : transform.position);
         // PlayerMovement keeps the owning client's Rigidbody simulation active.
         // Apply the server-approved observer destination locally as well, so
         // that simulation cannot overwrite the NetworkTransform correction
         // before its next replication tick arrives.
-        if (playerMovement != null && playerMovement.HasSimulationAuthority && rb != null)
+        if (!BoundarySkyline.Enabled && playerMovement != null && playerMovement.HasSimulationAuthority && rb != null)
         {
             rb.position = destination;
             rb.linearVelocity = Vector3.zero;
@@ -230,7 +269,52 @@ public class TeleportAbility : MonoBehaviour, IAbility
         ClearWindupPresentation();
         SpawnVFX(teleportEndVFX, destination, dir);
         SpawnDestinationBurst(destination);
-        SfxManager.PlayTeleport(destination);
+        var bank = ColiseumMap.Selected ? ColiseumAudio.Bank : null;
+        if (bank && bank.wormholeArrival)
+            ColiseumAudio.Play(bank.wormholeArrival, destination, 1f, null);
+        else
+            SfxManager.PlayTeleport(destination);
+        PlayArrivalJuice(streakStart, destination, dir);
+    }
+
+    /// <summary>
+    /// A streak from where the player vanished to where they arrive, a bigger
+    /// arrival burst with a deep boom, and - on the other player's screen only -
+    /// a quick flash and jolt when the teleporter lands close to them.
+    /// </summary>
+    private void PlayArrivalJuice(Vector3 start, Vector3 destination, Vector3 dir)
+    {
+        if (!ImpactJuice.Enabled)
+            return;
+
+        Vector3 center = destination + Vector3.up * PlayerMovement.ScaleDistance(0.8f);
+        Vector3 startCenter = start + Vector3.up * PlayerMovement.ScaleDistance(0.8f);
+        ImpactJuice.Streak(startCenter, center, new Color(2.2f, 2.8f, 3f, 1f),
+            new Color(0.05f, 1.6f, 2.2f, 0.55f), 0.16f, 0.42f);
+        ImpactJuice.Streak(startCenter + Vector3.up * 0.25f, center + Vector3.up * 0.25f,
+            new Color(2.6f, 0.4f, 1.9f, 0.9f), new Color(1.6f, 0.1f, 1.2f, 0.4f), 0.07f, 0.3f);
+        ImpactJuice.Burst(center, new Color(0.1f, 1.9f, 2.6f, 1f), 3.2f, 0.36f, 28f);
+        ImpactJuice.GroundBurst(destination + Vector3.up * 0.05f, Vector3.up,
+            new Color(2.2f, 0.25f, 1.7f, 1f), 3.8f, 0.42f, 0f);
+        ImpactJuice.Sparks(center, Vector3.up, TeleportCyan * 2.6f, TeleportMagenta * 2.4f, 60, 18f, 179f,
+            0.09f, 0.45f);
+        AbilitySfx.PlayWorldAccent(AbilityId.Teleport, true, destination, 0.65f, 0.8f);
+
+        bool teleporterIsLocal = playerMovement != null && playerMovement.isOwner &&
+            !playerMovement.IsCpuControlled;
+        if (teleporterIsLocal)
+        {
+            ImpactJuice.LocalShake(0.14f, 0.04f);
+            return;
+        }
+
+        Transform local = ImpactJuice.LocalPlayerRoot();
+        if (local != null && local.root != transform.root &&
+            ShouldJoltNearbyPlayer(destination, local.position))
+        {
+            ImpactJuice.ScreenFlash(new Color(0.7f, 1f, 1f, 1f), 0.28f, 0.18f);
+            ImpactJuice.LocalShake(0.22f, 0.07f);
+        }
     }
 
     public void PlayFailurePresentation(Vector3 start, Vector3 dir)
@@ -266,7 +350,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
         DestroyFlashMaterial();
         if (tiltVisual != null)
             tiltVisual.localRotation = windupBaseRotation;
-        if (playerMovement != null && playerMovement.HasSimulationAuthority)
+        if (!BoundarySkyline.Enabled && playerMovement != null && playerMovement.HasSimulationAuthority)
             playerMovement.SetMovementSuppressed(false);
         if (playerMovement != null && playerMovement.isOwner && playerAbilities != null)
             playerAbilities.GetComponentInChildren<Cam>(true)?.SetLookInputSuppressed(false);
@@ -411,6 +495,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
         renderer.sharedMaterial = material;
         renderer.renderMode = ParticleSystemRenderMode.Billboard;
         particles.Play();
+        ImpactJuice.RegisterForHitStop(burstObject);
         Destroy(burstObject, 1.2f);
         Destroy(material, 1.2f);
     }
@@ -490,7 +575,8 @@ public class TeleportAbility : MonoBehaviour, IAbility
         // its hit point so it cannot be crossed.
         if (TryFindAimSurface(aimOrigin, dir, out RaycastHit surfaceHit))
         {
-            if (IsTeleportFloor(surfaceHit.collider))
+            if (IsTeleportFloor(surfaceHit.collider) ||
+                (BoundarySkyline.IsSurface(surfaceHit.collider) && surfaceHit.normal.y >= 0.5f))
             {
                 intended = surfaceHit.point;
                 intended.y = surfaceHit.point.y - CapsuleBottomOffset() + skin;
@@ -502,6 +588,9 @@ public class TeleportAbility : MonoBehaviour, IAbility
         }
 
         intended = ClampAboveFloor(start, intended);
+
+        if (ColiseumMap.Selected)
+            intended = StopBeforeObstacle(start, intended);
 
         if (CanStandAt(intended))
             return intended;
@@ -517,6 +606,21 @@ public class TeleportAbility : MonoBehaviour, IAbility
         return start;
     }
 
+    private Vector3 StopBeforeObstacle(Vector3 start, Vector3 destination)
+    {
+        Vector3 travel = destination - start;
+        float distance = travel.magnitude;
+        if (distance <= 0.0001f) return start;
+        Vector3 direction = travel / distance;
+        float allowed = distance;
+        foreach (var hit in rb.SweepTestAll(direction, distance, QueryTriggerInteraction.Ignore))
+        {
+            if (Vector3.Dot(direction, hit.normal) < -0.0001f)
+                allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - skin));
+        }
+        return start + direction * allowed;
+    }
+
     private Vector3 ClampAboveFloor(Vector3 start, Vector3 destination)
     {
         // Test beneath the intended X/Z location, not only along the aim ray.
@@ -526,10 +630,24 @@ public class TeleportAbility : MonoBehaviour, IAbility
         if (!TryFindArenaFloor(origin, 128f, out RaycastHit floorHit))
             return destination;
 
+        // A facade can have several landings at one X/Z. An overhead roof
+        // must never pull a player through a ceiling during a sideways cast.
+        if (BoundarySkyline.IsSurface(floorHit.collider) &&
+            floorHit.point.y > Mathf.Max(start.y, destination.y)) return destination;
+
         float minimumCenterY = floorHit.point.y - CapsuleBottomOffset() + skin;
         if (destination.y < minimumCenterY)
             destination.y = minimumCenterY;
         return destination;
+    }
+
+    internal bool CanRecallAt(Vector3 point)
+    {
+        if (capsule == null || point.y <= BoundarySkyline.HorizonY || !CanStandAt(point)) return false;
+        var match = BoundaryMatchController.Instance;
+        if (match == null) return false;
+        Vector3 delta = point - match.ArenaCenter;
+        return new Vector2(delta.x, delta.z).sqrMagnitude <= 220f * 220f;
     }
 
     private bool CanStandAt(Vector3 pos)
@@ -579,6 +697,9 @@ public class TeleportAbility : MonoBehaviour, IAbility
             return pos;
         }
 
+        if (BoundarySkyline.Enabled)
+            return pos; // A miss over open air has no floor to snap to.
+
         // The playable arena is tiered at runtime. Keep this deterministic
         // fallback for server/headless cases where a platform collider has not
         // been constructed yet.
@@ -619,7 +740,8 @@ public class TeleportAbility : MonoBehaviour, IAbility
                 continue;
             }
 
-            if (candidate.collider.GetComponentInParent<BoundaryBreakawayPlatform>() == null &&
+            if (!BoundarySkyline.IsSurface(candidate.collider) &&
+                candidate.collider.GetComponentInParent<BoundaryBreakawayPlatform>() == null &&
                 FindBoundary(candidate.collider)?.Surface != TeleportArenaBoundary.SurfaceType.Floor)
             {
                 continue;
@@ -736,11 +858,12 @@ public class TeleportAbility : MonoBehaviour, IAbility
             : Quaternion.identity;
         ParticleSystem ps = Instantiate(prefab, spawnPos, rot);
         ps.Play();
+        ImpactJuice.RegisterForHitStop(ps.gameObject);
         Destroy(ps.gameObject, vfxLifetime);
         return ps;
     }
 
     protected bool CooldownReady() => Time.time >= nextReadyTime;
     protected void StartCooldown() =>
-        nextReadyTime = Time.time + PlayerAbilities.GetPhaseAdjustedCooldown(cooldownSeconds);
+        nextReadyTime = Time.time + PlayerAbilities.MovementCooldown(this, cooldownSeconds);
 }

@@ -104,9 +104,10 @@ public sealed class HollowAbilityTests
     }
 
     [Test]
-    public void FullBlastDealsFortyDamage()
+    public void FullBlastDealsEightyDamage()
     {
-        Assert.AreEqual(40f, HollowAbility.DamagePerSecond * HollowAbility.BlastDuration, 0.001f);
+        Assert.AreEqual(40f, HollowAbility.DamagePerSecond, 0.001f);
+        Assert.AreEqual(80f, HollowAbility.DamagePerSecond * HollowAbility.BlastDuration, 0.001f);
     }
 
     [Test]

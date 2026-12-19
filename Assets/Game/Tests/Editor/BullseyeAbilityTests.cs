@@ -62,6 +62,105 @@ public sealed class BullseyeAbilityTests
             Is.EqualTo(BullseyeAbility.CenterDamage));
     }
 
+    [TestCase(5f)]
+    [TestCase(30f)]
+    [TestCase(100f)]
+    [TestCase(250f)]
+    public void AimingAtHighlightedBodyCenterDealsTwelveAtAnyDistance(float distance)
+    {
+        Vector3 player = new Vector3(0f, 0f, distance);
+        Vector3 origin = new Vector3(0f, 1.6f, 0f);
+        Vector3 direction = (player - origin).normalized;
+        Assert.That(BullseyeAbility.DamageForAim(origin, direction, player, out bool center),
+            Is.EqualTo(12f));
+        Assert.That(center, Is.True);
+        // The old raised-circle rule downgraded this visibly centered body shot.
+        Assert.That(BullseyeAbility.NormalizedTargetOffset(origin,
+            BullseyeAbility.TargetCenter(player), BullseyeAbility.TargetRadius, direction),
+            Is.GreaterThan(BullseyeAbility.CenterRadius));
+    }
+
+    [TestCase(0.9f)]
+    [TestCase(0f)]
+    [TestCase(-0.9f)]
+    public void UpperTorsoAndLowerBodyAreInsideTheHighlightedCenter(float height)
+    {
+        Vector3 player = Vector3.forward * 100f;
+        Vector3 origin = Vector3.up * height;
+        Assert.That(BullseyeAbility.DamageForAim(origin, Vector3.forward, player, out bool center),
+            Is.EqualTo(12f));
+        Assert.That(center, Is.True);
+    }
+
+    [TestCase(0.64f, 12f, true)]
+    [TestCase(0.7f, 7f, false)]
+    [TestCase(1.4f, 7f, false)]
+    [TestCase(4f, 0f, false)]
+    public void BodyEdgeOuterRingAndMissRemainDistinct(float horizontalOffset, float damage, bool center)
+    {
+        Vector3 player = Vector3.forward * 100f;
+        Assert.That(BullseyeAbility.DamageForAim(Vector3.right * horizontalOffset,
+            Vector3.forward, player, out bool actualCenter), Is.EqualTo(damage));
+        Assert.That(actualCenter, Is.EqualTo(center));
+    }
+
+    [Test]
+    public void OriginalRingCenterStillDealsCenterDamage()
+    {
+        Vector3 player = Vector3.forward * 100f;
+        Vector3 origin = Vector3.up * 1.6f;
+        Assert.That(BullseyeAbility.DamageForAim(origin,
+            BullseyeAbility.TargetCenter(player) - origin, player, out bool center), Is.EqualTo(12f));
+        Assert.That(center, Is.True);
+    }
+
+    [Test]
+    public void AimRejectsTargetBehindShooterAndInvalidDirection()
+    {
+        Assert.That(BullseyeAbility.DamageForAim(Vector3.zero, Vector3.forward,
+            Vector3.back * 30f, out _), Is.Zero);
+        Assert.That(BullseyeAbility.DamageForAim(Vector3.zero, Vector3.zero,
+            Vector3.forward * 30f, out _), Is.Zero);
+        Assert.That(BullseyeAbility.DamageForAim(Vector3.zero, new Vector3(float.NaN, 0f, 1f),
+            Vector3.forward * 30f, out _), Is.Zero);
+    }
+
+    [Test]
+    public void ConfirmedCenterBranchCallsDragonAndOuterRingBranchDoesNot()
+    {
+        // Guard the explicit confirmed-hit route: generic health-drop audio is
+        // intentionally disabled for Bullseye, so it cannot deliver this cue.
+        string source = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath,
+            "Game/Scripts/AbilitiesRegistry/PlayerAbilities.cs"));
+        int start = source.IndexOf("private void NotifyBullseyeAttacker(", System.StringComparison.Ordinal);
+        int end = source.IndexOf("private void PlayBullseyeAttackerImpact(", start,
+            System.StringComparison.Ordinal);
+        string confirmed = source.Substring(start, end - start);
+        int centerStart = confirmed.IndexOf("if (centerHit)", System.StringComparison.Ordinal);
+        int ringStart = confirmed.IndexOf("else", centerStart, System.StringComparison.Ordinal);
+        string center = confirmed.Substring(centerStart, ringStart - centerStart);
+        string ring = confirmed.Substring(ringStart);
+        StringAssert.Contains("AbilitySfx.PlayBullseyeCenterDealt();", center);
+        StringAssert.DoesNotContain("PlayBullseyeCenterDealt", ring);
+        StringAssert.Contains("bullseyeRingHitClip", ring);
+        Assert.That(confirmed.Split(new[] { "AbilitySfx.PlayBullseyeCenterDealt();" },
+            System.StringSplitOptions.None).Length - 1, Is.EqualTo(1));
+    }
+
+    [TestCase("bullseyeThrowClip", "BullseyeKnifeThrow.wav")]
+    [TestCase("bullseyeDragonHitClip", "BullseyeDragonHit.mp3")]
+    public void PlayerPrefabReferencesTheAuthoredClip(string field, string filename)
+    {
+        GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+            "Assets/Items/Models & Prefabs/Player.prefab");
+        var serialized = new UnityEditor.SerializedObject(prefab.GetComponent<PlayerAbilities>());
+        AudioClip expected = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(
+            "Assets/Game/Audio/Abilities/Bullseye/" + filename);
+        Assert.That(expected, Is.Not.Null);
+        Assert.That(serialized.FindProperty(field).objectReferenceValue,
+            Is.EqualTo(expected));
+    }
+
     [Test]
     public void KnifeTipFacesItsTravelDirection()
     {

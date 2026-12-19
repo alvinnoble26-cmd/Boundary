@@ -1,0 +1,69 @@
+mobile-edit | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Overthrow QA] Checked 3 scenes and 28 prefab dependencies
+mobile-baseline | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+mobile-regression | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile warning] Charge remaining=1.00s width=0.45
+[Mobile warning] AccretionJet remaining=1.00s width=0.45
+[Mobile combo] moving-to-glass tether length=103.0m surge=22 Starquake=3 Slice=10
+[Mobile seal] passive score=990 recalled separation=12.68m
+[Mobile layout] 1950x900 inset=84/28/84/0 smallest=8.35mm controls=7 twoTouches=true
+[Mobile layout] 2000x900 inset=84/28/84/0 smallest=8.18mm controls=7 twoTouches=true
+[Mobile layout] 1600x900 inset=84/28/84/0 smallest=9.77mm controls=7 twoTouches=true
+mobile-routes | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile combo] covered beam redirect=90.0deg leg=14.7m + 18.0m damage=2.33
+mobile-traversal | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+mobile-overtime | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile seal] passive score=990 recalled separation=12.68m
+[Mobile layout] 1950x900 inset=84/28/84/0 smallest=8.35mm controls=7 twoTouches=true
+[Mobile layout] 2000x900 inset=84/28/84/0 smallest=8.18mm controls=7 twoTouches=true
+[Mobile layout] 1600x900 inset=84/28/84/0 smallest=9.77mm controls=7 twoTouches=true
+mobile-brawler-release | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile result] brawler first=5.21 meanQuiet=4.37 worstQuiet=23.43 finish=201.98 meter=0 hits=66
+[Mobile seal] passive score=990 recalled separation=12.68m
+mobile-zoner-release | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile result] zoner first=2.92 meanQuiet=5.40 worstQuiet=16.28 finish=189.93 meter=0 hits=148
+brawler-catch | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile result] brawler first=2.76 meanQuiet=3.96 worstQuiet=17.38 finish=207.27 meter=1000 firstClash=17.50 clashAwards=3 hits=137
+zoner-catch | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile result] zoner first=3.13 meanQuiet=6.15 worstQuiet=19.82 finish=127.18 meter=0 firstClash=-1.00 clashAwards=0 hits=94
+final-phone-chain | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile chain] dash, grapple release 130.00m/s, rail, jump pad, rail, coach, Slice. Elapsed 70.32s.
+[Mobile layout] 1950x900 inset=84/28/84/0 smallest=8.35mm controls=7 twoTouches=true
+[Mobile layout] 2000x900 inset=84/28/84/0 smallest=8.18mm controls=7 twoTouches=true
+[Mobile layout] 1600x900 inset=84/28/84/0 smallest=9.77mm controls=7 twoTouches=true
+phone-profile | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile frames] idle 2000x900 n=1965 median=1.86ms p95=2.79ms max=13.26ms
+[Mobile frames] six fields 2000x900 n=1634 median=2.36ms p95=3.33ms max=9.13ms
+phone-current-build | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+release-mobile-build | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+presentation-confirm | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile combo] covered beam redirect=90.0deg leg=14.7m + 18.0m damage=2.50
+[Mobile warning] Charge remaining=1.00s width=0.45
+[Mobile warning] AccretionJet remaining=1.00s width=0.45
+[Mobile combo] moving-to-glass tether length=103.1m surge=22 Starquake=3 Slice=10
+defended-phone | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Overthrow QA] t=15 cyan=500 pillars=1,-1,0 fighters=(26.02, 14.23, -191.68) (28.12, 27.16, -199.89)
+[Overthrow QA] t=30 cyan=500 pillars=1,-1,0 fighters=(28.34, 12.65, -183.61) (8.71, 21.33, -209.15)
+[Overthrow QA] t=45 cyan=523 pillars=1,1,0 fighters=(-8.55, 35.16, -183.58) (-25.05, 24.03, -188.20)
+[Overthrow QA] t=60 cyan=599 pillars=1,1,0 fighters=(73.53, 15.06, -178.47) (-58.23, 42.05, -109.31)
+[Overthrow QA] t=75 cyan=673 pillars=1,1,0 fighters=(27.24, 25.47, -203.31) (-33.43, 37.77, -146.92)
+[Overthrow QA] t=90 cyan=728 pillars=1,-1,0 fighters=(15.10, 14.40, -185.44) (-5.28, 36.14, -192.17)
+[Overthrow QA] t=105 cyan=728 pillars=1,-1,0 fighters=(78.45, 14.40, -169.79) (60.43, 6.18, -168.55)
+[Overthrow QA] t=120 cyan=713 pillars=1,-1,0 fighters=(-12.67, 36.82, -178.85) (-23.41, 38.26, -161.66)
+[Overthrow QA] t=135 cyan=729 pillars=1,0,0 fighters=(-13.44, 35.32, -178.32) (-23.62, 38.24, -163.54)
+[Overthrow QA] t=150 cyan=801 pillars=1,1,0 fighters=(-19.82, 36.47, -168.54) (-11.14, 34.22, -184.95)
+[Overthrow QA] t=165 cyan=920 pillars=1,1,0 fighters=(19.93, 31.86, -204.51) (14.03, 33.05, -207.55)
+[Overthrow QA] t=180 cyan=996 pillars=1,1,0 fighters=(18.03, 16.83, -205.32) (-21.56, 35.64, -165.81)
+[Overthrow QA] defended district continuous=180.66s bothCaptured=True CPU travel=138.94 tactical casts=85 initialSide=1
+brawler-pursuit | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile result] brawler first=2.16 meanQuiet=4.89 worstQuiet=14.78 finish=191.08 meter=1000 firstClash=23.57 clashAwards=3 hits=88
+[Mobile layout] 1950x900 inset=84/28/84/0 smallest=8.35mm controls=7 twoTouches=true
+[Mobile layout] 2000x900 inset=84/28/84/0 smallest=8.18mm controls=7 twoTouches=true
+[Mobile layout] 1600x900 inset=84/28/84/0 smallest=9.77mm controls=7 twoTouches=true
+zoner-pursuit | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile result] zoner first=4.19 meanQuiet=4.94 worstQuiet=18.81 finish=193.60 meter=0 firstClash=5.07 clashAwards=9 hits=256
+phone-reactivation | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 3
+[Mobile reactivation] touch well/snap, north/south/surge, anchor, Dash and recall passed through the owner HUD.
+phone-reactivation-retest | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 1
+phone-reactivation-final | compiler 0 | managed exceptions 0 | gameplay LogError 0 | Editor Asset Store sign-in errors 0
+[Mobile reactivation] touch well/snap, north/south/surge, anchor, Dash and recall passed through the owner HUD.

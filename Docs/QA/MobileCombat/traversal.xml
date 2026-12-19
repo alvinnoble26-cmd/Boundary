@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results source="mobile-traversal.xml" executed="2" passed="2">
+  <test-case fullname="ColiseumPlayModeTests.AllDevicesAndContinuousCrossTierChain" result="Passed" duration="71.915200" start-time="2026-12-05 21:38:17Z" end-time="2026-12-05 21:39:29Z" />
+  <test-case fullname="ColiseumPlayModeTests.EverySpokeAtriumAndMonolithHasCameraClearance" result="Passed" duration="0.163817" start-time="2026-12-05 21:40:03Z" end-time="2026-12-05 21:40:03Z" />
+</test-results>

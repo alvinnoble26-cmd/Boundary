@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.UI;
 
 [DefaultExecutionOrder(1000)]
-public sealed class BoundaryHUD : MonoBehaviour
+public sealed partial class BoundaryHUD : MonoBehaviour
 {
     public const float EventBannerWidth = 650f;
     public const float EventBannerHeight = 142f;
@@ -19,6 +19,7 @@ public sealed class BoundaryHUD : MonoBehaviour
     private static readonly Color Purple = new Color(0.52f, 0.10f, 0.88f, 1f);
     private static readonly Color Cyan = new Color(0.18f, 0.78f, 1f, 1f);
     private static readonly Color Danger = new Color(1f, 0.13f, 0.48f, 1f);
+    private static BoundaryHUD activeInstance;
 
     private Canvas canvas;
     private Text phaseText;
@@ -36,9 +37,13 @@ public sealed class BoundaryHUD : MonoBehaviour
     private Text healthText;
     private GameObject healthOutline;
     private DamageGradientGraphic damageGradient;
+    private SpiderStunGradientGraphic spiderStunGradient;
+    private float spiderStunStartedAt;
+    private float spiderStunDuration;
     private readonly RectTransform[] healthParticles = new RectTransform[12];
     private readonly Vector2[] healthParticleVelocity = new Vector2[12];
     private readonly float[] healthParticleLife = new float[12];
+    private float lastHealthLabel = -1f;
     private float displayedHealth = -1f;
     private float trailingHealth = BoundaryMath.MaximumHealth;
     private float trailCatchupStartsAt;
@@ -57,15 +62,20 @@ public sealed class BoundaryHUD : MonoBehaviour
 
     private void Awake()
     {
+        if (activeInstance == null)
+            activeInstance = this;
         if (!TryBindAuthoredHierarchy())
             Build();
 
         EnsureHealthPresentation();
+        EnsureSpiderStunPresentation();
         EnsureRuntimeAudio();
     }
 
     private void OnDestroy()
     {
+        if (activeInstance == this)
+            activeInstance = null;
         if (phaseCue != null) Destroy(phaseCue);
         if (disasterCue != null) Destroy(disasterCue);
         if (horizonCue != null) Destroy(horizonCue);
@@ -73,21 +83,88 @@ public sealed class BoundaryHUD : MonoBehaviour
 
     private void Update()
     {
+        UpdateSpiderStunPresentation();
         if (match == null)
             match = BoundaryMatchController.Instance;
         if (localState == null)
             localState = FindLocalState();
 
+        UpdateLastSighting();
         bool ready = match != null;
         canvas.enabled = ready;
         if (!ready)
             return;
 
-        UpdatePhaseHeader();
-        UpdateBanner();
+        bool playground = GameManager.I != null && GameManager.I.IsPlayground;
+        GameObject phaseHeader = phaseText.transform.parent.gameObject;
+        bool showHeader = !playground || match.StarObjectivesEnabled;
+        if (phaseHeader.activeSelf != showHeader)
+            phaseHeader.SetActive(showHeader);
+        if (match.StarObjectivesEnabled && localState != null)
+            UpdateOverthrowHeader();
+        else if (playground)
+            bannerPanel.gameObject.SetActive(false);
+        else
+        {
+            UpdatePhaseHeader();
+            UpdateBanner();
+        }
         UpdateHorizon();
         UpdateHealthPresentation();
-        PlayStateCues();
+        PlayStateCues(playground);
+    }
+
+    public static void ShowSpiderStunOverlay(float durationSeconds)
+    {
+        if (activeInstance != null)
+            activeInstance.BeginSpiderStunOverlay(durationSeconds);
+    }
+
+    private void BeginSpiderStunOverlay(float durationSeconds)
+    {
+        if (durationSeconds <= 0f || spiderStunGradient == null)
+            return;
+
+        spiderStunStartedAt = Time.unscaledTime;
+        spiderStunDuration = durationSeconds;
+        spiderStunGradient.SetIntensity(0.88f);
+    }
+
+    private void UpdateSpiderStunPresentation()
+    {
+        if (spiderStunGradient == null || spiderStunDuration <= 0f)
+            return;
+
+        float progress = Mathf.Clamp01((Time.unscaledTime - spiderStunStartedAt) / spiderStunDuration);
+        spiderStunGradient.SetIntensity(0.88f * (1f - progress));
+    }
+
+    private void EnsureSpiderStunPresentation()
+    {
+        if (canvas == null)
+            canvas = GetComponent<Canvas>();
+        if (canvas == null)
+            return;
+
+        Transform existing = canvas.transform.Find("Spider Stun Vignette");
+        if (existing != null)
+            spiderStunGradient = existing.GetComponent<SpiderStunGradientGraphic>();
+        if (spiderStunGradient == null)
+        {
+            GameObject overlay = new GameObject("Spider Stun Vignette",
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(SpiderStunGradientGraphic));
+            overlay.layer = 5;
+            overlay.transform.SetParent(canvas.transform, false);
+            RectTransform rect = overlay.GetComponent<RectTransform>();
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            spiderStunGradient = overlay.GetComponent<SpiderStunGradientGraphic>();
+        }
+        spiderStunGradient.raycastTarget = false;
+        spiderStunGradient.GradientWidth = 150f;
+        spiderStunGradient.SetIntensity(0f);
+        spiderStunGradient.transform.SetAsLastSibling();
     }
 
     private void Build()
@@ -216,6 +293,8 @@ public sealed class BoundaryHUD : MonoBehaviour
         healthFill = CreateImage(background.transform, "Health", Color.white);
         ConfigureLeftWidthFill(healthFill);
         healthOutline = CreateHealthOutline(background.transform);
+        if (BoundarySkyline.Enabled && !ColiseumMap.Selected)
+            BoundaryWorldHealthBar.AddSoulDividers(background.transform, 6f);
 
         healthText = CreateText(safeAreaRoot, "100.0 / 100", 19, TextAnchor.MiddleRight, Color.white);
         healthText.name = "Health Value";
@@ -265,7 +344,7 @@ public sealed class BoundaryHUD : MonoBehaviour
                 trailCatchupStartsAt = Time.unscaledTime + 0.16f;
             trailCatchupRate = Mathf.Max(12f, (trailingHealth - current) / 0.34f);
             damageTintRemaining = 0.28f;
-            SpawnHealthParticles(current / BoundaryMath.MaximumHealth);
+            SpawnHealthParticles(current / localState.MaximumHealth);
             Cam localCamera = localState.GetComponentInChildren<Cam>(true);
             if (localCamera != null)
                 localCamera.RequestDamageShake();
@@ -278,12 +357,22 @@ public sealed class BoundaryHUD : MonoBehaviour
             trailingHealth = Mathf.Max(trailingHealth, current);
 
         SetHealthBarWidth(healthFill.rectTransform, localState.Health01);
-        SetHealthBarWidth(healthTrail.rectTransform, trailingHealth / BoundaryMath.MaximumHealth);
+        SetHealthBarWidth(healthTrail.rectTransform, trailingHealth / localState.MaximumHealth);
         healthFill.gameObject.SetActive(current > 0.01f);
         healthTrail.gameObject.SetActive(trailingHealth > 0.01f);
         healthText.gameObject.SetActive(current > 0.01f);
         healthOutline.SetActive(current > 0.01f);
-        healthText.text = $"{current:0.0} / 100";
+        if (BoundarySkyline.Enabled)
+        {
+            if (lastHealthLabel != current)
+            {
+                healthText.text = ColiseumMap.Selected ? $"{current:0.#} / {localState.MaximumHealth:0} HP" :
+                    $"{localState.SoulBars} SOUL   {localState.SoulBarHealth:0.#} / 45";
+                lastHealthLabel = current;
+            }
+            healthFill.color = localState.Health01 <= .30f ? Danger : Cyan;
+        }
+        else healthText.text = $"{current:0.0} / 100";
 
         damageTintRemaining = Mathf.Max(0f, damageTintRemaining - Time.unscaledDeltaTime);
         float hitTint = damageTintRemaining > 0f ? 0.18f * (damageTintRemaining / 0.28f) : 0f;
@@ -411,7 +500,8 @@ public sealed class BoundaryHUD : MonoBehaviour
             return;
 
         phaseCue = CreateTone("Boundary Phase Pulse", 76f, 0.7f, 0.34f);
-        disasterCue = CreateTone("Boundary Event Alert", 142f, 0.46f, 0.25f);
+        if (!BoundarySkyline.Enabled)
+            disasterCue = CreateTone("Boundary Event Alert", 142f, 0.46f, 0.25f);
         horizonCue = CreateTone("Event Horizon Warning", 220f, 0.30f, 0.18f);
     }
 
@@ -435,18 +525,29 @@ public sealed class BoundaryHUD : MonoBehaviour
             default: phaseName = "WAITING FOR FIGHTERS"; break;
         }
 
+        if (BoundarySkyline.Enabled && match.CityAct > 0)
+        {
+            switch (match.Phase)
+            {
+                case BoundaryPhase.OuterRing: phaseName = match.SuddenDeath ? "ACT III  •  OUTER RING" :
+                    match.CityAct == 2 ? "ACT II  •  OUTER RING" : "ACT I  •  OUTER RING"; break;
+                case BoundaryPhase.MiddleRing: phaseName = match.SuddenDeath ? "ACT III  •  MIDDLE RING" :
+                    match.CityAct == 2 ? "ACT II  •  MIDDLE RING" : "ACT I  •  MIDDLE RING"; break;
+                case BoundaryPhase.InnerRing: phaseName = match.SuddenDeath ? "ACT III  •  INNER RING" : "ACT II  •  INNER RING"; break;
+            }
+        }
         phaseText.text = phaseName;
         float remaining = match.PhaseTimeRemaining;
         timerText.text = match.Phase == BoundaryPhase.InnerRing
-            ? "SUDDEN DEATH"
+            ? (BoundarySkyline.Enabled && !match.SuddenDeath ? "ESCALATION" : "SUDDEN DEATH")
             : FormatTime(remaining);
         timerText.fontSize = match.Phase == BoundaryPhase.InnerRing ? 20 : 29;
 
         float fill = 1f;
         if (match.Phase == BoundaryPhase.OuterRing && match.Transition == BoundaryTransition.None)
-            fill = Mathf.Clamp01(remaining / 60f);
+            fill = Mathf.Clamp01(remaining / (BoundarySkyline.Enabled ? match.PhaseDuration : 60f));
         else if (match.Phase == BoundaryPhase.MiddleRing && match.Transition == BoundaryTransition.None)
-            fill = Mathf.Clamp01(remaining / 50f);
+            fill = Mathf.Clamp01(remaining / (BoundarySkyline.Enabled ? match.PhaseDuration : 50f));
         else if (match.Transition != BoundaryTransition.None)
             fill = Mathf.Clamp01(match.TransitionRemaining / 7f);
         phaseFill.fillAmount = fill;
@@ -457,12 +558,19 @@ public sealed class BoundaryHUD : MonoBehaviour
     private void UpdateBanner()
     {
         bool show = false;
-        if (match.Transition != BoundaryTransition.None)
+        if (match.PhaseBreakFrozen)
+        {
+            show = true;
+            bannerTitle.text = "SOUL BREAK";
+            bannerCountdown.text = match.SuddenDeath ? "FINAL BAR  •  SUDDEN DEATH" : "RING CONTRACTED";
+            bannerHint.text = match.SuddenDeath ? "Faster cooldowns and Domain charge." : "Brace for the shockwave.";
+        }
+        else if (match.Transition != BoundaryTransition.None)
         {
             show = true;
             bannerTitle.text = "BOUNDARY COLLAPSE";
             bannerCountdown.text = $"RING CLOSES IN {Mathf.CeilToInt(match.TransitionRemaining)}";
-            bannerHint.text = "Move inward. The highlighted sections are being torn into the vortex.";
+            bannerHint.text = BoundarySkyline.Enabled ? "Move toward the central towers before the ring closes." : "Move inward. The highlighted sections are being torn into the vortex.";
         }
         else if (match.DisasterStage == BoundaryDisasterStage.Warning)
         {
@@ -484,8 +592,8 @@ public sealed class BoundaryHUD : MonoBehaviour
         {
             show = true;
             bannerTitle.text = "THE VORTEX";
-            bannerCountdown.text = "SUDDEN DEATH";
-            bannerHint.text = "Stay grounded. Airborne targets are easier to launch into the event horizon.";
+            bannerCountdown.text = BoundarySkyline.Enabled && !match.SuddenDeath ? "ACT II  •  ESCALATION" : "SUDDEN DEATH";
+            bannerHint.text = BoundarySkyline.Enabled ? "Keep a landing in sight. The black hole is below you." : "Stay grounded. Airborne targets are easier to launch into the event horizon.";
         }
 
         bannerPanel.gameObject.SetActive(show);
@@ -508,17 +616,19 @@ public sealed class BoundaryHUD : MonoBehaviour
         float progress = localState.EscapeProgress;
         float pulse = 0.18f + Mathf.Sin(Time.unscaledTime * 14f) * 0.07f + progress * 0.34f;
         horizonOverlay.color = new Color(0.42f, 0.01f, 0.40f, Mathf.Clamp01(pulse));
+        float secondsRemaining = Mathf.CeilToInt(
+            (1f - progress) * localState.EscapeWindowSeconds * 10f) / 10f;
         horizonText.text = inHorizon
-            ? $"EVENT HORIZON\nESCAPE NOW  •  {Mathf.CeilToInt((1f - progress) * 16f) / 10f:0.0}s"
-            : $"OUT OF BOX\nRETURN NOW  •  {Mathf.CeilToInt((1f - progress) * 16f) / 10f:0.0}s";
+            ? $"EVENT HORIZON\nESCAPE NOW  •  {secondsRemaining:0.0}s"
+            : $"OUT OF BOX\nRETURN NOW  •  {secondsRemaining:0.0}s";
         horizonText.rectTransform.localScale = Vector3.one * (1f + Mathf.Sin(Time.unscaledTime * 10f) * 0.035f);
     }
 
-    private void PlayStateCues()
+    private void PlayStateCues(bool playground)
     {
         if (match.Phase != previousPhase || match.Transition != previousTransition)
         {
-            if (match.Phase != BoundaryPhase.Waiting || match.Transition != BoundaryTransition.None)
+            if (!playground && (match.Phase != BoundaryPhase.Waiting || match.Transition != BoundaryTransition.None))
                 Play(phaseCue, 0.55f);
             if (match.Transition == BoundaryTransition.ClosingOuterRing &&
                 previousTransition != BoundaryTransition.ClosingOuterRing)
@@ -594,6 +704,24 @@ public sealed class BoundaryHUD : MonoBehaviour
         AudioClip clip = AudioClip.Create(name, samples, 1, sampleRate, false);
         clip.SetData(data, 0);
         return clip;
+    }
+
+    public static bool TryObjectiveEdge(Vector3 viewport, Vector2 safeSize, Vector2 viewportSize, float inset,
+        out Vector2 direction, out Vector2 position)
+    {
+        direction = position = Vector2.zero;
+        if (safeSize.x <= 0f || safeSize.y <= 0f || viewportSize.x <= 0f || viewportSize.y <= 0f)
+            return false;
+        if (viewport.z > 0f && viewport.x >= 0f && viewport.x <= 1f && viewport.y >= 0f && viewport.y <= 1f)
+            return false;
+
+        direction = Vector2.Scale(new Vector2(viewport.x - .5f, viewport.y - .5f), viewportSize);
+        if (viewport.z < 0f) direction = -direction;
+        direction = direction.sqrMagnitude > .001f ? direction.normalized : Vector2.down;
+        Vector2 bounds = Vector2.Max(Vector2.one, safeSize * .5f - Vector2.one * inset);
+        float scale = Mathf.Max(Mathf.Abs(direction.x) / bounds.x, Mathf.Abs(direction.y) / bounds.y);
+        position = direction / scale;
+        return true;
     }
 
     private static RectTransform CreateRect(Transform parent, string name)
@@ -693,6 +821,76 @@ internal sealed class DamageGradientGraphic : MaskableGraphic
         outerColor.a = intensity;
         Color innerColor = InnerRed;
         innerColor.a = intensity * InnerAlphaRatio;
+
+        AddVertex(vertexHelper, new Vector2(outer.xMin, outer.yMax), outerColor);
+        AddVertex(vertexHelper, new Vector2(outer.xMax, outer.yMax), outerColor);
+        AddVertex(vertexHelper, new Vector2(outer.xMax, outer.yMin), outerColor);
+        AddVertex(vertexHelper, new Vector2(outer.xMin, outer.yMin), outerColor);
+        AddVertex(vertexHelper, new Vector2(inner.xMin, inner.yMax), innerColor);
+        AddVertex(vertexHelper, new Vector2(inner.xMax, inner.yMax), innerColor);
+        AddVertex(vertexHelper, new Vector2(inner.xMax, inner.yMin), innerColor);
+        AddVertex(vertexHelper, new Vector2(inner.xMin, inner.yMin), innerColor);
+
+        AddQuad(vertexHelper, 0, 1, 5, 4);
+        AddQuad(vertexHelper, 1, 2, 6, 5);
+        AddQuad(vertexHelper, 2, 3, 7, 6);
+        AddQuad(vertexHelper, 3, 0, 4, 7);
+    }
+
+    private static void AddVertex(VertexHelper vertexHelper, Vector2 position, Color color)
+    {
+        UIVertex vertex = UIVertex.simpleVert;
+        vertex.position = position;
+        vertex.color = color;
+        vertexHelper.AddVert(vertex);
+    }
+
+    private static void AddQuad(VertexHelper vertexHelper, int outerA, int outerB, int innerB, int innerA)
+    {
+        vertexHelper.AddTriangle(outerA, outerB, innerB);
+        vertexHelper.AddTriangle(outerA, innerB, innerA);
+    }
+}
+
+internal sealed class SpiderStunGradientGraphic : MaskableGraphic
+{
+    private static readonly Color VignetteBlack = new Color(0f, 0f, 0.012f, 1f);
+    private float gradientWidth = 150f;
+    private float intensity;
+
+    public float GradientWidth
+    {
+        get => gradientWidth;
+        set
+        {
+            gradientWidth = Mathf.Max(0f, value);
+            SetVerticesDirty();
+        }
+    }
+
+    public void SetIntensity(float value)
+    {
+        value = Mathf.Clamp01(value);
+        if (Mathf.Approximately(intensity, value))
+            return;
+        intensity = value;
+        SetVerticesDirty();
+    }
+
+    protected override void OnPopulateMesh(VertexHelper vertexHelper)
+    {
+        vertexHelper.Clear();
+        if (intensity <= 0f)
+            return;
+
+        Rect outer = rectTransform.rect;
+        float inset = Mathf.Min(gradientWidth, Mathf.Min(outer.width, outer.height) * 0.5f);
+        Rect inner = new Rect(outer.xMin + inset, outer.yMin + inset,
+            Mathf.Max(0f, outer.width - inset * 2f), Mathf.Max(0f, outer.height - inset * 2f));
+        Color outerColor = VignetteBlack;
+        outerColor.a = intensity;
+        Color innerColor = VignetteBlack;
+        innerColor.a = intensity * 0.025f;
 
         AddVertex(vertexHelper, new Vector2(outer.xMin, outer.yMax), outerColor);
         AddVertex(vertexHelper, new Vector2(outer.xMax, outer.yMax), outerColor);

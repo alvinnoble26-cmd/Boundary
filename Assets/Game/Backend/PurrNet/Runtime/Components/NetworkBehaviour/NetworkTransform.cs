@@ -158,6 +158,9 @@ namespace PurrNet
 
         protected override void OnEarlySpawn()
         {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+            if (TryGetComponent<IServerSimulatedTransform>(out _)) _ownerAuth = false;
+#endif
             _trs = transform;
 
             float sendDelta = networkManager.tickModule.tickDelta;
@@ -325,11 +328,18 @@ namespace PurrNet
             if (isServer)
             {
                 int obCount = observers.Count;
+                bool skipOwner = true;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+                // City players send input, and receive position from the server.
+                // Their owner needs the same absolute warp and delta baseline as
+                // other observers when boarding or teleporting across the arena.
+                skipOwner = _ownerAuth || !TryGetComponent<IServerSimulatedTransform>(out _);
+#endif
                 for (var i = 0; i < obCount; i++)
                 {
                     var observer = observers[i];
 
-                    if (owner == observer)
+                    if (skipOwner && owner == observer)
                         continue;
 
                     SendLatestState(observer, _currentData, true);
@@ -383,6 +393,17 @@ namespace PurrNet
         [ServerRpc]
         private void SendLatestStateToServer(NetworkTransformData data, RPCInfo info = default)
         {
+            ApplyInitialOwnerState(data);
+        }
+
+        private void ApplyInitialOwnerState(NetworkTransformData data)
+        {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+            // A city rider's initial/reconnect pose comes from server simulation,
+            // just like subsequent transform deltas and forced position updates.
+            if (!_ownerAuth && TryGetComponent<IServerSimulatedTransform>(out _))
+                return;
+#endif
             _lastReadData = data;
             _currentData = data;
             TeleportToData(data);

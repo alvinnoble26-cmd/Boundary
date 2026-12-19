@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results total="1" passed="1" failed="0" skipped="0" duration="7.7816836" start-time="2026-12-05 23:10:55Z" end-time="2026-12-05 23:11:03Z">
+  <test-case fullname="ColiseumPlayModeTests.TouchFieldReactivations" result="Passed" duration="7.767553" />
+</test-results>

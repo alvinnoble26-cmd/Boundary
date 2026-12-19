@@ -1,0 +1,20 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results total="17" passed="17" failed="0" skipped="0" duration="159.4393723" start-time="2026-12-05 21:51:07Z" end-time="2026-12-05 21:53:47Z">
+  <test-case fullname="ColiseumPlayModeTests.CoachDeployments" result="Passed" duration="18.530830" />
+  <test-case fullname="ColiseumPlayModeTests.CoreSiphonAndTimedFieldCleanup" result="Passed" duration="14.197776" />
+  <test-case fullname="ColiseumPlayModeTests.DomainThresholdAndKnockIn" result="Passed" duration="5.134755" />
+  <test-case fullname="ColiseumPlayModeTests.GlassOrbitAndBeamCarving" result="Passed" duration="5.177939" />
+  <test-case fullname="ColiseumPlayModeTests.JetAndHorizon" result="Passed" duration="7.997929" />
+  <test-case fullname="ColiseumPlayModeTests.LensingAndSnapRedirectOrdnance" result="Passed" duration="4.620405" />
+  <test-case fullname="ColiseumPlayModeTests.MovingCoachComboAndTowerTether" result="Passed" duration="10.284756" />
+  <test-case fullname="ColiseumPlayModeTests.OrbDwarfAndMirage" result="Passed" duration="9.121068" />
+  <test-case fullname="ColiseumPlayModeTests.PassiveIncomeRequiresCombatFinish" result="Passed" duration="7.109549" />
+  <test-case fullname="ColiseumPlayModeTests.PermanentActionsAndIntercept" result="Passed" duration="7.977183" />
+  <test-case fullname="ColiseumPlayModeTests.PhoneTouchAndSafeAreas" result="Passed" duration="16.556263" />
+  <test-case fullname="ColiseumPlayModeTests.ReflectedFlareAndGrapple" result="Passed" duration="7.516498" />
+  <test-case fullname="ColiseumPlayModeTests.SingularityBlocksLaneAndWellsBendShots" result="Passed" duration="4.753973" />
+  <test-case fullname="ColiseumPlayModeTests.SweptLineAndChargedWell" result="Passed" duration="13.460627" />
+  <test-case fullname="ColiseumPlayModeTests.SwordContestAndCrescent" result="Passed" duration="6.111938" />
+  <test-case fullname="ColiseumPlayModeTests.TerritoryAndUniversalKit" result="Passed" duration="9.020131" />
+  <test-case fullname="ColiseumPlayModeTests.WellsLensAndAnchor" result="Passed" duration="11.806968" />
+</test-results>

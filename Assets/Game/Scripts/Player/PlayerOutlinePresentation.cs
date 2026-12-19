@@ -117,6 +117,7 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
         if (renderer == null || renderer is ParticleSystemRenderer || renderer is LineRenderer ||
             renderer is TrailRenderer || renderer.GetComponentInParent<Canvas>() != null ||
             renderer.GetComponentInParent<PlayerOutlineCloneMarker>() != null ||
+            renderer.GetComponentInParent<PlayerHitFlashCloneMarker>() != null ||
             renderer.GetComponentInParent<FirstPersonArmPresentation>() != null)
             return false;
 

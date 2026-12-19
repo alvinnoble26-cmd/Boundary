@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9db8bee937e6d46df8fcdaef2016c4f5, type: 3}
+  m_Name: ColiseumAudio
+  m_EditorClassIdentifier: Assembly-CSharp::ColiseumAudio
+  jetCharge: {fileID: 8300000, guid: b973f4c39dd0a4a88a2cce9fd1c9b81b, type: 3}
+  jetImpact: {fileID: 8300000, guid: a6e5186afe6504653a9bc99e0a7007e0, type: 3}
+  polePlant: {fileID: 8300000, guid: a23cb6071289e46c499daa0502eb1e1f, type: 3}
+  poleSurge: {fileID: 8300000, guid: d685715a2847044fb9e4278282009327, type: 3}
+  dwarfCollapse: {fileID: 8300000, guid: 5942cc544449447c398dcc35596057e3, type: 3}
+  structureShatter: {fileID: 8300000, guid: de8d6fe449950476da3cf24ca6110819, type: 3}
+  debrisScatter: {fileID: 8300000, guid: df44d0865f577445fae092a9c1a0a861, type: 3}
+  debrisImpact: {fileID: 8300000, guid: 9047c865a58a44168ac8d4e25855e743, type: 3}
+  echoActivate: {fileID: 8300000, guid: 793df7b5b42014288a570a0e35de1119, type: 3}
+  echoRecall: {fileID: 8300000, guid: 0c2fea9fe7de243a18ae07949bbe1cc0, type: 3}
+  echoExpire: {fileID: 8300000, guid: bce872a92894f4036a79328171d9baf3, type: 3}
+  wormholeArrival: {fileID: 8300000, guid: 69e4224483ee7449da68c9bc0c947412, type: 3}
+  sliceSwing: {fileID: 8300000, guid: 3535240121e344c1a82f5dfd5125f2ea, type: 3}
+  gravityWellRelease: {fileID: 8300000, guid: 622b5bbf1bcb34d5ba7ad30b680a99b3, type: 3}
+  platformBank: {fileID: 8300000, guid: 482e72721670e4142af99b5eb17befb7, type: 3}
+  dysonScore: {fileID: 8300000, guid: 61ffad9772aa9446ca9b215504108b8e, type: 3}

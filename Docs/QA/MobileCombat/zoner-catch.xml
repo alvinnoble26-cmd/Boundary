@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results total="1" passed="1" failed="0" skipped="0" duration="135.976233" start-time="2026-12-05 22:04:17Z" end-time="2026-12-05 22:06:33Z">
+  <test-case fullname="ColiseumPlayModeTests.MobileZonerRound" result="Passed" duration="135.956426" />
+</test-results>

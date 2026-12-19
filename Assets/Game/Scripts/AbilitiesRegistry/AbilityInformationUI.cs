@@ -11,19 +11,48 @@ public sealed class AbilityInformationUI : MonoBehaviour
 
     private static readonly string[] AbilityDescriptions =
     {
-        "<b>TELEPORT</b>  •  4s cooldown\nAim where you want to go, then activate. After a 0.5s wind-up, you teleport to a valid open destination. A failed destination still uses the cooldown.",
+        "<b>TELEPORT</b>  •  4s cooldown\nAim where you want to go, then activate. After a 0.25s wind-up, you teleport to a valid open destination. A failed destination still uses the cooldown.",
         // Slide is currently disabled and intentionally omitted from the guide.
-        "<b>DASH</b>  •  2.5s cooldown\nUse on the ground or in the air. Dash immediately in your movement/aim direction for a short burst while preserving useful sideways momentum.",
+        "<b>DASH</b>  •  2.5s cooldown\nUse on the ground or in the air. Dash immediately in your movement/aim direction for a 0.5s burst while preserving useful sideways momentum.",
         "<b>BLACK HOLE</b>  •  3.5s cooldown\nThrow a five-second black hole straight along your aim. It damages players immediately on contact and can consume movable arena cubes. Each loadout spawn carries five throws.",
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        "<b>ATTRACT</b>\nRip nearby city panels inward. Debris orbits as a shield for two seconds, then launches toward your aim.",
+#else
         "<b>ATTRACT</b>  •  3s cooldown\nThrow a gravity field along your aim. It pulls players, hazards, and movable objects toward its center; lighter and closer objects move the most.",
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        "<b>REPEL</b>\nBlow out facing panels, capture debris and launch it as a barrage. Reflect nearby Black Hole, Bullseye and Charge shots at double speed.",
+#else
         "<b>REPEL</b>  •  3s cooldown\nSurround yourself with a red repulsion field. It builds up for 0.5s, during which you are immune to all damage, then bursts, pushing players, hazards, and movable objects away from you; lighter and closer objects move the most.",
+#endif
         "<b>GRAPPLE</b>  •  3s cooldown\nAim at a valid surface or movable target within 50m. Surfaces pull you in; movable targets are pulled toward you. Jump to release while keeping your momentum.",
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        "<b>HOLLOW</b>\nAim and release to charge the City Carver. The beam vaporizes a corridor, throws molten rim fragments into stasis and blacks out damaged sectors.",
+#else
         "<b>HOLLOW</b>  •  5s cooldown\nAim and fire a fixed-width 70m void beam after a 0.75s charge. Its 3.24m damage radius lasts 2s and deals continuous damage; the larger magic circles are visual only.",
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        "<b>VOID</b>\nDeal or receive combat damage to charge the violet gauge. Activate a dark Domain that halves cooldowns. During overlapping Domains the first fighter hit loses their Domain and is stunned.",
+#else
         "<b>VOID</b>  •  45s cooldown\nAvailable when your health is higher than your opponent's (always available in Practice). For 15s you become immune and faster while the opponent slows and is pulled strongly toward the domain black hole. Only you see the enemy highlighted with a bright cyan glow.",
+#endif
         "<b>BULLSEYE</b>  •  2s cooldown\nHold to mark your opponent, aim with the crosshair, then release to throw a very fast knife with unlimited reach. Hit the center for 12 damage or the surrounding ring for 7 damage; hits outside the ring deal no damage.",
         "<b>CHARGE</b>  •  7s cooldown\nHold the electrified Frost Sword, aim, then release. A blue magic ball charges for 1s and travels for 2s before exploding in a 15m radius for 5 damage. Two seconds later it destabilizes for a second 7-damage tick. Both players, including the caster, can be damaged.",
-        "<b>SLICE</b>  •  1s cooldown\nHold the black Electricity Sword at a 30-degree angle, aim, then release to sweep a purple-blue 120° slash across a 10m radius. Enemies caught in the forward arc take 7 damage.",
-        "<b>BASE</b>  •  4s cooldown per charge (2 charges)\nSummons a wide platform beneath you, marked by a glowing snowflake circle, that you can stand on or jump off of. It lasts 1s before dissolving. You hold two charges and can use them back-to-back; each one starts its own 4s cooldown the moment it's used."
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        "<b>SLICE</b>\nTap for a melee arc. Opposing swings can clash. Hold for a third of a second, then release a flying crescent that shears buildings and scatters shards.",
+#else
+        "<b>SLICE</b>  •  1s cooldown\nHold the black Electricity Sword at a 30-degree angle, aim, then release to sweep a purple-blue 120° slash across a 10m radius. Enemies caught in the forward arc take 10 damage.",
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        "<b>BASE</b>\nUse one of two charges to spring upward and forward. The three-second air step supports fighters and intercepts shots rising through it.",
+#else
+        "<b>BASE</b>  •  4s cooldown per charge (2 charges)\nSummons a wide platform beneath you, marked by a glowing snowflake circle, that you can stand on or jump off of. It lasts 1s before dissolving. You hold two charges and can use them back-to-back; each one starts its own 4s cooldown the moment it's used.",
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        "<b>SPIDER</b>\nAim and release three strikes. The first two hits lift both fighters. The third drives your opponent downward and fractures the floor."
+#else
+        "<b>SPIDER</b>  •  4s cooldown after 3 strikes\nFour animated black tentacles hover over and behind your shoulders, surrounded by a dark aura for the whole match. Hold the ability to aim with the crosshair, then release: the upper-right and upper-left tentacles strike one at a time for 5 damage and a 1.5s stun. The third release sends both lower tentacles for 10 damage and a 1.5s stun. Each strike reaches up to 13 units. Noticeable black lightning and a dark screen-edge gradient mark the stun. Hitting a wall or floor pushes you away; nearby surfaces give a stronger push."
+#endif
     };
 
     private Button informationButton;
@@ -33,6 +62,19 @@ public sealed class AbilityInformationUI : MonoBehaviour
     {
         EnsureBuilt();
         WireButtons();
+    }
+
+    internal void HideForColiseum()
+    {
+        if (informationButton == null) informationButton = transform.Find(InformationButtonName)?.GetComponent<Button>();
+        if (informationPanel == null)
+        {
+            var existing=GetComponentInParent<Canvas>(true)?.transform.Find(InformationPanelName);
+            if (existing != null) informationPanel=existing.gameObject;
+        }
+        if (informationPanel != null) informationPanel.SetActive(false);
+        if (informationButton != null) informationButton.gameObject.SetActive(false);
+        enabled = false;
     }
 
     private void Update()

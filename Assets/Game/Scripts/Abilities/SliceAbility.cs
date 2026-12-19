@@ -1,16 +1,13 @@
-using System.Collections;
 using PurrNet;
 using UnityEngine;
-using UnityEngine.UI;
 
 public sealed class SliceAbility : MonoBehaviour, IAbility
 {
     public const float CooldownSeconds = 1f;
-    public const float Damage = 7f;
+    public const float Damage = 10f;
     public const float Radius = 10f;
     public const float ArcDegrees = 120f;
-    public const float SwingDuration = 0.2f;
-    public const float ScreenSliceDuration = 0.75f;
+    public const float SwingDuration = 0.1f;
     // Arena masses are deliberately heavy. This is strong enough to visibly
     // displace a nearby cube or black hole without eclipsing Repel Throw.
     public const float HazardRepelForce = 120f;
@@ -30,11 +27,6 @@ public sealed class SliceAbility : MonoBehaviour, IAbility
             return true;
         Vector3 flatForward = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
         return Vector3.Dot(flatForward, offset.normalized) >= Mathf.Cos(ArcDegrees * 0.5f * Mathf.Deg2Rad);
-    }
-
-    public static bool ShouldShowScreenOverlay(bool hit, bool presentationOwnedByCaster)
-    {
-        return hit && presentationOwnedByCaster;
     }
 
     public static float HazardRepelVelocityChange(float distanceInfluence, float rigidbodyMass)
@@ -65,15 +57,11 @@ public sealed class SlicePresentation : MonoBehaviour
         hitClip = hit;
     }
 
-    public void Play(Vector3 origin, Vector3 direction, bool hit, bool showScreenOverlay = true)
+    public void Play(Vector3 origin, Vector3 direction, bool hit)
     {
         if (swingClip != null)
-            SfxManager.PlayWorldClip(swingClip, origin, 0.9f);
+            SfxManager.PlayWorldClip(swingClip, origin, 0.595f);
         SpawnSlash(origin, direction, hit);
-        if (hit && hitClip != null)
-            SfxManager.PlayWorldClip(hitClip, origin, 1f);
-        if (SliceAbility.ShouldShowScreenOverlay(hit, showScreenOverlay))
-            SliceScreenOverlay.Show();
     }
 
     private void SpawnMagicCircle(Vector3 origin)
@@ -132,176 +120,9 @@ public sealed class SlicePresentation : MonoBehaviour
         Vector3 flat = Vector3.ProjectOnPlane(direction, Vector3.up).normalized;
         if (flat.sqrMagnitude < 0.001f) flat = transform.forward;
         Quaternion rotation = Quaternion.LookRotation(flat, Vector3.up);
-        // The imported slash carries an orange color animation that ignores
-        // ParticleSystem tinting. Use the same fixed-color flame ribbon as the
-        // sword so the slash never changes hue or exposes the orange asset.
-        StartCoroutine(AnimateDimensionalTear(origin + Vector3.up, rotation, hit));
-    }
-
-    private IEnumerator AnimateDimensionalTear(Vector3 origin, Quaternion rotation, bool hit)
-    {
-        GameObject root = new GameObject("Slice Dimensional Crescent Tear");
-        root.transform.SetPositionAndRotation(origin, rotation);
-        LineRenderer magentaBorder = CreateArcLine(root.transform, "Magenta Rift Border",
-            0.92f, new Color(1f, 0.02f, 0.72f, 1f), 0, energyTexture);
-        LineRenderer violetBorder = CreateArcLine(root.transform, "Blue-violet Rift Glow",
-            0.70f, new Color(0.34f, 0.08f, 1f, 0.9f), 1, energyTexture);
-        LineRenderer blackCenter = CreateArcLine(root.transform, "Pitch Black Rift Interior",
-            0.50f, new Color(0.002f, 0f, 0.012f, 1f), 0);
-        LineRenderer whiteCore = CreateArcLine(root.transform, "White-hot Rift Edge",
-            0.075f, Color.white, -1, energyTexture);
-        LineRenderer chromaBlue = CreateArcLine(root.transform, "Chromatic Blue Separation",
-            0.055f, new Color(0.05f, 0.45f, 1f, 0.48f), 3, energyTexture);
-        LineRenderer chromaRed = CreateArcLine(root.transform, "Chromatic Red Separation",
-            0.045f, new Color(1f, 0.02f, 0.3f, 0.40f), -3, energyTexture);
-        LineRenderer distortion = distortionMaterial == null ? null : CreateArcLine(root.transform,
-            "Vefects Heat Haze Distortion", 1.15f, new Color(1f, 1f, 1f, 0.22f), 0,
-            null, distortionMaterial);
-        LineRenderer[] lightning = new LineRenderer[5];
-        for (int index = 0; index < lightning.Length; index++)
-            lightning[index] = CreateLightningBranch(root.transform, index, energyTexture);
-        Light flash = root.AddComponent<Light>();
-        flash.type = LightType.Point;
-        flash.color = SlicePurple;
-        flash.range = 12f;
-        flash.intensity = 26f;
-        flash.shadows = LightShadows.None;
-        float started = Time.time;
-        const float collapseDuration = 0.4f;
-        float totalDuration = SliceAbility.SwingDuration + collapseDuration;
-        while (root != null && Time.time - started < totalDuration)
-        {
-            float elapsed = Time.time - started;
-            float progress = Mathf.Clamp01(elapsed / SliceAbility.SwingDuration);
-            float sweep = Mathf.SmoothStep(0f, 1f, progress);
-            float collapse = elapsed <= SliceAbility.SwingDuration ? 0f :
-                Mathf.Clamp01((elapsed - SliceAbility.SwingDuration) / collapseDuration);
-            float alpha = 1f - Mathf.SmoothStep(0f, 1f, collapse);
-            SetLineAlpha(magentaBorder, alpha);
-            SetLineAlpha(violetBorder, alpha * 0.9f);
-            SetLineAlpha(blackCenter, alpha);
-            SetLineAlpha(whiteCore, alpha);
-            SetLineAlpha(chromaBlue, alpha * 0.48f);
-            SetLineAlpha(chromaRed, alpha * 0.40f);
-            if (distortion != null) SetLineAlpha(distortion, alpha * 0.20f);
-            for (int index = 0; index < lightning.Length; index++)
-            {
-                SetLineAlpha(lightning[index], alpha * (0.45f + 0.45f *
-                    Mathf.Abs(Mathf.Sin(Time.time * 24f + index))));
-                AnimateLightningBranch(lightning[index], index, Time.time);
-            }
-            float openScale = Mathf.Lerp(0.72f, 1.55f, progress);
-            root.transform.localScale = new Vector3(openScale,
-                openScale * Mathf.Lerp(1f, 0.02f, Mathf.SmoothStep(0f, 1f, collapse)), openScale);
-            // Preserve the player's captured facing rotation. The earlier code
-            // replaced it, causing every slash to use a world-axis direction.
-            root.transform.rotation = rotation *
-                Quaternion.Euler(0f, Mathf.Lerp(-52f, 52f, sweep), 0f);
-            flash.intensity = 26f * alpha * (1f - collapse);
-            yield return null;
-        }
-        if (hit)
-            StartCoroutine(AnimateImpactVortex(origin + rotation * Vector3.forward * 2.8f, rotation));
-        if (root != null) Object.Destroy(root);
-    }
-
-    private static LineRenderer CreateArcLine(Transform parent, string name, float width, Color color,
-        int ribbonIndex = 0, Texture texture = null, Material overrideMaterial = null)
-    {
-        GameObject lineObject = new GameObject(name);
-        lineObject.transform.SetParent(parent, false);
-        LineRenderer line = lineObject.AddComponent<LineRenderer>();
-        line.useWorldSpace = false;
-        line.positionCount = 48;
-        line.widthMultiplier = width;
-        line.widthCurve = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(0.12f, 0.65f),
-            new Keyframe(0.5f, 1f), new Keyframe(0.88f, 0.65f), new Keyframe(1f, 0f));
-        line.numCapVertices = 16;
-        line.numCornerVertices = 14;
-        line.sharedMaterial = AbilityRuntimeMaterialOwner.Track(lineObject, overrideMaterial == null
-            ? CreateSmoothLineMaterial(texture)
-            : new Material(overrideMaterial));
-        line.startColor = line.endColor = color;
-        for (int index = 0; index < line.positionCount; index++)
-        {
-            float t = index / (line.positionCount - 1f);
-            float angle = Mathf.Lerp(-60f, 60f, t) * Mathf.Deg2Rad;
-            // Callers now provide offsets centered around zero. The previous
-            // fixed -7 bias belonged to the old fifteen-ribbon flame and
-            // displaced the dimensional tear away from the actual swing.
-            float layer = ribbonIndex;
-            float flameWave = Mathf.Sin(t * Mathf.PI * (2.5f + Mathf.Abs(ribbonIndex) * 0.13f) +
-                ribbonIndex) * 0.10f;
-            line.SetPosition(index, new Vector3(
-                Mathf.Sin(angle) * SliceAbility.Radius + layer * 0.06f,
-                Mathf.Sin(t * Mathf.PI) * (0.9f + ribbonIndex * 0.08f) + flameWave + layer * 0.10f,
-                Mathf.Cos(angle) * SliceAbility.Radius + layer * 0.18f));
-        }
-        return line;
-    }
-
-    private static Material CreateSmoothLineMaterial(Texture texture)
-    {
-        Material material = new Material(Shader.Find("Sprites/Default"));
-        if (texture != null) material.mainTexture = texture;
-        if (material.HasProperty("_ZTest"))
-            material.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);
-        material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Overlay;
-        return material;
-    }
-
-    private static void SetLineAlpha(LineRenderer line, float alpha)
-    {
-        Color start = line.startColor;
-        start.a = alpha;
-        line.startColor = line.endColor = start;
-    }
-
-    private static LineRenderer CreateLightningBranch(Transform parent, int branch, Texture texture)
-    {
-        LineRenderer line = CreateArcLine(parent, "Blue-violet Rift Lightning " + branch,
-            0.035f, new Color(0.30f, 0.55f, 1f, 0.8f), branch - 2, texture);
-        line.positionCount = 9;
-        return line;
-    }
-
-    private static void AnimateLightningBranch(LineRenderer line, int branch, float time)
-    {
-        float anchor = 0.18f + branch * 0.15f;
-        for (int point = 0; point < line.positionCount; point++)
-        {
-            float t = point / (line.positionCount - 1f);
-            float arcT = Mathf.Clamp01(anchor + (t - 0.5f) * 0.18f);
-            float angle = Mathf.Lerp(-60f, 60f, arcT) * Mathf.Deg2Rad;
-            float fork = Mathf.Sin(point * 8.71f + branch * 4.3f + Mathf.Floor(time * 22f)) * 0.11f;
-            line.SetPosition(point, new Vector3(Mathf.Sin(angle) * SliceAbility.Radius + fork,
-                Mathf.Sin(arcT * Mathf.PI) * 1.15f + (t - 0.5f) * (0.5f + branch * 0.08f),
-                Mathf.Cos(angle) * SliceAbility.Radius + fork * 0.5f));
-        }
-    }
-
-    private IEnumerator AnimateImpactVortex(Vector3 origin, Quaternion rotation)
-    {
-        GameObject vortex = new GameObject("Slice Impact Pull And Burst");
-        vortex.transform.SetPositionAndRotation(origin, rotation);
-        const int strandCount = 12;
-        LineRenderer[] strands = new LineRenderer[strandCount];
-        for (int index = 0; index < strandCount; index++)
-            strands[index] = CreateArcLine(vortex.transform, "Impact Energy Strand " + index,
-                0.055f, index % 3 == 0 ? Color.white : SlicePurple, index - 6, energyTexture);
-        float started = Time.time;
-        const float duration = 0.32f;
-        while (vortex != null && Time.time - started < duration)
-        {
-            float progress = (Time.time - started) / duration;
-            float pullThenBurst = progress < 0.42f ? Mathf.Lerp(1.4f, 0.18f, progress / 0.42f) :
-                Mathf.Lerp(0.18f, 2.2f, (progress - 0.42f) / 0.58f);
-            vortex.transform.localScale = Vector3.one * pullThenBurst;
-            float alpha = 1f - Mathf.SmoothStep(0.58f, 1f, progress);
-            foreach (LineRenderer strand in strands) SetLineAlpha(strand, alpha);
-            yield return null;
-        }
-        if (vortex != null) Object.Destroy(vortex);
+        // Mesh sword swipe: arc traced by the sword tip, filled as a mesh,
+        // tail faded, slash texture panned along it. Hit and miss differ.
+        SliceSwipeArc.Spawn(origin + Vector3.up, rotation, hit, energyTexture);
     }
 
     public static void TintParticles(GameObject root, Color purple, Color blue,
@@ -674,16 +495,25 @@ public sealed class SliceAirFracture : MonoBehaviour
     private static Material sharedDimensionMaterial;
     private static readonly Color Magenta = new Color(1f, 0.025f, 0.72f, 1f);
     private static readonly Color Violet = new Color(0.24f, 0.16f, 1f, 1f);
+    private static readonly Color ImpactInk = new Color(0.008f, 0.006f, 0.012f, 1f);
+    private static readonly Color ImpactRed = new Color(1f, 0.10f, 0.035f, 1f);
     private LineRenderer border;
     private LineRenderer center;
     private LineRenderer highlight;
     private LineRenderer[] branches;
     private float spawnedAt;
+    private float visibleSeconds = FullyVisibleSeconds;
+    private float fadeSeconds = FadeSeconds;
+    private float lifetimeSeconds = LifetimeSeconds;
 
     public static void ConfigureShader(Shader shader)
     {
         configuredFractureShader = shader;
     }
+
+    public static Shader InversionShader => configuredFractureShader != null
+        ? configuredFractureShader
+        : Shader.Find("Boundary/Slice Dimension Inversion");
 
     public static float RemainingLifetime(float elapsed)
     {
@@ -693,23 +523,44 @@ public sealed class SliceAirFracture : MonoBehaviour
     public static void Create(Vector3 start, Vector3 end, Texture texture, int seed,
         float elapsed = 0f)
     {
+        CreateInternal(start, end, texture, seed, elapsed, false);
+    }
+
+    public static void CreateImpact(Vector3 start, Vector3 end, Texture texture, int seed)
+    {
+        if (Application.isBatchMode)
+            return;
+        CreateInternal(start, end, texture, seed, 0f, true);
+    }
+
+    private static void CreateInternal(Vector3 start, Vector3 end, Texture texture, int seed,
+        float elapsed, bool impactFrame)
+    {
         if ((end - start).sqrMagnitude < 0.0001f) return;
-        GameObject root = new GameObject("Suspended Three-Second Inverted Dimension Fracture");
+        GameObject root = new GameObject(impactFrame
+            ? "Slice Negative Impact Frame"
+            : "Suspended Three-Second Inverted Dimension Fracture");
         // These coordinates are captured in arena/world space and the root is
         // deliberately never parented to the camera, player, hand, or sword.
         root.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
         root.transform.localScale = Vector3.one;
         SliceAirFracture fracture = root.AddComponent<SliceAirFracture>();
-        fracture.Build(start, end, texture, seed, elapsed);
+        fracture.Build(start, end, texture, seed, elapsed, impactFrame);
     }
 
-    private void Build(Vector3 start, Vector3 end, Texture texture, int seed, float elapsed)
+    private void Build(Vector3 start, Vector3 end, Texture texture, int seed, float elapsed,
+        bool impactFrame)
     {
-        spawnedAt = Time.time - (LifetimeSeconds - RemainingLifetime(elapsed));
-        border = CreateWorldLine("Purple-magenta Fracture Rim", 0.24f, Magenta, texture);
-        center = CreateWorldLine("Inverted Dimensional Interior", 0.17f,
+        visibleSeconds = impactFrame ? 0.015f : FullyVisibleSeconds;
+        fadeSeconds = impactFrame ? 0.13f : FadeSeconds;
+        lifetimeSeconds = visibleSeconds + fadeSeconds;
+        spawnedAt = Time.time - Mathf.Clamp(elapsed, 0f, lifetimeSeconds);
+        border = CreateWorldLine(impactFrame ? "Black Ink Impact Cut" : "Purple-magenta Fracture Rim",
+            impactFrame ? 0.30f : 0.24f, impactFrame ? ImpactInk : Magenta, texture);
+        center = CreateWorldLine("Inverted Dimensional Interior", impactFrame ? 0.28f : 0.17f,
             Color.white, null, true);
-        highlight = CreateWorldLine("White-hot Fracture Highlight", 0.026f, Color.white, texture);
+        highlight = CreateWorldLine("White-hot Fracture Highlight", impactFrame ? 0.05f : 0.026f,
+            Color.white, texture);
         Vector3 direction = (end - start).normalized;
         Vector3 side = Vector3.Cross(direction, Vector3.up).normalized;
         if (side.sqrMagnitude < 0.001f) side = Vector3.Cross(direction, Vector3.forward).normalized;
@@ -733,7 +584,9 @@ public sealed class SliceAirFracture : MonoBehaviour
         branches = new LineRenderer[3];
         for (int branchIndex = 0; branchIndex < branches.Length; branchIndex++)
         {
-            Color color = branchIndex == 0 ? Violet : Magenta;
+            Color color = impactFrame
+                ? (branchIndex == 0 ? ImpactRed : ImpactInk)
+                : (branchIndex == 0 ? Violet : Magenta);
             branches[branchIndex] = CreateWorldLine("Branching Air Crack " + branchIndex,
                 0.036f, color, texture);
             branches[branchIndex].positionCount = 4;
@@ -772,9 +625,15 @@ public sealed class SliceAirFracture : MonoBehaviour
 
     private void Update()
     {
+        if (HitStopDriver.IsFrozen)
+        {
+            spawnedAt += Time.deltaTime;
+            return;
+        }
+
         float age = Time.time - spawnedAt;
-        float fade = 1f - Mathf.SmoothStep(FullyVisibleSeconds, LifetimeSeconds, age);
-        float pulse = age < FullyVisibleSeconds
+        float fade = 1f - Mathf.SmoothStep(visibleSeconds, lifetimeSeconds, age);
+        float pulse = age < visibleSeconds
             ? 1f
             : 0.86f + Mathf.Abs(Mathf.Sin(Time.time * 11f)) * 0.14f;
         SetAlpha(border, fade * pulse);
@@ -782,11 +641,11 @@ public sealed class SliceAirFracture : MonoBehaviour
         SetAlpha(highlight, fade * pulse);
         for (int index = 0; index < branches.Length; index++)
         {
-            float branchPulse = age < FullyVisibleSeconds ? 1f :
+            float branchPulse = age < visibleSeconds ? 1f :
                 0.55f + 0.45f * Mathf.Abs(Mathf.Sin(Time.time * 17f + index * 1.8f));
             SetAlpha(branches[index], fade * branchPulse);
         }
-        if (age >= LifetimeSeconds)
+        if (age >= lifetimeSeconds)
             Destroy(gameObject);
     }
 
@@ -841,46 +700,122 @@ public sealed class SliceAirFracture : MonoBehaviour
     }
 }
 
-public sealed class SliceScreenOverlay : MonoBehaviour
+/// <summary>
+/// A short manga impact plate behind the actor cutout. Rendered by the owner's
+/// actual gameplay camera; HUD canvases stay above it and receive no changes.
+/// </summary>
+public sealed class SliceImpactInversionFlash : MonoBehaviour
 {
-    public static void Show()
+    public const float SilhouetteSeconds = 0.05f;
+    public const float InvertedSeconds = 0.05f;
+    public const float Duration = 0.2f;
+    private static readonly int ImpactAgeId = Shader.PropertyToID("_ImpactAge");
+    private MaterialPropertyBlock properties;
+    private MeshRenderer targetRenderer;
+    private Mesh mesh;
+    private Material material;
+    private Camera view;
+    private float startedAt;
+
+    public static bool IsInvertedPhase(float age)
     {
-        Canvas canvas = new GameObject("Slice Screen Split Canvas").AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 32760;
-        canvas.gameObject.AddComponent<CanvasScaler>();
-        SliceScreenOverlay overlay = canvas.gameObject.AddComponent<SliceScreenOverlay>();
-        overlay.StartCoroutine(overlay.Animate(canvas.transform));
+        return age >= SilhouetteSeconds && age < SilhouetteSeconds + InvertedSeconds;
     }
 
-    private IEnumerator Animate(Transform parent)
+    public static SliceImpactInversionFlash Show(Camera targetCamera, Vector2 focus, int seed)
     {
-        Image top = CreateHalf(parent, "Black Screen Upper Slice", true);
-        Image bottom = CreateHalf(parent, "Black Screen Lower Slice", false);
-        float started = Time.unscaledTime;
-        while (Time.unscaledTime - started < SliceAbility.ScreenSliceDuration)
+        if (Application.isBatchMode || targetCamera == null || !targetCamera.isActiveAndEnabled ||
+            !SettingsMenu.ScreenFlashesEnabled)
+            return null;
+
+        Shader shader = SliceAirFracture.InversionShader;
+        if (shader == null)
+            return null;
+
+        GameObject flashObject = new GameObject("Slice Manga Impact Frame",
+            typeof(MeshFilter), typeof(MeshRenderer), typeof(SliceImpactInversionFlash));
+        flashObject.layer = targetCamera.gameObject.layer;
+        flashObject.transform.SetParent(targetCamera.transform, false);
+        float depth = targetCamera.nearClipPlane + 0.08f;
+        flashObject.transform.localPosition = Vector3.forward * depth;
+        flashObject.transform.localRotation = Quaternion.identity;
+        flashObject.transform.localScale = Vector3.one;
+
+        Mesh mesh = new Mesh { name = "Slice Impact Screen Quad" };
+        mesh.vertices = new[]
         {
-            float progress = (Time.unscaledTime - started) / SliceAbility.ScreenSliceDuration;
-            float split = Mathf.SmoothStep(0f, 1f, progress);
-            top.rectTransform.anchoredPosition = new Vector2(-split * Screen.width, split * 80f);
-            bottom.rectTransform.anchoredPosition = new Vector2(split * Screen.width, -split * 80f);
-            yield return null;
-        }
-        Destroy(gameObject);
+            new Vector3(-1f, -1f, 0f), new Vector3(-1f, 1f, 0f),
+            new Vector3(1f, 1f, 0f), new Vector3(1f, -1f, 0f)
+        };
+        mesh.uv = new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
+        mesh.colors = new[] { Color.white, Color.white, Color.white, Color.white };
+        mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+        mesh.RecalculateBounds();
+
+        Material material = new Material(shader) { name = "Slice Manga Impact Material" };
+        material.SetFloat("_FullFrame", 1f);
+        material.SetFloat("_Distortion", 0f);
+        material.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);
+        material.SetVector("_ImpactFocus", new Vector4(focus.x, focus.y, 0f, 0f));
+        material.SetFloat("_ImpactSeed", (seed & 1023) * 0.017f);
+        material.SetVector("_ImpactStages", new Vector4(SilhouetteSeconds,
+            SilhouetteSeconds + InvertedSeconds, 0.16f, Duration));
+        // Actor flash clones draw at Transparent+10, above this background.
+        material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent + 5;
+        flashObject.GetComponent<MeshFilter>().sharedMesh = mesh;
+        MeshRenderer renderer = flashObject.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = material;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+
+        SliceImpactInversionFlash flash = flashObject.GetComponent<SliceImpactInversionFlash>();
+        flash.targetRenderer = renderer;
+        flash.mesh = mesh;
+        flash.material = material;
+        flash.view = targetCamera;
+        flash.startedAt = Time.unscaledTime;
+        flash.ApplyFrame(0f);
+        return flash;
     }
 
-    private static Image CreateHalf(Transform parent, string name, bool upper)
+    // Also used by the focused rendering regression test to inspect each plate.
+    public void ApplyFrame(float age)
     {
-        GameObject half = new GameObject(name, typeof(RectTransform), typeof(Image));
-        half.transform.SetParent(parent, false);
-        Image image = half.GetComponent<Image>();
-        image.color = Color.black;
-        image.raycastTarget = false;
-        RectTransform rect = image.rectTransform;
-        rect.anchorMin = new Vector2(0f, upper ? 0.5f : 0f);
-        rect.anchorMax = new Vector2(1f, upper ? 1f : 0.5f);
-        rect.offsetMin = rect.offsetMax = Vector2.zero;
-        rect.localRotation = Quaternion.Euler(0f, 0f, -7f);
-        return image;
+        if (view == null || targetRenderer == null)
+            return;
+        if (properties == null)
+            properties = new MaterialPropertyBlock();
+        float depth = view.nearClipPlane + 0.08f;
+        float halfHeight = depth * Mathf.Tan(view.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.05f;
+        transform.localPosition = Vector3.forward * depth;
+        transform.localScale = new Vector3(halfHeight * view.aspect, halfHeight, 1f);
+        properties.SetFloat(ImpactAgeId, Mathf.Max(0f, age));
+        properties.SetFloat("_ImpactAspect", view.aspect);
+        targetRenderer.SetPropertyBlock(properties);
+    }
+
+    private void LateUpdate()
+    {
+        float age = Time.unscaledTime - startedAt;
+        if (age >= Duration)
+        {
+            Destroy(gameObject);
+            return;
+        }
+        ApplyFrame(age);
+    }
+
+    private void OnDestroy()
+    {
+        if (Application.isPlaying)
+        {
+            if (mesh != null) Destroy(mesh);
+            if (material != null) Destroy(material);
+        }
+        else
+        {
+            if (mesh != null) DestroyImmediate(mesh);
+            if (material != null) DestroyImmediate(material);
+        }
     }
 }

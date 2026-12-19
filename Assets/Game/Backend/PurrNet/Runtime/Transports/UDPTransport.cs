@@ -79,6 +79,20 @@ namespace PurrNet.Transports
 
         public override ITransport transport => this;
 
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
+        // The headless two-player smoke test must never listen on LAN interfaces.
+        public bool localValidationOnly { private get; set; }
+#endif
+
+        private bool BindSocket(NetManager peer, int port)
+        {
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
+            if (localValidationOnly)
+                return peer.StartInManualMode(System.Net.IPAddress.Loopback, System.Net.IPAddress.IPv6Loopback, port);
+#endif
+            return peer.StartInManualMode(port);
+        }
+
         private void Awake()
         {
             NetDebug.Logger = this;
@@ -295,7 +309,7 @@ namespace PurrNet.Transports
 
             TriggerConnectionStateEvent(false);
 
-            _client.StartInManualMode(0);
+            BindSocket(_client, 0);
             _client.Connect(ip, port, "PurrNet");
             TriggerConnectionStateEvent(false);
         }
@@ -324,7 +338,7 @@ namespace PurrNet.Transports
                 listenerState = ConnectionState.Connecting;
                 TriggerConnectionStateEvent(true);
 
-                if (_server.StartInManualMode(port))
+                if (BindSocket(_server, port))
                 {
                     listenerState = ConnectionState.Connected;
                     TriggerConnectionStateEvent(true);

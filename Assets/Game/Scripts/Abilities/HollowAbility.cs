@@ -8,7 +8,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
     public const float ChargeDuration = 0.75f;
     public const float AimLockGraceSeconds = 0.2f;
     public const float BlastDuration = 2f;
-    public const float DamagePerSecond = 20f;
+    public const float DamagePerSecond = 40f;
     public const float MaximumRange = 70f;
     public const float BlastRadius = 3.24f;
     public const float MagicCircleRadiusMultiplier = 1.6f;
@@ -21,6 +21,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
     private const float VisualPortalRadius = 2.35f;
     private const float VisualPortalSpacing = 12f;
     private const float VisualBeamWidth = BlastRadius * 2f;
+    private const float FirstPersonBeamClearance = 6f;
 
     private static readonly Color Purple = new Color(0.7f, 0.08f, 1.8f, 0.9f);
     private static readonly Color BrightPurple = new Color(1.6f, 0.55f, 3f, 1f);
@@ -89,14 +90,14 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         return BlastRadius;
     }
 
-    public void BeginPresentation(Vector3 direction, bool showCrispBlastEffect, float elapsed = 0f)
+    public void BeginPresentation(Vector3 direction, bool showCrispBlastEffect, float elapsed = 0f, bool localCaster = false)
     {
         if (Application.isBatchMode)
             return;
         presentationDirection = ResolveAimDirection(direction, transform.forward);
         StopPresentation();
         presentation = StartCoroutine(PlayPresentation(presentationDirection,
-            showCrispBlastEffect, Mathf.Max(0f, elapsed)));
+            showCrispBlastEffect, Mathf.Max(0f, elapsed), BoundarySkyline.Enabled && localCaster));
     }
 
     private Vector3 presentationDirection;
@@ -123,7 +124,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         StopPresentation();
     }
 
-    private IEnumerator PlayPresentation(Vector3 direction, bool showCrispBlastEffect, float elapsedAtStart)
+    private IEnumerator PlayPresentation(Vector3 direction, bool showCrispBlastEffect, float elapsedAtStart, bool firstPerson)
     {
         AcquireWorldGlow();
         if (direction.sqrMagnitude < 0.0001f)
@@ -183,18 +184,26 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         Vector3 origin = GetBlastOrigin(transform.position, direction);
         SpawnCasterMagicCircle(root.transform);
         PlayClip(blastClip, origin, 0.85f);
-        if (showCrispBlastEffect)
+        bool liveBlast = elapsedAtStart <= ChargeDuration + AimLockGraceSeconds * 0.5f;
+        if (liveBlast)
+            PlayBlastStartJuice(origin, direction, firstPerson);
+        BeginBeamContactTracking();
+        if (showCrispBlastEffect && !firstPerson)
             SpawnCrispBurst(root.transform, origin, direction);
         charge.gameObject.SetActive(false);
         particles.Stop(true, ParticleSystemStopBehavior.StopEmitting);
         sparks.Stop(true, ParticleSystemStopBehavior.StopEmitting);
 
-        Transform[] shockwaves = CreateShockwaves(root.transform, origin, direction, brightMaterial, blackMaterial);
-        LineRenderer[] radialStreaks = CreateRadialStreaks(root.transform, origin, direction, brightMaterial);
+        Transform[] shockwaves = firstPerson ? System.Array.Empty<Transform>() : CreateShockwaves(root.transform, origin, direction, brightMaterial, blackMaterial);
+        LineRenderer[] radialStreaks = firstPerson ? System.Array.Empty<LineRenderer>() : CreateRadialStreaks(root.transform, origin, direction, brightMaterial);
         LineRenderer[] lightningArcs = CreateLightningArcs(root.transform, brightMaterial);
-        ParticleSystem blastSparks = CreateSparkParticles(root.transform, brightMaterial,
-            "Hollow Blast Sparks", VisualPortalRadius, false);
-        blastSparks.transform.position = origin;
+        if (!firstPerson)
+        {
+            ParticleSystem blastSparks = CreateSparkParticles(root.transform, brightMaterial,
+                "Hollow Blast Sparks", VisualPortalRadius, false);
+            blastSparks.transform.position = origin;
+        }
+        ImpactJuice.RegisterForHitStop(root);
         ParticleSystem endpointGlow = CreateCoreGlow(root.transform, softWhiteMaterial);
         endpointGlow.name = "Hollow Moving Endpoint Glow";
         endpointGlow.transform.localScale = Vector3.one * 2.2f;
@@ -205,26 +214,51 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         LineRenderer innerBeam = CreateBeam(root.transform, "Bright Purple Blast", brightMaterial, VisualBeamWidth * 0.52f);
         LineRenderer coreBeam = CreateBeam(root.transform, "White Hot Hollow Core", hotWhiteMaterial, VisualBeamWidth * 0.14f);
         LineRenderer[] beams = { outerBeam, innerBeam, coreBeam };
+        if (firstPerson)
+            foreach (LineRenderer beam in beams) beam.startWidth *= 0.05f;
         Transform[] circles = CreateBlastCircles(root.transform, origin, direction, blackMaterial, brightMaterial);
         Transform[] groundRipples = CreateGroundRipples(root.transform, transform.position, brightMaterial);
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        var trajectory = new Vector3[6];
+        var cosmic = ColiseumMap.Selected ? GetComponent<PlayerAbilities>() : null;
+#endif
         float blastStartedAt = Time.time - Mathf.Max(0f, elapsedAtStart - ChargeDuration);
         while (Time.time - blastStartedAt < BlastDuration)
         {
             float t = Mathf.Clamp01((Time.time - blastStartedAt) / BlastDuration);
             float visibleLength = Mathf.Lerp(MaximumRange * 0.12f, MaximumRange,
                 Mathf.SmoothStep(0f, 1f, Mathf.Min(1f, t * 7f)));
-            UpdateBeamPositions(beams, origin, direction, visibleLength, t);
+            // Only the owner's render ribbon starts downrange. Its endpoint,
+            // contact queries and fracture volume keep the original muzzle.
+            float inset = firstPerson ? FirstPersonBeamClearance : 0f;
+            Vector3 ribbonStart = origin + direction * inset;
+            if (!ColiseumMap.Selected)
+                UpdateBeamPositions(beams, ribbonStart, direction, visibleLength - inset, t);
             float fade = 1f - t;
             outerBeam.startColor = outerBeam.endColor = WithAlpha(Purple, fade * 0.32f);
             innerBeam.startColor = innerBeam.endColor = WithAlpha(BrightPurple, fade * 0.82f);
             coreBeam.startColor = coreBeam.endColor = WithAlpha(Color.white, fade);
             Vector3 endpoint = origin + direction * visibleLength;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            if (cosmic != null)
+            {
+                int count = cosmic.FlareVisualPath(origin,direction,visibleLength,trajectory);
+                trajectory[0] += direction * Mathf.Min(inset,Vector3.Distance(trajectory[0],trajectory[1]));
+                foreach (var beam in beams)
+                {
+                    beam.positionCount = count;
+                    for (int i=0;i<count;i++) beam.SetPosition(i,trajectory[i]);
+                }
+                endpoint = trajectory[count-1];
+            }
+#endif
             endpointGlow.transform.position = endpoint;
             endpointGlow.transform.localScale = Vector3.one * (1.4f + Mathf.Sin(Time.time * 24f) * 0.2f);
             blastLight.transform.position = endpoint;
             blastLight.intensity = Mathf.Lerp(18f, 0f, t) + Mathf.Sin(Time.time * 28f) * fade * 2f;
-            UpdateLightningArcs(lightningArcs, origin, direction, visibleLength, t, fade);
+            UpdateLightningArcs(lightningArcs, ribbonStart, direction, visibleLength - inset, t, fade);
+            UpdateBeamContacts(origin, direction, visibleLength);
             for (int index = 0; index < shockwaves.Length; index++)
             {
                 float waveT = Mathf.Repeat(t * 2.4f + index * 0.34f, 1f);
@@ -258,11 +292,95 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
             yield return null;
         }
 
+        PlayBeamAftermath();
         Destroy(root);
         CleanupPresentationResources();
         ReleaseWorldGlow();
         presentationRoot = null;
         presentation = null;
+    }
+
+    // ------------------------------------------------------------------ impact juice
+
+    private const float ContactSparkInterval = 0.09f;
+    private readonly List<BoundaryPlayerState> beamTargets = new List<BoundaryPlayerState>(2);
+    private readonly List<BoundaryPlayerState> beamHitTargets = new List<BoundaryPlayerState>(2);
+    private float nextContactSparkAt;
+
+    /// <summary>A stronger "boom" on the first frame of the beam plus a tiny freeze.</summary>
+    private void PlayBlastStartJuice(Vector3 origin, Vector3 direction, bool firstPerson)
+    {
+        ImpactJuice.HitStop(0.04f);
+        if (!firstPerson)
+        {
+            ImpactJuice.Burst(origin, BrightPurple, BlastRadius * 1.6f, 0.32f, 40f);
+            ImpactJuice.Sparks(origin, direction, BrightPurple, new Color(2.6f, 2.2f, 2.8f, 1f), 50, 34f, 50f,
+                0.12f, 0.35f);
+        }
+        AbilitySfx.PlayWorldAccent(AbilityId.Hollow, true, origin, 0.7f, 0.75f);
+    }
+
+    private void BeginBeamContactTracking()
+    {
+        beamTargets.Clear();
+        beamHitTargets.Clear();
+        nextContactSparkAt = 0f;
+        if (!ImpactJuice.Enabled)
+            return;
+        BoundaryPlayerState[] players = FindObjectsByType<BoundaryPlayerState>(FindObjectsSortMode.None);
+        for (int index = 0; index < players.Length; index++)
+        {
+            if (players[index] != null && players[index].transform.root != transform.root)
+                beamTargets.Add(players[index]);
+        }
+    }
+
+    /// <summary>
+    /// Presentation only: sparks burst off the beam's edge where it is
+    /// touching an opponent. Damage stays server-side; the white flash and
+    /// flinch come from the replicated health drop.
+    /// </summary>
+    private void UpdateBeamContacts(Vector3 origin, Vector3 direction, float visibleLength)
+    {
+        if (beamTargets.Count == 0 || Time.time < nextContactSparkAt)
+            return;
+        nextContactSparkAt = Time.time + ContactSparkInterval;
+
+        for (int index = 0; index < beamTargets.Count; index++)
+        {
+            BoundaryPlayerState target = beamTargets[index];
+            if (target == null)
+                continue;
+            Vector3 center = target.transform.position + Vector3.up *
+                PlayerMovement.ScaleDistance(TargetCenterHeight);
+            float along = Vector3.Dot(center - origin, direction.normalized);
+            if (along > visibleLength || !IsPointInsideBlast(center, origin, direction))
+                continue;
+
+            if (!beamHitTargets.Contains(target))
+                beamHitTargets.Add(target);
+            Vector3 axisPoint = origin + direction.normalized * along;
+            Vector3 outward = center - axisPoint;
+            if (outward.sqrMagnitude < 0.0001f)
+                outward = Vector3.up;
+            Vector3 edgePoint = axisPoint + outward.normalized * Mathf.Min(BlastRadius, outward.magnitude + 0.4f);
+            ImpactJuice.Sparks(edgePoint, outward + direction * 0.6f, BrightPurple,
+                new Color(2.4f, 2.1f, 2.6f, 1f), 14, 16f, 60f, 0.08f, 0.28f);
+        }
+    }
+
+    /// <summary>Embers and a fading violet glow linger on anyone the beam touched.</summary>
+    private void PlayBeamAftermath()
+    {
+        for (int index = 0; index < beamHitTargets.Count; index++)
+        {
+            BoundaryPlayerState target = beamHitTargets[index];
+            if (target != null)
+                ImpactJuice.Aftermath(target.transform, new Color(1.8f, 0.45f, 2.8f, 1f),
+                    new Color(2.6f, 1.6f, 2.8f, 1f), 3f, false);
+        }
+        beamHitTargets.Clear();
+        beamTargets.Clear();
     }
 
     private T TrackPresentationResource<T>(T resource) where T : Object
@@ -283,7 +401,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         presentationResources.Clear();
     }
 
-    private void StopPresentation()
+    internal void StopPresentation()
     {
         if (presentation != null)
             StopCoroutine(presentation);

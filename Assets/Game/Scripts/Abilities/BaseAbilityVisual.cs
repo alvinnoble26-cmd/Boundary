@@ -33,6 +33,7 @@ public sealed class BaseAbilityVisual : MonoBehaviour
     private float startTime;
     private float[] sparklePhase;
     private bool dissolveTriggered;
+    private ParticleSystem edgeSparkles;
     private readonly List<LineRenderer> armBranches = new List<LineRenderer>();
 
     /// <summary>Convenience one-liner: spawns, configures and starts the effect at a world position.</summary>
@@ -72,8 +73,74 @@ public sealed class BaseAbilityVisual : MonoBehaviour
 
         startTime = Time.time;
         if (playCastSound)
+        {
             SfxManager.PlayBaseCast(transform.position);
+            PlayCastBurst();
+        }
+        CreateEdgeSparkles();
         StartCoroutine(Lifecycle());
+    }
+
+    /// <summary>Seconds before the end of the platform's life that the dissolve begins.</summary>
+    public static float DissolveSeconds(float lifetime)
+    {
+        return Mathf.Min(FadeOutTime, Mathf.Max(0.05f, lifetime) * 0.4f);
+    }
+
+    private void PlayCastBurst()
+    {
+        ImpactJuice.GroundBurst(transform.position + Vector3.up * 0.03f, Vector3.up,
+            new Color(1.2f, 2f, 3f, 1f), radius * 1.15f, 0.32f, 16f);
+        ImpactJuice.Sparks(transform.position + Vector3.up * 0.1f, Vector3.up,
+            new Color(1.6f, 2.4f, 3f, 1f), new Color(2.6f, 2.8f, 3f, 1f), 26, 7f, 120f, 0.07f, 0.4f);
+    }
+
+    private void PlayDissolveBurst()
+    {
+        ImpactJuice.GroundBurst(transform.position + Vector3.up * 0.04f, Vector3.up,
+            new Color(0.9f, 1.6f, 2.6f, 1f), radius * 0.85f, 0.26f, 8f);
+        ImpactJuice.Sparks(transform.position + Vector3.up * 0.12f, Vector3.up,
+            new Color(1.4f, 2.2f, 3f, 1f), new Color(2.4f, 2.6f, 3f, 1f), 22, 5f, 179f, 0.06f, 0.45f);
+    }
+
+    /// <summary>Small ice glints rising off the platform's rim for its whole life.</summary>
+    private void CreateEdgeSparkles()
+    {
+        if (Application.isBatchMode)
+            return;
+        GameObject host = new GameObject("Base Edge Sparkles", typeof(ParticleSystem));
+        host.transform.SetParent(transform, false);
+        host.transform.localPosition = Vector3.up * 0.04f;
+        host.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        ParticleSystem particles = host.GetComponent<ParticleSystem>();
+        particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        ParticleSystem.MainModule main = particles.main;
+        main.loop = true;
+        main.playOnAwake = false;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.7f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(-1.4f, -0.4f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.12f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(1.2f, 2f, 3f, 1f),
+            new Color(2.6f, 2.8f, 3f, 1f));
+        main.maxParticles = 120;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        ParticleSystem.EmissionModule emission = particles.emission;
+        emission.rateOverTime = 70f;
+        ParticleSystem.ShapeModule shape = particles.shape;
+        shape.shapeType = ParticleSystemShapeType.Circle;
+        shape.radius = radius;
+        shape.radiusThickness = 0f;
+        ParticleSystem.SizeOverLifetimeModule size = particles.sizeOverLifetime;
+        size.enabled = true;
+        size.size = new ParticleSystem.MinMaxCurve(1f,
+            new AnimationCurve(new Keyframe(0f, 0.4f), new Keyframe(0.3f, 1f), new Keyframe(1f, 0f)));
+        ParticleSystemRenderer particleRenderer = host.GetComponent<ParticleSystemRenderer>();
+        particleRenderer.sharedMaterial = ImpactJuice.GlowMaterial();
+        particleRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        particleRenderer.receiveShadows = false;
+        particles.Play();
+        edgeSparkles = particles;
+        ImpactJuice.RegisterForHitStop(host);
     }
 
     private IEnumerator Lifecycle()
@@ -92,6 +159,9 @@ public sealed class BaseAbilityVisual : MonoBehaviour
             {
                 dissolveTriggered = true;
                 SfxManager.PlayBaseDissolve(transform.position);
+                PlayDissolveBurst();
+                if (edgeSparkles != null)
+                    edgeSparkles.Stop(true, ParticleSystemStopBehavior.StopEmitting);
             }
 
             yield return null;

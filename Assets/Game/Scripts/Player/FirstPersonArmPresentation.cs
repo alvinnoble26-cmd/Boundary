@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // Runtime-only local camera presentation. This is deliberately not a networked
@@ -6,7 +7,7 @@ using UnityEngine;
 public sealed class FirstPersonArmPresentation : MonoBehaviour
 {
     private const float ThrowDuration = 0.16f;
-    private const float TeleportDuration = 0.5f;
+    private const float TeleportDuration = 0.25f;
     private const float GrappleLaunchDuration = 0.12f;
     private const float GrapplePullDuration = 0.18f;
 
@@ -22,6 +23,14 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
     private bool grapplePullActive;
     private bool movementActive;
     private bool grappleActive;
+    private bool starActive;
+    public void SetStarActive(bool active)
+    {
+        starActive = active;
+        if (!active) return;
+        if (arm) arm.gameObject.SetActive(false);
+        if (secondArm) secondArm.gameObject.SetActive(false);
+    }
     private bool hollowActive;
     private Vector3 hollowWorldTarget;
     private string skinId = "beard";
@@ -42,16 +51,18 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
 
     public void SetSkin(string value)
     {
-        skinId = value == "turtle" || value == "sun_ducker" ? value : "beard";
+        skinId = value == "turtle" || value == "sun_ducker" || value == "stripes" ? value : "beard";
         EnsureArm();
-        Color color = skinId == "turtle"
-            ? new Color(0.16f, 0.55f, 0.20f)
-            : skinId == "sun_ducker" ? Color.black : Color.white;
-        armRenderer.material.color = color;
-        armRenderer.material.SetColor("_Color", color);
         EnsureSecondArm();
-        secondArmRenderer.material.color = color;
-        secondArmRenderer.material.SetColor("_Color", color);
+        ApplyArmSkin(armRenderer.material,skinId);
+        ApplyArmSkin(secondArmRenderer.material,skinId);
+    }
+
+    internal static void ApplyArmSkin(Material material, string skinId)
+    {
+        material.color = skinId == "turtle" ? new Color(.16f,.55f,.20f) :
+            skinId == "sun_ducker" ? Color.black : Color.white;
+        material.mainTexture = skinId == "stripes" ? SkinAssetCatalog.Load()?.stripesBodyMaterial?.mainTexture : null;
     }
 
     public void ShowThrow(Vector3 worldDirection)
@@ -344,8 +355,38 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
         }
     }
 
+    private readonly List<Renderer> cinematicHidden = new();
+
+    internal void SetCinematicHidden(bool hidden)
+    {
+        if (hidden)
+        {
+            HideForCinematic(arm);
+            HideForCinematic(secondArm);
+            HideForCinematic(bullseyeKnifeGrip);
+            HideForCinematic(chargeSwordGrip);
+            HideForCinematic(sliceSwordGrip);
+            return;
+        }
+        foreach (var renderer in cinematicHidden)
+            if (renderer) renderer.forceRenderingOff = false;
+        cinematicHidden.Clear();
+    }
+
+    private void HideForCinematic(Transform part)
+    {
+        if (!part) return;
+        foreach (var renderer in part.GetComponentsInChildren<Renderer>(true))
+        {
+            if (renderer.forceRenderingOff) continue;
+            renderer.forceRenderingOff = true;
+            cinematicHidden.Add(renderer);
+        }
+    }
+
     public void Hide()
     {
+        starActive = false;
         throwEndsAt = 0f;
         teleportStartedAt = -1f;
         grappleLaunchStartedAt = -1f;
@@ -375,6 +416,12 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
         if (arm == null)
             return;
 
+        if (starActive)
+        {
+            if (arm.gameObject.activeSelf) arm.gameObject.SetActive(false);
+            if (secondArm && secondArm.gameObject.activeSelf) secondArm.gameObject.SetActive(false);
+            return;
+        }
         if (hollowActive)
         {
             float pulse = Mathf.Sin(Time.time * 8f) * 0.018f;
@@ -410,13 +457,17 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
             if (!grapplePullActive)
             {
                 float launchProgress = Mathf.Clamp01((Time.time - grappleLaunchStartedAt) / GrappleLaunchDuration);
-                arm.localPosition = Vector3.Lerp(restingPosition, extendedPosition, launchProgress);
-                arm.localRotation = Quaternion.Slerp(Quaternion.identity, grappleAimRotation, launchProgress);
+                float flick=Mathf.Sin(launchProgress*Mathf.PI);
+                arm.localPosition = Vector3.Lerp(restingPosition, extendedPosition, launchProgress)
+                    + new Vector3(.09f,.16f,-.14f)*flick;
+                arm.localRotation = Quaternion.Slerp(Quaternion.identity, grappleAimRotation, launchProgress)*Quaternion.AngleAxis(-38f*flick,Vector3.forward);
             }
             else
             {
                 float pullProgress = Mathf.Clamp01((Time.time - grapplePullStartedAt) / GrapplePullDuration);
-                arm.localPosition = Vector3.Lerp(extendedPosition, pullingPosition, pullProgress);
+                float recoil=1f-Mathf.Pow(1f-pullProgress,3f);
+                arm.localPosition = Vector3.Lerp(extendedPosition,pullingPosition,recoil)
+                    + Vector3.back*(.09f*Mathf.Sin(recoil*Mathf.PI));
                 arm.localRotation = Quaternion.Slerp(grappleAimRotation, Quaternion.Euler(0f, 0f, 52f), pullProgress);
             }
         }
@@ -572,7 +623,7 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
         secondArm.gameObject.SetActive(false);
     }
 
-    private static Material CreateMobileSafeMaterial()
+    internal static Material CreateMobileSafeMaterial()
     {
         // Sprite/UI shaders are already retained by the mobile player because
         // the game uses Unity UI. This avoids a runtime-only URP shader being

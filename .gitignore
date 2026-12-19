@@ -66,3 +66,7 @@ DerivedData/
 
 # ParrelSync clone data
 ParrelSync/Clones/
+
+# Local Codex and Gemini runner
+/architect_loop.py
+/architect_loop_logs/

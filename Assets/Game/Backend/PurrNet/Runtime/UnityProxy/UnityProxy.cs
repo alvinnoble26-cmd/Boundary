@@ -382,10 +382,21 @@ namespace PurrNet
         {
             try
             {
+#if UNITY_EDITOR
+                // A delayed play-mode effect can resume after the editor has
+                // stopped the session, or even after the next session starts.
+                if (!Application.isPlaying || !obj)
+                    return;
+                var playSession = Application.exitCancellationToken;
+#endif
 #if UNITASK_PURRNET_SUPPORT
                 await UniTask.WaitForSeconds(t);
 #else
                 await Task.Delay(TimeSpan.FromSeconds(t));
+#endif
+#if UNITY_EDITOR
+                if (playSession.IsCancellationRequested || !Application.isPlaying || !obj)
+                    return;
 #endif
                 Destroy(obj);
             }

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="4" result="Passed" total="4" passed="4" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-10 07:14:08Z" end-time="2026-12-10 07:14:10Z" duration="1.7535254">
+  <test-suite type="TestSuite" id="1063" name="Entropy Zero" fullname="Entropy Zero" runstate="Runnable" testcasecount="56" result="Passed" start-time="2026-12-10 07:14:08Z" end-time="2026-12-10 07:14:10Z" duration="1.753525" total="4" passed="4" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="PlayMode" />
+    </properties>
+    <test-suite type="Assembly" id="1059" name="Boundary.Coliseum.PlayMode.dll" fullname="Boundary.Coliseum.PlayMode.dll" runstate="Runnable" testcasecount="56" result="Passed" start-time="2026-12-10 07:14:08Z" end-time="2026-12-10 07:14:10Z" duration="1.745967" total="4" passed="4" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="61415" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="PlayMode" />
+        <property name="EditorOnly" value="False" />
+      </properties>
+      <test-suite type="TestFixture" id="1054" name="VoidFlagshipVerificationTests" fullname="VoidFlagshipVerificationTests" classname="VoidFlagshipVerificationTests" runstate="Runnable" testcasecount="4" result="Passed" start-time="2026-12-10 07:14:08Z" end-time="2026-12-10 07:14:10Z" duration="1.743353" total="4" passed="4" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-case id="1056" name="GrappleRangeAndAbsorptionOpening" fullname="VoidFlagshipVerificationTests.GrappleRangeAndAbsorptionOpening" methodname="GrappleRangeAndAbsorptionOpening" classname="VoidFlagshipVerificationTests" runstate="Runnable" seed="468548358" result="Passed" start-time="2026-12-10 07:14:08Z" end-time="2026-12-10 07:14:08Z" duration="0.089919" asserts="0">
+          <properties>
+            <property name="retryIteration" value="0" />
+            <property name="repeatIteration" value="0" />
+          </properties>
+        </test-case>
+        <test-case id="1055" name="ImportedAssetsAndTriangleBudget" fullname="VoidFlagshipVerificationTests.ImportedAssetsAndTriangleBudget" methodname="ImportedAssetsAndTriangleBudget" classname="VoidFlagshipVerificationTests" runstate="Runnable" seed="846099586" result="Passed" start-time="2026-12-10 07:14:08Z" end-time="2026-12-10 07:14:08Z" duration="0.022817" asserts="0">
+          <properties>
+            <property name="retryIteration" value="0" />
+            <property name="repeatIteration" value="0" />
+          </properties>
+          <output><![CDATA[Active intact flagship triangles: 25676
+]]></output>
+        </test-case>
+        <test-case id="1057" name="RuntimeMapInstallsOneShipAndBindsTheScoringView" fullname="VoidFlagshipVerificationTests.RuntimeMapInstallsOneShipAndBindsTheScoringView" methodname="RuntimeMapInstallsOneShipAndBindsTheScoringView" classname="VoidFlagshipVerificationTests" runstate="Runnable" seed="832860817" result="Passed" start-time="2026-12-10 07:14:08Z" end-time="2026-12-10 07:14:09Z" duration="0.933167" asserts="0">
+          <properties>
+            <property name="retryIteration" value="0" />
+            <property name="repeatIteration" value="0" />
+          </properties>
+        </test-case>
+        <test-case id="1058" name="ServerFractureSnapshotResetAndPool" fullname="VoidFlagshipVerificationTests.ServerFractureSnapshotResetAndPool" methodname="ServerFractureSnapshotResetAndPool" classname="VoidFlagshipVerificationTests" runstate="Runnable" seed="1954048426" result="Passed" start-time="2026-12-10 07:14:09Z" end-time="2026-12-10 07:14:10Z" duration="0.684763" asserts="0">
+          <properties>
+            <property name="_JOINTYPE" value="UnityCombinatorial" />
+            <property name="retryIteration" value="0" />
+            <property name="repeatIteration" value="0" />
+          </properties>
+        </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

@@ -9,8 +9,12 @@ public class PlayerInputReader : NetworkBehaviour
     public InputActionReference move;
     public InputActionReference jump;
 
-    public Vector2 Move { get; private set; }
-    public bool IsJumpHeld => isOwner && jump != null && jump.action.IsPressed();
+    private Cam ownerView;
+    private Vector2 moveValue;
+    private bool CinematicInputSuppressed => VictoryCinematic.BlocksMatchInput ||
+        (ownerView && ownerView.VoidShotActive);
+    public Vector2 Move => CinematicInputSuppressed ? Vector2.zero : moveValue;
+    public bool IsJumpHeld => isOwner && !CinematicInputSuppressed && jump != null && jump.action.IsPressed();
     bool jumpQueued;
     bool bound;
     bool enabledActions;
@@ -27,6 +31,8 @@ public class PlayerInputReader : NetworkBehaviour
         // Wait until ownership is actually assigned
         yield return new WaitUntil(() => isOwner);
 
+        ownerView = GetComponentInChildren<Cam>(true);
+
         // Enable + bind once
         move?.action.Enable();
         jump?.action.Enable();
@@ -38,7 +44,7 @@ public class PlayerInputReader : NetworkBehaviour
             bound = true;
         }
 
-        ConfigureJumpLookDrag();
+        ConfigureJumpLookDrag(player);
 
         Debug.Log("[Input] Enabled for owner.");
     }
@@ -64,14 +70,14 @@ public class PlayerInputReader : NetworkBehaviour
 {
     if (!isOwner) return;
 
-    Move = move != null ? move.action.ReadValue<Vector2>() : Vector2.zero;
+    moveValue = move != null ? move.action.ReadValue<Vector2>() : Vector2.zero;
 
 }
 
 
     void OnJump(InputAction.CallbackContext ctx)
     {
-        if (!isOwner) return;
+        if (!isOwner || CinematicInputSuppressed) return;
         jumpQueued = true;
     }
 
@@ -79,18 +85,19 @@ public class PlayerInputReader : NetworkBehaviour
     {
         if (!jumpQueued) return false;
         jumpQueued = false;
-        return true;
+        return !CinematicInputSuppressed;
     }
 
-    private static void ConfigureJumpLookDrag()
+    private static void ConfigureJumpLookDrag(PlayerMovement ownerMovement)
     {
         foreach (OnScreenButton button in Object.FindObjectsByType<OnScreenButton>(FindObjectsSortMode.None))
         {
             if (button.controlPath != "<Gamepad>/rightTrigger")
                 continue;
 
-            if (button.GetComponent<JumpLookButton>() == null)
-                button.gameObject.AddComponent<JumpLookButton>();
+            var jumpButton = button.GetComponent<JumpLookButton>();
+            if (jumpButton == null) jumpButton = button.gameObject.AddComponent<JumpLookButton>();
+            if (BoundarySkyline.Enabled) jumpButton.ShowCityAirBrakeFor(ownerMovement);
             if (button.GetComponent<AbilityTouchTransferSource>() == null)
                 button.gameObject.AddComponent<AbilityTouchTransferSource>();
         }

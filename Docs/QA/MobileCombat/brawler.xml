@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results duration="215.9196887" start-time="2026-12-05 21:57:32Z" end-time="2026-12-05 22:01:08Z" total="2" passed="2" failed="0" skipped="0" source="mobile-brawler-release.xml">
+  <test-case fullname="ColiseumPlayModeTests.MobileBrawlerRound" result="Passed" duration="209.064658" />
+  <test-case fullname="ColiseumPlayModeTests.PassiveIncomeRequiresCombatFinish" result="Passed" duration="6.833869" />
+</test-results>

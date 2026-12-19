@@ -34,9 +34,11 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
     private readonly RaycastHit[] splashSurfaceHits = new RaycastHit[32];
     private Coroutine presentation;
     private GameObject presentationRoot;
+    private Transform expansion;
     private VolumeProfile volumeProfile;
     private Material brightMaterial;
     private Material darkMaterial;
+    private Material domeMaterial;
     private LineRenderer[] rings;
     private LineRenderer[] tendrils;
     private Transform starfield;
@@ -69,9 +71,21 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
     {
         public GameObject root;
         public LineRenderer[] lines;
+        public LineRenderer[] glows;
+        public Vector3[][][] variants;
+        public float[] baseWidths;
         public Light light;
         public float startedAt;
+        public int lastVariant;
     }
+
+    private const int SlashVariantCount = 3;
+    private const float PullStreamRate = 46f;
+    private LineRenderer photonRing;
+    private SpriteRenderer coreGlow;
+    private ParticleSystem pullStream;
+    private BoundaryPlayerState pulledOpponent;
+    private float pullStreamCarry;
 
     public AbilityId Id => AbilityId.Void;
     public float CooldownDuration => CooldownSeconds;
@@ -154,13 +168,18 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
     {
         presentationRoot = new GameObject("Void Domain Presentation");
         Vector3 blackHolePosition = groundPosition + Vector3.up * BlackHoleHeight;
-        CreateDomainVolume(presentationRoot.transform);
+        CreateDomainVolume(presentationRoot.transform, showEnemyHighlight);
         CaptureAndDarkenWorld();
         CreateBlackHole(presentationRoot.transform, blackHolePosition);
+        if (ColiseumMap.Selected && elapsedAtStart < Cam.VoidShotDuration)
+            CreateExpansion(presentationRoot.transform, transform.position);
         CreateStarfield(presentationRoot.transform);
         if (showEnemyHighlight)
             CreateEnemyHighlight(presentationRoot.transform);
-        ApplyLocalSpeedModifier();
+        if (!BoundarySkyline.Enabled) ApplyLocalSpeedModifier();
+        CreatePullStream(presentationRoot.transform);
+        if (elapsedAtStart < 0.5f)
+            PlayCastJuice(blackHolePosition);
 
         SfxManager.PlayVoidStart(blackHolePosition);
         SfxManager.StartVoidLoop(blackHolePosition);
@@ -173,9 +192,18 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
             : startedAt + DarkTransitionSeconds;
         while (Time.unscaledTime - startedAt < DurationSeconds)
         {
+            if (BoundarySkyline.Enabled && BoundaryMatchController.Instance?.PhaseBreakFrozen == true)
+            {
+                startedAt += Time.unscaledDeltaTime;
+                nextSlashAt += Time.unscaledDeltaTime;
+                yield return null;
+                continue;
+            }
             float elapsed = Time.unscaledTime - startedAt;
+            SampleExpansion(elapsed);
             UpdateLighting(elapsed);
             UpdateBlackHole(elapsed);
+            UpdatePullStream(blackHolePosition);
             UpdateStarfield(elapsed);
             UpdateEnemyHighlight(elapsed);
             if (Time.unscaledTime >= nextSlashAt)
@@ -187,12 +215,67 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
             yield return null;
         }
 
-        SfxManager.StopVoidLoop();
         SfxManager.PlayVoidEnd(blackHolePosition);
         StopPresentation(true);
     }
 
-    private void CreateDomainVolume(Transform parent)
+    private void CreateExpansion(Transform parent, Vector3 position)
+    {
+        expansion = new GameObject("Void Domain Expanding Horizon").transform;
+        expansion.SetParent(parent);
+        expansion.position = position + Vector3.up * .25f;
+        expansion.localScale = Vector3.one * .1f;
+
+        var shell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        shell.name = "Dark matter dome";
+        shell.GetComponent<Collider>().enabled = false;
+        Destroy(shell.GetComponent<Collider>());
+        var renderer = shell.GetComponent<Renderer>();
+        domeMaterial = CreateMaterial(new Color(.12f, .055f, .28f, .24f), true);
+        renderer.sharedMaterial = domeMaterial;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        shell.transform.SetParent(expansion, false);
+        shell.transform.localScale = Vector3.one * 1.94f;
+        // Geometry is built once. Each frame scales the same shell and three arcs together.
+        const int segments = 32;
+        for (int ringIndex = 0; ringIndex < 3; ringIndex++)
+        {
+            var arc = new GameObject("Geometric gravity ring", typeof(LineRenderer)).GetComponent<LineRenderer>();
+            arc.transform.SetParent(expansion, false);
+            arc.transform.localRotation = Quaternion.Euler(0, ringIndex * 60f, 0);
+            arc.useWorldSpace = false;
+            arc.loop = ringIndex == 0;
+            arc.positionCount = segments;
+            arc.sharedMaterial = brightMaterial;
+            arc.startColor = arc.endColor = ringIndex == 0 ? VoidViolet : VoidBlue;
+            arc.widthMultiplier = ringIndex == 0 ? .095f : .055f;
+            for (int i = 0; i < segments; i++)
+            {
+                float angle = ringIndex == 0 ? i * 2f * Mathf.PI / segments : i * Mathf.PI / (segments - 1);
+                arc.SetPosition(i, ringIndex == 0
+                    ? new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle))
+                    : new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f));
+            }
+        }
+        expansion.gameObject.SetActive(false);
+    }
+
+    private void SampleExpansion(float elapsed)
+    {
+        if (!expansion || elapsed < Cam.VoidExpansionTime) return;
+        float progress = Mathf.InverseLerp(Cam.VoidExpansionTime, Cam.VoidShotDuration, elapsed);
+        if (progress == 1f)
+        {
+            Destroy(expansion.gameObject);
+            expansion = null;
+            return;
+        }
+        if (!expansion.gameObject.activeSelf) expansion.gameObject.SetActive(true);
+        expansion.localScale = Vector3.one * Mathf.Lerp(.12f, GravityRadius, progress * progress);
+    }
+
+    private void CreateDomainVolume(Transform parent, bool casterView)
     {
         Volume volume = parent.gameObject.AddComponent<Volume>();
         volume.isGlobal = true;
@@ -202,10 +285,10 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         volume.profile = volumeProfile;
 
         ColorAdjustments color = volumeProfile.Add<ColorAdjustments>(true);
-        color.postExposure.Override(-2.5f);
+        color.postExposure.Override(ColiseumMap.Selected ? (casterView ? -0.3f : -0.95f) : BoundarySkyline.Enabled ? -4.2f : -2.5f);
         color.contrast.Override(32f);
         color.saturation.Override(-82f);
-        color.colorFilter.Override(new Color(0.3f, 0.36f, 0.52f, 1f));
+        color.colorFilter.Override(ColiseumMap.Selected ? new Color(0.83f,0.88f,1f) : new Color(0.3f, 0.36f, 0.52f, 1f));
         Vignette vignette = volumeProfile.Add<Vignette>(true);
         vignette.color.Override(Color.black);
         vignette.intensity.Override(0.52f);
@@ -259,6 +342,7 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         float lightFactor = elapsed < DarkTransitionSeconds
             ? Mathf.Lerp(0.04f, 0.015f, darkness01)
             : Mathf.Lerp(0.34f, 0.68f, Mathf.Clamp01((elapsed - DarkTransitionSeconds) / 0.55f));
+        if (ColiseumMap.Selected) lightFactor = Mathf.Lerp(1f, 0.78f, darkness01);
         for (int index = 0; index < lights.Count; index++)
         {
             LightSnapshot snapshot = lights[index];
@@ -316,7 +400,156 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
 
         CreateBlackParticles(blackHole, darkMaterial);
         CreateHaloLight(blackHole);
+        CreateVisibleCore(blackHole);
         UpdateBlackHole(0f);
+    }
+
+    /// <summary>
+    /// A bright camera-facing photon ring hugging the event horizon plus a soft
+    /// violet glow behind it, so the black core reads clearly once the world
+    /// has gone dark instead of vanishing into the sky.
+    /// </summary>
+    private void CreateVisibleCore(Transform blackHole)
+    {
+        GameObject glowObject = new GameObject("Void Core Glow");
+        glowObject.transform.SetParent(blackHole, false);
+        coreGlow = glowObject.AddComponent<SpriteRenderer>();
+        coreGlow.sprite = ImpactJuice.SoftDotSprite();
+        coreGlow.sharedMaterial = ImpactJuice.GlowMaterial();
+        coreGlow.color = new Color(2.2f, 1.1f, 4.2f, 0.85f);
+        coreGlow.sortingOrder = -10;
+
+        GameObject ringObject = new GameObject("Void Photon Ring");
+        ringObject.transform.SetParent(blackHole, false);
+        photonRing = ringObject.AddComponent<LineRenderer>();
+        photonRing.useWorldSpace = false;
+        photonRing.loop = true;
+        photonRing.positionCount = 72;
+        photonRing.numCornerVertices = 2;
+        photonRing.sharedMaterial = ImpactJuice.GlowLineMaterial();
+        photonRing.startColor = photonRing.endColor = new Color(6f, 6.5f, 9f, 1f);
+        photonRing.shadowCastingMode = ShadowCastingMode.Off;
+        photonRing.receiveShadows = false;
+    }
+
+    private void UpdateVisibleCore(float elapsed, float reveal)
+    {
+        if (photonRing == null)
+            return;
+        Camera camera = Camera.main;
+        Transform hole = photonRing.transform.parent;
+        if (camera != null && hole != null)
+        {
+            Quaternion facing = Quaternion.LookRotation(hole.position - camera.transform.position);
+            photonRing.transform.rotation = facing;
+            if (coreGlow != null)
+                coreGlow.transform.rotation = facing;
+        }
+
+        float radius = 4.25f * reveal;
+        float shimmer = 1f + Mathf.Sin(Time.unscaledTime * 9f) * 0.04f;
+        for (int point = 0; point < photonRing.positionCount; point++)
+        {
+            float angle = point / (float)photonRing.positionCount * Mathf.PI * 2f;
+            float wobble = Mathf.Sin(angle * 5f + Time.unscaledTime * 3.1f) * 0.06f;
+            photonRing.SetPosition(point, new Vector3(Mathf.Cos(angle) * (radius + wobble),
+                Mathf.Sin(angle) * (radius + wobble), 0f));
+        }
+        photonRing.widthMultiplier = 0.55f * reveal * shimmer;
+        if (coreGlow != null)
+            coreGlow.transform.localScale = Vector3.one * (14f * reveal * shimmer);
+    }
+
+    /// <summary>The punchy cast moment: flash, a few frozen frames, and a burst at the singularity.</summary>
+    private void PlayCastJuice(Vector3 blackHolePosition)
+    {
+        ImpactJuice.ScreenFlash(new Color(0.85f, 0.8f, 1f, 1f), 0.45f, 0.22f);
+        ImpactJuice.HitStop(0.08f);
+        ImpactJuice.Burst(blackHolePosition, new Color(3f, 3f, 4.5f, 1f), 22f, 0.5f, 120f);
+
+        BoundaryPlayerState caster = GetComponent<BoundaryPlayerState>();
+        if (caster == null || !BoundaryPlayerState.TryGetOpponent(caster, out BoundaryPlayerState opponent) ||
+            opponent == null)
+            return;
+
+        // The opponent lurches toward the singularity as the pull grabs them.
+        Vector3 opponentPosition = opponent.transform.position;
+        Vector3 pull = blackHolePosition - opponentPosition;
+        ImpactJuice.FlashAndFlinch(opponent.transform, opponentPosition - pull, 1f, 0.16f);
+        if (PlayerHitReaction.IsHiddenFromLocalCamera(opponent.transform))
+        {
+            // This client IS the opponent: a violet flash and a heavier jolt.
+            ImpactJuice.ScreenFlash(new Color(0.55f, 0.25f, 1f, 1f), 0.5f, 0.35f);
+            ImpactJuice.LocalShake(0.4f, 0.16f);
+        }
+    }
+
+    /// <summary>Particles streaming off the opponent toward the black hole: the pull made visible.</summary>
+    private void CreatePullStream(Transform parent)
+    {
+        BoundaryPlayerState caster = GetComponent<BoundaryPlayerState>();
+        pulledOpponent = null;
+        pullStreamCarry = 0f;
+        if (caster == null || !BoundaryPlayerState.TryGetOpponent(caster, out pulledOpponent))
+            return;
+
+        GameObject host = new GameObject("Void Pull Stream", typeof(ParticleSystem));
+        host.transform.SetParent(parent, false);
+        pullStream = host.GetComponent<ParticleSystem>();
+        pullStream.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        ParticleSystem.MainModule main = pullStream.main;
+        main.loop = true;
+        main.playOnAwake = false;
+        main.maxParticles = 220;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.startSpeed = 0f;
+        ParticleSystem.EmissionModule emission = pullStream.emission;
+        emission.enabled = false;
+        ParticleSystem.SizeOverLifetimeModule size = pullStream.sizeOverLifetime;
+        size.enabled = true;
+        size.size = new ParticleSystem.MinMaxCurve(1f,
+            new AnimationCurve(new Keyframe(0f, 0.5f), new Keyframe(0.25f, 1f), new Keyframe(1f, 0.1f)));
+        ParticleSystemRenderer renderer = host.GetComponent<ParticleSystemRenderer>();
+        renderer.sharedMaterial = ImpactJuice.GlowMaterial();
+        renderer.renderMode = ParticleSystemRenderMode.Stretch;
+        renderer.velocityScale = 0.08f;
+        renderer.lengthScale = 1.5f;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        pullStream.Play();
+        ImpactJuice.RegisterForHitStop(host);
+    }
+
+    private void UpdatePullStream(Vector3 blackHolePosition)
+    {
+        if (pullStream == null || pulledOpponent == null)
+            return;
+        Vector3 from = pulledOpponent.transform.position + Vector3.up * PlayerMovement.StandingCenterHeight * 0.7f;
+        Vector3 toHole = blackHolePosition - from;
+        float distance = toHole.magnitude;
+        if (distance < 1f || distance >= GravityRadius)
+            return;
+
+        pullStreamCarry += PullStreamRate * Mathf.Lerp(0.6f, 1.4f, GravityFalloff(distance)) * Time.deltaTime;
+        int count = Mathf.FloorToInt(pullStreamCarry);
+        pullStreamCarry -= count;
+        float speed = Mathf.Max(12f, distance / 0.9f);
+        Vector3 direction = toHole / distance;
+        for (int index = 0; index < count; index++)
+        {
+            Vector3 jitter = Random.insideUnitSphere * PlayerMovement.ScaleDistance(0.45f);
+            ParticleSystem.EmitParams particle = new ParticleSystem.EmitParams
+            {
+                position = from + jitter,
+                velocity = direction * speed + jitter * 2f,
+                startLifetime = distance / speed * 0.92f,
+                startSize = Random.Range(0.06f, 0.16f),
+                startColor = Random.value < 0.3f
+                    ? new Color(3f, 3f, 4f, 1f)
+                    : new Color(1.2f, 0.6f, 3.6f, 0.9f)
+            };
+            pullStream.Emit(particle, 1);
+        }
     }
 
     // A dome of stars around the camera that fades in as the world goes dark,
@@ -381,7 +614,7 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         if (camera != null)
             starfield.position = camera.transform.position;
 
-        float fadeIn = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / DarkTransitionSeconds));
+        float fadeIn = SkyTakeoverProgress(elapsed, ColiseumMap.Selected);
         float fadeOut = Mathf.Clamp01((DurationSeconds - elapsed) / 1f);
         float twinkle = 0.85f + 0.15f * Mathf.Sin(Time.unscaledTime * 2.3f);
         if (starMaterial != null)
@@ -390,6 +623,12 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
             starMaterial.SetColor("_Color", color);
             starMaterial.SetColor("_BaseColor", color);
         }
+    }
+
+    public static float SkyTakeoverProgress(float elapsed, bool coliseum)
+    {
+        float duration = coliseum ? Cam.VoidShotDuration : DarkTransitionSeconds;
+        return Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
     }
 
     private void CreateEnemyHighlight(Transform parent)
@@ -472,6 +711,7 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         if (rings == null)
             return;
         float reveal = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / 0.7f));
+        UpdateVisibleCore(elapsed, reveal);
         for (int ringIndex = 0; ringIndex < rings.Length; ringIndex++)
         {
             LineRenderer ring = rings[ringIndex];
@@ -529,6 +769,9 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         int style = random.Next(0, 4);
         int count = 5 + random.Next(0, 8);
         LineRenderer[] lines = new LineRenderer[count];
+        LineRenderer[] glows = new LineRenderer[count];
+        Vector3[][][] variants = new Vector3[count][][];
+        float[] baseWidths = new float[count];
         for (int index = 0; index < count; index++)
         {
             GameObject lineObject = new GameObject("White Ink Slash", typeof(LineRenderer));
@@ -554,19 +797,44 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
                 : tangent * verticalOffset + new Vector2(
                     ((float)random.NextDouble() - 0.5f) * 4f,
                     ((float)random.NextDouble() - 0.5f) * 4f);
-            for (int point = 0; point < line.positionCount; point++)
+            // Lightning recipe: pre-draw a few jagged versions of this slash
+            // (sharp alternating corners) and swap between them every 2 frames.
+            Vector3[][] lineVariants = new Vector3[SlashVariantCount][];
+            float curveAmount = (float)random.NextDouble() * (style == 2 ? 5f : 2f);
+            float jitterAmount = style == 3 ? 2.2f : 0.7f;
+            for (int variant = 0; variant < SlashVariantCount; variant++)
             {
-                float t = point / (float)(line.positionCount - 1);
-                float centeredT = style == 1 ? t : t - 0.5f;
-                float curve = Mathf.Sin(t * Mathf.PI) *
-                    ((float)random.NextDouble() * (style == 2 ? 5f : 2f));
-                float jitter = ((float)random.NextDouble() - 0.5f) *
-                    (style == 3 ? 2.2f : 0.7f);
-                Vector2 point2 = origin + direction * (centeredT * length) +
-                    tangent * (curve + jitter);
-                line.SetPosition(point, new Vector3(point2.x, point2.y,
-                    Mathf.Sin(t * Mathf.PI) * 0.035f));
+                lineVariants[variant] = new Vector3[line.positionCount];
+                float sign = random.NextDouble() < 0.5 ? -1f : 1f;
+                for (int point = 0; point < line.positionCount; point++)
+                {
+                    float t = point / (float)(line.positionCount - 1);
+                    float centeredT = style == 1 ? t : t - 0.5f;
+                    float curve = Mathf.Sin(t * Mathf.PI) * curveAmount;
+                    sign = -sign;
+                    float zigzag = sign * (0.35f + (float)random.NextDouble() * 0.65f) *
+                        jitterAmount * 0.6f * Mathf.Sin(t * Mathf.PI);
+                    Vector2 point2 = origin + direction * (centeredT * length) +
+                        tangent * (curve + zigzag);
+                    lineVariants[variant][point] = new Vector3(point2.x, point2.y,
+                        Mathf.Sin(t * Mathf.PI) * 0.035f);
+                }
             }
+            line.SetPositions(lineVariants[0]);
+            variants[index] = lineVariants;
+            baseWidths[index] = line.widthMultiplier;
+
+            GameObject glowObject = new GameObject("White Ink Slash Glow", typeof(LineRenderer));
+            glowObject.transform.SetParent(root.transform, false);
+            LineRenderer glowLine = glowObject.GetComponent<LineRenderer>();
+            glowLine.useWorldSpace = false;
+            glowLine.positionCount = line.positionCount;
+            glowLine.widthCurve = line.widthCurve;
+            glowLine.widthMultiplier = line.widthMultiplier * 3.4f;
+            glowLine.sharedMaterial = ImpactJuice.GlowLineMaterial();
+            glowLine.startColor = glowLine.endColor = new Color(VoidBlue.r, VoidBlue.g, VoidBlue.b, 0.3f);
+            glowLine.SetPositions(lineVariants[0]);
+            glows[index] = glowLine;
             lines[index] = line;
         }
 
@@ -574,8 +842,12 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         {
             root = root,
             lines = lines,
+            glows = glows,
+            variants = variants,
+            baseWidths = baseWidths,
             light = slashLight,
-            startedAt = Time.unscaledTime
+            startedAt = Time.unscaledTime,
+            lastVariant = 0
         });
         SfxManager.PlayVoidSlash(root.transform.position);
     }
@@ -684,11 +956,32 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
                 (SlashLifetimeSeconds - 0.72f));
             if (burst.light != null)
                 burst.light.intensity = 32f * alpha * Mathf.Clamp01(age / 0.08f);
-            foreach (LineRenderer line in burst.lines)
+            // Start thick and bright with a quick flash, then thin out and fade.
+            JaggedLightning.Lifecycle(age / SlashLifetimeSeconds, out float widthScale,
+                out float lifeAlpha, out _);
+            int variant = (Time.frameCount / JaggedLightning.FramesPerVariant) % SlashVariantCount;
+            bool swap = variant != burst.lastVariant;
+            burst.lastVariant = variant;
+            for (int lineIndex = 0; lineIndex < burst.lines.Length; lineIndex++)
             {
-                if (line != null)
-                    line.startColor = line.endColor = new Color(
-                        ColdWhite.r, ColdWhite.g, ColdWhite.b, alpha);
+                LineRenderer line = burst.lines[lineIndex];
+                if (line == null)
+                    continue;
+                line.startColor = line.endColor = new Color(
+                    ColdWhite.r, ColdWhite.g, ColdWhite.b, alpha);
+                float width = burst.baseWidths != null ? burst.baseWidths[lineIndex] : line.widthMultiplier;
+                line.widthMultiplier = width * widthScale;
+                if (swap && burst.variants != null)
+                    line.SetPositions(burst.variants[lineIndex][variant]);
+
+                LineRenderer glowLine = burst.glows != null ? burst.glows[lineIndex] : null;
+                if (glowLine == null)
+                    continue;
+                glowLine.widthMultiplier = width * 3.4f * Mathf.Lerp(1f, widthScale, 0.5f);
+                glowLine.startColor = glowLine.endColor =
+                    new Color(VoidBlue.r, VoidBlue.g, VoidBlue.b, 0.3f * alpha * Mathf.Min(1f, lifeAlpha));
+                if (swap && burst.variants != null)
+                    glowLine.SetPositions(burst.variants[lineIndex][variant]);
             }
         }
     }
@@ -733,12 +1026,15 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
 #endif
     }
 
+    public void EndDomainPresentation() => StopPresentation(false);
+
     private void StopPresentation(bool completed)
     {
         if (!completed && presentation != null)
             StopCoroutine(presentation);
         presentation = null;
-        SfxManager.StopVoidLoop();
+        if (!BoundarySkyline.Enabled || renderStateUsers <= (hasRenderStateLease ? 1 : 0))
+            SfxManager.StopVoidLoop();
 
         foreach (PlayerMovement movement in modifiedLocalMovements)
             if (movement != null) movement.RemoveExternalSpeedMultiplier(speedModifierId);
@@ -790,10 +1086,17 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
             Destroy(brightMaterial);
         if (darkMaterial != null)
             Destroy(darkMaterial);
+        if (domeMaterial != null)
+            Destroy(domeMaterial);
+        domeMaterial = null;
         brightMaterial = null;
         darkMaterial = null;
         rings = null;
         tendrils = null;
+        photonRing = null;
+        coreGlow = null;
+        pullStream = null;
+        pulledOpponent = null;
         if (starMaterial != null)
             Destroy(starMaterial);
         starMaterial = null;

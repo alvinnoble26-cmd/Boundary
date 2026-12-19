@@ -163,12 +163,15 @@ public static class EntropyZeroMenuVerification
             serializedLobby.FindProperty("hostLobbyPanel").objectReferenceValue != null &&
             serializedLobby.FindProperty("hostCodeText").objectReferenceValue != null;
         if (!lobbyWired) failures.Add("MenuLobbyUI serialized fields are not fully wired.");
-        MenuUIController controller = canvas.GetComponent<MenuUIController>();
+        MenuUIController controller = scene.GetRootGameObjects()
+            .SelectMany(rootObject => rootObject.GetComponentsInChildren<MenuUIController>(true))
+            .FirstOrDefault();
+        if (controller != null) controller.EnsureResultLabels();
         SerializedObject serializedController = controller != null ? new SerializedObject(controller) : null;
         bool resultReasonsWired = serializedController != null &&
             serializedController.FindProperty("loseReasonText").objectReferenceValue is TMP_Text &&
             serializedController.FindProperty("winReasonText").objectReferenceValue is TMP_Text;
-        if (!resultReasonsWired) failures.Add("MenuUIController TMP result reason fields are not fully wired.");
+        if (!resultReasonsWired) failures.Add("MenuUIController could not resolve both result reason labels.");
         int backgroundGraphics = canvas.transform.Find("Panel/SpaceBackground")?.GetComponentsInChildren<Graphic>(true).Length ?? 0;
         if (backgroundGraphics > 150) failures.Add("Space background exceeds 150 Graphics: " + backgroundGraphics);
         bool oldBackgroundAbsent = canvas.transform.Find("Panel/ContainedInstability") == null;

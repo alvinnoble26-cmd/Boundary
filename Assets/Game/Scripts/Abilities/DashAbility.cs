@@ -3,8 +3,16 @@ using UnityEngine;
 public class DashAbility : MonoBehaviour, IAbility
 {
     public AbilityId Id => AbilityId.Dash;
-    public float CooldownDuration => cooldownSeconds;
+    private bool coliseum;
+    private float BurstSpeed => coliseum ? 88.66f : dashSpeed * 0.9925f * 0.9925f;
+    private float BurstDuration => coliseum ? .35f : duration * .75f * .9925f;
+    private float StationaryDuration => coliseum ? .1f : BurstDuration * .25f;
+    private float activeSpeed;
+    private bool StandingStill => pm && pm.moveInput.sqrMagnitude < .0001f &&
+        Vector3.ProjectOnPlane(pm.WorldVelocity, Vector3.up).sqrMagnitude < .25f;
+    public float CooldownDuration => coliseum ? 2.5f : cooldownSeconds;
     public bool IsActive => active;
+    public float TravelDistance => Mathf.Min(BurstSpeed, dashSpeedCap) * BurstDuration;
 
     [Header("Cooldown")]
     [SerializeField] private float cooldownSeconds = 2.5f;
@@ -19,10 +27,10 @@ public class DashAbility : MonoBehaviour, IAbility
     [SerializeField] private Transform tiltVisual;
 
     [Header("Dash")]
-    [SerializeField] private float duration = 0.18f;
-    [SerializeField] private float dashSpeed = 16f;
+    [SerializeField] private float duration = 0.38f;
+    [SerializeField] private float dashSpeed = 90f;
     [SerializeField] private float maintainAccel = 70f;
-    [SerializeField] private float dashSpeedCap = 18f;
+    [SerializeField] private float dashSpeedCap = 90f;
     [SerializeField] private bool flattenY = true;
 
     [Header("Dash Look")]
@@ -73,55 +81,81 @@ public class DashAbility : MonoBehaviour, IAbility
         originalTiltLocalRot = tiltVisual.localRotation;
     }
 
-    public void Activate()
+    private void OnEnable() => coliseum = ColiseumMap.Selected;
+
+    internal void ResetColiseumDash()
+    {
+        if (!coliseum) return;
+        active = observerPresentationActive = false;
+        nextReadyTime = 0f;
+        EndFlashPresentation();
+    }
+
+    internal void AdvanceRecovery(float extra) { if (nextReadyTime > Time.time) nextReadyTime -= extra; }
+
+    public void Activate() => StartDash(GetActivationDirection());
+
+    public bool StartDash(Vector3 direction)
     {
         if (pm == null) pm = GetComponentInParent<PlayerMovement>();
-    if (rb == null && pm != null) rb = pm.rb;
+        if (rb == null && pm != null) rb = pm.rb;
+        if (rb == null || active || Time.time < nextReadyTime ||
+            (BoundarySkyline.Enabled && (pm == null || !pm.HasSimulationAuthority))) return false;
 
-    if (Time.time < nextReadyTime) return;
-        nextReadyTime = Time.time + PlayerAbilities.GetPhaseAdjustedCooldown(cooldownSeconds);
-
-        if (active) return;
-
-        dashDir = GetActivationDirection();
-        if (dashDir.sqrMagnitude < 0.0001f) return;
-
+        if (flattenY && !coliseum) direction.y = 0f;
+        dashDir = direction.sqrMagnitude > 0.0001f ? direction.normalized : GetActivationDirection();
+        nextReadyTime = Time.time + PlayerAbilities.MovementCooldown(this, CooldownDuration);
+        bool stationary = StandingStill;
+        float activeDuration = stationary ? StationaryDuration : BurstDuration;
+        activeSpeed = stationary && !coliseum ? BurstSpeed * .5f : BurstSpeed;
         active = true;
         observerPresentationActive = false;
-        endTime = Time.time + duration;
+        endTime = Time.time + activeDuration;
         presentationStartedAt = Time.time;
         presentationEndsAt = endTime;
-        SpawnTrail();
-        SpawnGreenHit();
-        BeginFlashPresentation();
-        SfxManager.PlayDash(transform.position);
-        pm?.GetComponent<PlayerWindPresentation>()?.TriggerAbilityWind(0.92f, duration + 0.18f);
+        if (!Application.isBatchMode)
+        {
+            SpawnTrail();
+            SpawnGreenHit();
+            BeginFlashPresentation();
+            SfxManager.PlayDash(transform.position);
+            pm?.GetComponent<PlayerWindPresentation>()?.TriggerAbilityWind(0.92f, activeDuration + 0.18f);
+        }
 
         Vector3 v = rb.linearVelocity;
-        Vector3 dashVel = dashDir * dashSpeed;
+        Vector3 dashVel = dashDir * activeSpeed;
 
-        if (flattenY)
+        if (coliseum)
+        {
+            // Add only the missing component along the burst. A pad's lift and
+            // a rail's lateral velocity survive the change of direction.
+            v += pm.ReleaseCoachForDash();
+            rb.linearVelocity = v + dashDir * Mathf.Max(0f, activeSpeed - Vector3.Dot(v, dashDir));
+        }
+        else if (flattenY)
             rb.linearVelocity = new Vector3(dashVel.x, v.y, dashVel.z);
         else
             rb.linearVelocity = dashVel + Vector3.ProjectOnPlane(v, dashDir) * 0.15f;
+        return true;
     }
 
     void FixedUpdate()
     {
         if (!active || rb == null) return;
 
-        if (Time.time >= endTime)
+        if (Time.time >= endTime || (BoundarySkyline.Enabled && BoundaryMatchController.Instance?.PhaseBreakFrozen == true))
         {
             Stop();
             return;
         }
 
         MaintainDashVelocity();
-        ClampPlanarSpeed(dashSpeedCap);
+        if (!coliseum) ClampPlanarSpeed(dashSpeedCap);
     }
 
     void Update()
     {
+        if (Application.isBatchMode) return;
         if (tiltVisual != null)
         {
             Quaternion target = originalTiltLocalRot;
@@ -151,20 +185,19 @@ public class DashAbility : MonoBehaviour, IAbility
         UpdateFlashPresentation();
     }
 
-    // The owner simulates movement. Other players receive this through the
-    // server observer RPC and render the same flash without touching physics.
+    // An observer renders the dash without touching its replicated Rigidbody.
     public void PlayObserverPresentation(Vector3 direction)
     {
         if (active)
             return;
 
-        direction = flattenY ? Vector3.ProjectOnPlane(direction, Vector3.up) : direction;
+        direction = flattenY && !coliseum ? Vector3.ProjectOnPlane(direction, Vector3.up) : direction;
         if (direction.sqrMagnitude < 0.0001f)
             direction = transform.forward;
         dashDir = direction.normalized;
         observerPresentationActive = true;
         presentationStartedAt = Time.time;
-        presentationEndsAt = presentationStartedAt + duration;
+        presentationEndsAt = presentationStartedAt + (StandingStill ? StationaryDuration : BurstDuration);
         SpawnTrail();
         SpawnGreenHit();
         BeginFlashPresentation();
@@ -174,7 +207,7 @@ public class DashAbility : MonoBehaviour, IAbility
     public Vector3 GetActivationDirection()
     {
         Vector3 direction = orientation != null ? orientation.forward : transform.forward;
-        if (flattenY)
+        if (flattenY && !coliseum)
             direction.y = 0f;
         if (direction.sqrMagnitude < 0.0001f)
             direction = transform.forward;
@@ -185,11 +218,11 @@ public class DashAbility : MonoBehaviour, IAbility
     {
         Vector3 v = rb.linearVelocity;
 
-        if (flattenY)
+        if (flattenY && !coliseum)
         {
             Vector3 flat = new Vector3(v.x, 0f, v.z);
             float along = Vector3.Dot(flat, dashDir);
-            float delta = dashSpeed - along;
+            float delta = activeSpeed - along;
             if (delta <= 0f) return;
 
             rb.AddForce(dashDir * (delta * maintainAccel), ForceMode.Acceleration);
@@ -197,7 +230,7 @@ public class DashAbility : MonoBehaviour, IAbility
         else
         {
             float along = Vector3.Dot(v, dashDir);
-            float delta = dashSpeed - along;
+            float delta = activeSpeed - along;
             if (delta <= 0f) return;
 
             rb.AddForce(dashDir * (delta * maintainAccel), ForceMode.Acceleration);
@@ -236,20 +269,23 @@ public class DashAbility : MonoBehaviour, IAbility
             Quaternion.identity, trailSpawnPoint);
         effect.name = "Dash Green Hit";
         effect.transform.localScale = Vector3.one * 0.65f;
-        Destroy(effect, Mathf.Max(duration, trailLifetime));
+        Destroy(effect, Mathf.Max(BurstDuration, trailLifetime));
     }
+
+    internal void InterruptBurst() { if (active || observerPresentationActive) Stop(); }
 
     private void Stop()
     {
         active = false;
         observerPresentationActive = false;
-        SpawnEndBurst();
+        if (!Application.isBatchMode) SpawnEndBurst();
         EndFlashPresentation();
-        if (pm != null) pm.SetMovementSuppressed(false, -1f);
+        if (!BoundarySkyline.Enabled && pm != null) pm.SetMovementSuppressed(false, -1f);
     }
 
     private void OnDisable()
     {
+        active = false;
         observerPresentationActive = false;
         EndFlashPresentation();
     }

@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results source="mobile-baseline.xml" executed="15" passed="15">
+  <test-case fullname="ColiseumPlayModeTests.CoachDeployments" result="Passed" duration="18.774776" start-time="2026-12-05 21:32:39Z" end-time="2026-12-05 21:32:58Z" />
+  <test-case fullname="ColiseumPlayModeTests.CoreSiphonAndTimedFieldCleanup" result="Passed" duration="14.141836" start-time="2026-12-05 21:32:58Z" end-time="2026-12-05 21:33:12Z" />
+  <test-case fullname="ColiseumPlayModeTests.DomainThresholdAndKnockIn" result="Passed" duration="4.713477" start-time="2026-12-05 21:33:12Z" end-time="2026-12-05 21:33:17Z" />
+  <test-case fullname="ColiseumPlayModeTests.EverySpokeAtriumAndMonolithHasCameraClearance" result="Passed" duration="0.074037" start-time="2026-12-05 21:33:17Z" end-time="2026-12-05 21:33:17Z" />
+  <test-case fullname="ColiseumPlayModeTests.GlassOrbitAndBeamCarving" result="Passed" duration="2.285499" start-time="2026-12-05 21:33:17Z" end-time="2026-12-05 21:33:19Z" />
+  <test-case fullname="ColiseumPlayModeTests.JetAndHorizon" result="Passed" duration="7.389614" start-time="2026-12-05 21:33:19Z" end-time="2026-12-05 21:33:27Z" />
+  <test-case fullname="ColiseumPlayModeTests.LensingAndSnapRedirectOrdnance" result="Passed" duration="4.136864" start-time="2026-12-05 21:33:27Z" end-time="2026-12-05 21:33:31Z" />
+  <test-case fullname="ColiseumPlayModeTests.LoadoutAndLiveHud" result="Passed" duration="3.598441" start-time="2026-12-05 21:33:31Z" end-time="2026-12-05 21:33:34Z" />
+  <test-case fullname="ColiseumPlayModeTests.OrbDwarfAndMirage" result="Passed" duration="8.641251" start-time="2026-12-05 21:33:34Z" end-time="2026-12-05 21:33:43Z" />
+  <test-case fullname="ColiseumPlayModeTests.PermanentActionsAndIntercept" result="Passed" duration="7.719399" start-time="2026-12-05 21:33:43Z" end-time="2026-12-05 21:33:51Z" />
+  <test-case fullname="ColiseumPlayModeTests.ReflectedFlareAndGrapple" result="Passed" duration="7.046184" start-time="2026-12-05 21:33:51Z" end-time="2026-12-05 21:33:58Z" />
+  <test-case fullname="ColiseumPlayModeTests.SingularityBlocksLaneAndWellsBendShots" result="Passed" duration="4.185449" start-time="2026-12-05 21:33:58Z" end-time="2026-12-05 21:34:02Z" />
+  <test-case fullname="ColiseumPlayModeTests.SweptLineAndChargedWell" result="Passed" duration="13.014655" start-time="2026-12-05 21:34:02Z" end-time="2026-12-05 21:34:15Z" />
+  <test-case fullname="ColiseumPlayModeTests.SwordContestAndCrescent" result="Passed" duration="5.415877" start-time="2026-12-05 21:34:15Z" end-time="2026-12-05 21:34:20Z" />
+  <test-case fullname="ColiseumPlayModeTests.WellsLensAndAnchor" result="Passed" duration="11.695255" start-time="2026-12-05 21:34:20Z" end-time="2026-12-05 21:34:32Z" />
+</test-results>

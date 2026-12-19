@@ -11,6 +11,22 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
     private RectTransform workspace;
     private Vector2 dragOffset;
     private bool canMove = true;
+    private int fanSlot;
+    private Vector2 fanAnchorOffset;
+    private Vector2 fanWorkspaceSize;
+    private ControlLayoutSettings.ControlEntry fanDefault;
+
+    internal void UseFanSlot(int slot)
+    {
+        fanSlot = slot;
+        fanDefault = ControlLayoutSettings.DefaultFanEntry(slot);
+    }
+
+    internal void RefreshFanViewport()
+    {
+        if (fanDefault == null || workspace.rect.size == fanWorkspaceSize) return;
+        Apply(Capture());
+    }
 
     public void Initialize(string controlId, float baseSize, RectTransform parentWorkspace, bool allowMovement = true)
     {
@@ -30,6 +46,14 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
         Vector2 anchor = canMove
             ? new Vector2(Mathf.Clamp01(entry.x), Mathf.Clamp01(entry.y))
             : Vector2.one * 0.5f;
+        if (fanDefault != null)
+        {
+            fanWorkspaceSize = workspace.rect.size;
+            Vector2 center = ControlLayoutSettings.FanCenter(fanSlot, ControlLayoutSettings.FanUnit(fanWorkspaceSize.y));
+            fanAnchorOffset = new Vector2(1f + center.x / Mathf.Max(1f, fanWorkspaceSize.x) - fanDefault.x,
+                center.y / Mathf.Max(1f, fanWorkspaceSize.y) - fanDefault.y);
+            anchor += fanAnchorOffset;
+        }
         rect.anchorMin = anchor;
         rect.anchorMax = anchor;
         rect.pivot = new Vector2(0.5f, 0.5f);
@@ -40,6 +64,7 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
     public ControlLayoutSettings.ControlEntry Capture()
     {
         Vector2 anchor = canMove ? rect.anchorMin : Vector2.one * 0.5f;
+        if (fanDefault != null) anchor -= fanAnchorOffset;
         return new ControlLayoutSettings.ControlEntry(ControlId, anchor.x, anchor.y, Scale);
     }
 
@@ -94,7 +119,16 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
 
     private void UpdateSize()
     {
+        if (fanDefault != null)
+        {
+            ControlLayoutSettings.ConfigureFanControl(rect, fanSlot,
+                ControlLayoutSettings.FanUnit(workspace.rect.height), Scale / fanDefault.scale);
+            rect.anchoredPosition = Vector2.zero;
+            return;
+        }
+
         float size = BaseSize * Scale;
-        rect.sizeDelta = new Vector2(size, size);
+        rect.sizeDelta = new Vector2(size, ControlId == ControlLayoutSettings.CancelControlId
+            ? size * ControlLayoutSettings.CancelHeightRatio : size);
     }
 }

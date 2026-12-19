@@ -10,8 +10,8 @@ public class AttractThrow : MonoBehaviour, IAbility
     [SerializeField] private GameObject objectToThrow;
 
     [Header("Throw Power")]
-    [SerializeField] private float throwForce = 45f;
-    [SerializeField] private float throwUpwardForce = 4f;
+    [SerializeField] private float throwForce = 40f;
+    [SerializeField] private float throwUpwardForce = 0f;
     [SerializeField] private float cooldown = 3f;
     [SerializeField, Min(0.5f)] private float launchHeightAbovePlayerCenter = 1.35f;
 
@@ -40,7 +40,7 @@ public class AttractThrow : MonoBehaviour, IAbility
 
     public void Activate()
     {
-        if (Time.time < nextReadyTime)
+        if (!ColiseumMap.Selected && Time.time < nextReadyTime)
             return;
 
         ResolveReferences();
@@ -56,7 +56,7 @@ public class AttractThrow : MonoBehaviour, IAbility
             return;
         }
 
-        nextReadyTime = Time.time + cooldown;
+        nextReadyTime = Time.time + (BoundarySkyline.Enabled ? PlayerAbilities.MovementCooldown(this,cooldown) : cooldown);
         ThrowOnce();
     }
 
@@ -81,10 +81,10 @@ public class AttractThrow : MonoBehaviour, IAbility
 
     public void ActivateFromNetwork(Vector3 spawnPos, Vector3 dir)
     {
-        if (Time.time < nextReadyTime)
+        if (!ColiseumMap.Selected && Time.time < nextReadyTime)
             return;
 
-        nextReadyTime = Time.time + cooldown;
+        nextReadyTime = Time.time + (BoundarySkyline.Enabled ? PlayerAbilities.MovementCooldown(this,cooldown) : cooldown);
         ThrowOnce(spawnPos, dir);
     }
 
@@ -106,6 +106,11 @@ public class AttractThrow : MonoBehaviour, IAbility
         if (field != null)
             field.ConfigureField(attractionForce, fieldAcceleration);
 
+        if (field && ownerPm)
+        {
+            field.launchKit=ownerPm.GetComponent<PlayerAbilities>();
+            field.launchDirection=dir;
+        }
         NetworkIdentity.Spawn(projectile, objectToThrow);
 
         Rigidbody rb = projectile.GetComponent<Rigidbody>();
@@ -118,7 +123,8 @@ public class AttractThrow : MonoBehaviour, IAbility
 
         SetupProjectileRigidbody(rb);
 
-        Vector3 launchVelocity = dir * throwForce + Vector3.up * throwUpwardForce;
+        Vector3 launchVelocity = ProjectileLaunchUtility.LaunchForce(dir,
+            throwForce, throwUpwardForce, BoundarySkyline.Enabled);
 
         rb.linearVelocity = Vector3.zero;
         rb.angularVelocity = Vector3.zero;

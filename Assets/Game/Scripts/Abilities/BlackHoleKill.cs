@@ -16,6 +16,10 @@ public class BlackHoleKill : MonoBehaviour
     [SerializeField] private float lifetimeSeconds = 5f;
 
     private PlayerMovement ownerPm;
+    public BoundaryPlayerState CityCaster { get; private set; }
+    private SphereCollider damageSphere;
+    private Collider[] launchOwnerShapes;
+    private NetworkIdentity cityProjectile;
     private float destroyTime;
     private Material blackHoleVfxMaterial;
     private Material eventHorizonMaterial;
@@ -29,7 +33,10 @@ public class BlackHoleKill : MonoBehaviour
     private Transform eventHorizon;
     private float nextOrbitSparkTime;
     private float nextEscapingParticleTime;
-    private bool implosionSpawned;
+    private bool flightEnded;
+    private Transform cityCore, haloBillboard;
+    private Camera viewCamera;
+    private float coreScale = 1f;
 
     private static readonly Color BlackGlow = new Color(0.16f, 0.015f, 0.32f, 0.9f);
     private static readonly Color AccretionGlow = new Color(0.62f, 0.08f, 1f, 0.96f);
@@ -43,10 +50,26 @@ public class BlackHoleKill : MonoBehaviour
     public void Init(PlayerMovement owner)
     {
         ownerPm = owner;
+        CityCaster = owner != null ? owner.GetComponent<BoundaryPlayerState>() : null;
+        if (BoundarySkyline.Enabled && CityCaster != null)
+        {
+            foreach (var sphere in GetComponentsInChildren<SphereCollider>())
+                if (sphere.isTrigger) { damageSphere = sphere; break; }
+            if (damageSphere != null)
+            {
+                launchOwnerShapes = owner.GetComponentsInChildren<Collider>();
+                RefreshLaunchClearance();
+            }
+        }
 
         destroyTime = Time.time + lifetimeSeconds;
 
         Debug.Log("[BlackHoleKill] Init owner=" + (ownerPm != null ? ownerPm.name : "NULL"));
+    }
+
+    private void Awake()
+    {
+        if (BoundarySkyline.Enabled) cityProjectile = GetComponentInParent<NetworkIdentity>();
     }
 
     private void Start()
@@ -68,12 +91,71 @@ public class BlackHoleKill : MonoBehaviour
 
     private void Update()
     {
-        UpdateAccretionVisual();
-        if (Time.time >= destroyTime)
+        if (BoundarySkyline.Enabled && !Application.isBatchMode)
         {
-            SpawnImplosion(transform.position);
-            Destroy(gameObject);
+            if (viewCamera == null) viewCamera = Camera.main;
+            if (viewCamera != null)
+            {
+                coreScale = ViewCoreScale(Vector3.Distance(viewCamera.transform.position, transform.position));
+                if (cityCore != null) cityCore.localScale = Vector3.one * coreScale;
+                if (haloBillboard != null) haloBillboard.localScale = Vector3.one * coreScale;
+            }
         }
+        UpdateAccretionVisual();
+        if (Time.time >= destroyTime) EndFlight();
+    }
+
+    // The authored sphere is a world unit in radius. Cap its apparent
+    // size near the camera while leaving the luminous accretion arcs full-size.
+    public static float ViewCoreScale(float distance) => Mathf.Clamp01((distance - 0.12f) / 4.5f);
+
+    public bool ProtectsLaunchOwner(BoundaryPlayerState state) =>
+        state != null && launchOwnerShapes != null && state == CityCaster;
+
+    private void FixedUpdate() => RefreshLaunchClearance();
+
+    private void RefreshLaunchClearance()
+    {
+        if (launchOwnerShapes == null || damageSphere == null) return;
+        var t = damageSphere.transform;
+        Vector3 scale = t.lossyScale;
+        float radius = damageSphere.radius * Mathf.Max(Mathf.Abs(scale.x),
+            Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+        if (!TouchesShooter(t.TransformPoint(damageSphere.center), radius, launchOwnerShapes))
+            launchOwnerShapes = null;
+    }
+
+    public static bool TouchesShooter(Vector3 center, float radius, Collider[] shooterShapes)
+    {
+        float clearance = radius + Physics.defaultContactOffset;
+        foreach (var shape in shooterShapes)
+        {
+            if (shape == null || !shape.enabled || shape.isTrigger || !shape.gameObject.activeInHierarchy) continue;
+            if ((shape.ClosestPoint(center) - center).sqrMagnitude <= clearance * clearance) return true;
+        }
+        return false;
+    }
+
+    public void ReflectFrom(BoundaryPlayerState defender)
+    {
+        CityCaster = defender;
+        launchOwnerShapes = null;
+    }
+
+    internal void EndFlight()
+    {
+        if (flightEnded || !Application.isPlaying) return;
+        if (cityProjectile != null)
+        {
+            if (!cityProjectile.isSpawned || !cityProjectile.isServer) return;
+            flightEnded = true;
+            BoundaryMatchController.Instance?.ServerPresentBlackHoleEnd(transform.position);
+            cityProjectile.Despawn();
+            return;
+        }
+        flightEnded = true;
+        PresentImplosion(transform.position);
+        Destroy(gameObject);
     }
 
     private void OnTriggerEnter(Collider other)
@@ -94,13 +176,17 @@ public class BlackHoleKill : MonoBehaviour
 
         BoundaryPlayerState state = other.GetComponentInParent<BoundaryPlayerState>();
         if (state != null)
-            state.ServerRegisterBlackHoleContact(gameObject.GetInstanceID(), AbilityContactDamageMultiplier);
+        {
+            if (ProtectsLaunchOwner(state)) return;
+            if (BoundarySkyline.Enabled &&
+                (CityFractureWorld.ShieldBlocks(state, transform.position) ||
+                !CityShotAim.HasExposure(Physics.defaultPhysicsScene, transform.position, state.transform.position))) return;
+            state.ServerRegisterBlackHoleContact(gameObject.GetInstanceID(), AbilityContactDamageMultiplier, CityCaster);
+        }
     }
 
     private void OnDestroy()
     {
-        if (!implosionSpawned && Application.isPlaying)
-            SpawnImplosion(transform.position);
         if (blackHoleVfxMaterial != null)
             Destroy(blackHoleVfxMaterial);
         if (eventHorizonMaterial != null)
@@ -117,6 +203,18 @@ public class BlackHoleKill : MonoBehaviour
         if (blackHoleVfxMaterial == null)
             return;
 
+        if (BoundarySkyline.Enabled && TryGetComponent(out MeshRenderer prefabRenderer) &&
+            TryGetComponent(out MeshFilter prefabMesh))
+        {
+            // Only the visual scales. The replicated root and its damage
+            // trigger retain full size for every observer.
+            var core = new GameObject("View-scaled singularity core", typeof(MeshFilter), typeof(MeshRenderer));
+            cityCore = core.transform;
+            cityCore.SetParent(transform, false);
+            core.GetComponent<MeshFilter>().sharedMesh = prefabMesh.sharedMesh;
+            core.GetComponent<MeshRenderer>().sharedMaterials = prefabRenderer.sharedMaterials;
+            prefabRenderer.enabled = false;
+        }
         eventHorizon = CreateEventHorizon();
         CreateCoreParticle("Black Hole Dark Halo", BlackGlow, 1.28f);
 
@@ -198,7 +296,8 @@ public class BlackHoleKill : MonoBehaviour
         main.simulationSpace = ParticleSystemSimulationSpace.Local;
         ParticleSystem.EmissionModule emission = core.emission;
         emission.rateOverTime = 0f;
-        emission.SetBurst(0, new ParticleSystem.Burst(0f, 1));
+        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
+        haloBillboard = coreObject.transform;
         core.GetComponent<ParticleSystemRenderer>().sharedMaterial = blackHoleVfxMaterial;
         core.Play();
     }
@@ -252,7 +351,7 @@ public class BlackHoleKill : MonoBehaviour
         if (eventHorizon != null)
         {
             float pulse = 0.88f + Mathf.Sin(Time.time * 7f) * 0.06f;
-            eventHorizon.localScale = Vector3.one * pulse;
+            eventHorizon.localScale = Vector3.one * (pulse * coreScale);
             eventHorizon.Rotate(0f, 95f * Time.deltaTime, 0f, Space.Self);
         }
 
@@ -403,11 +502,11 @@ public class BlackHoleKill : MonoBehaviour
         fieldObject.GetComponent<BlackHoleDarknessVisual>().Configure(volume, DarknessRadius);
     }
 
-    private void SpawnImplosion(Vector3 center)
+    internal static void PresentImplosion(Vector3 center)
     {
-        if (implosionSpawned || !Application.isPlaying)
+        if (!Application.isPlaying || Application.isBatchMode ||
+            SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             return;
-        implosionSpawned = true;
         SfxManager.PlayBlackHoleImplosion(center);
 
         Material material = CreateMobileSafeVfxMaterial();
@@ -529,7 +628,7 @@ internal sealed class BlackHoleDarknessVisual : MonoBehaviour
 
         float distance = Vector3.Distance(targetCamera.transform.position, transform.position);
         float proximity = Mathf.Clamp01(1f - distance / radius);
-        volume.weight = Mathf.SmoothStep(0f, MaximumDarknessWeight, proximity);
+        volume.weight = Mathf.SmoothStep(0f, BoundarySkyline.Enabled ? 0.3f : MaximumDarknessWeight, proximity);
     }
 }
 

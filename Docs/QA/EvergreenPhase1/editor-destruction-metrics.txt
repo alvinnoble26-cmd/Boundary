@@ -1,0 +1,1 @@
+width=1920 height=1080 samples=60 broken=3 editor_console_errors=0 fps=334.68 mean_frame_ms=2.99 editor_mean_batches=358.1 editor_peak_gc_bytes=50835

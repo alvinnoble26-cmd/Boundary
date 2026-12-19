@@ -1,0 +1,1017 @@
+#if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+using System.Collections;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.EventSystems;
+
+public class StarMatchTests
+{
+    [Test] public void StarGrabReachIsNineAndThreeEighthsUnits() => Assert.AreEqual(9.375f,StarMatchState.PickupRadius);
+
+    [Test] public void ThrowPowerIsContinuousAndCapped()
+    {
+        Assert.AreEqual(35f,StarMatchState.ChargedSpeed(0));
+        float prev=35f;
+        for(int i=1;i<=20;i++)
+        {
+            float speed=StarMatchState.ChargedSpeed(i*StarMatchState.ChargeSeconds/20);
+            Assert.Greater(speed,prev);
+            prev=speed;
+        }
+        Assert.AreEqual(40.25f,StarMatchState.ChargedSpeed(100),.00001f);
+    }
+
+    [TestCase(0f)]
+    [TestCase(.575f)]
+    [TestCase(1.15f)]
+    public void SolarShotInheritsTwentyPercentOfCappedCarrierMotion(float duration)
+    {
+        float speed=StarMatchState.ChargedSpeed(duration);
+        foreach (Vector3 motion in new[] {new Vector3(4,11,23),new Vector3(-6,-9,-30),Vector3.back*300f})
+        {
+            Vector3 aim = new Vector3(.6f,0,.8f);
+            Vector3 velocity = StarMatchState.BowVelocity(aim,duration,motion);
+            float cap = Mathf.Lerp(42f,46.53816f,Mathf.InverseLerp(35f,40.25f,speed));
+            Vector3 expected = aim*speed + Vector3.ClampMagnitude(motion,cap)*.2f;
+            Assert.Less(Vector3.Distance(velocity,expected),.001f);
+        }
+        Assert.AreEqual(Vector3.up*(speed*(15f/35f)),StarMatchState.BowVelocity(Vector3.up,duration,Vector3.zero));
+    }
+
+    [Test] public void AnnularButtonRejectsTheCenterAndAdjacentSector()
+    {
+        var obj=new GameObject("Sector",typeof(RectTransform),typeof(ColiseumTouchArc));
+        try
+        {
+            var arc=obj.GetComponent<ColiseumTouchArc>();
+            arc.inner=40;arc.outer=90;arc.angle=90;arc.span=43;
+            Assert.IsTrue(arc.IsRaycastLocationValid(Vector2.up*65,null));
+            Assert.IsFalse(arc.IsRaycastLocationValid(Vector2.up*20,null));
+            Assert.IsFalse(arc.IsRaycastLocationValid(Vector2.up*95,null));
+            Assert.IsFalse(arc.IsRaycastLocationValid(new Vector2(-45,45),null));
+        }
+        finally { Object.DestroyImmediate(obj); }
+    }
+
+    [Test] public void LobbyCodesKeepTheReleasedFourDigitFormat()
+    {
+        var generate = typeof(FirebaseLobbyManager).GetMethod("GenerateLobbyCode",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(generate);
+        for (int i = 0; i < 64; i++)
+            StringAssert.IsMatch("^[0-9]{4}$", (string)generate.Invoke(null, null));
+    }
+
+    [TestCase(0d, false, false, "join")]
+    [TestCase(119.999d, true, false, "poll")]
+    [TestCase(120d, true, false, "timeout")]
+    [TestCase(120d, true, true, "cancel")]
+    public void QueueFallbackSelectsTheCorrectOperation(double elapsed, bool joined, bool cancelling, string expected)
+    {
+        var next = typeof(ColiseumMatchSearch).GetMethod("NextAction",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(next);
+        Assert.AreEqual(expected, next.Invoke(null, new object[] { elapsed, joined, cancelling }));
+    }
+
+    [TestCase(699, SeasonProgressionRules.Tier.Bronze)]
+    [TestCase(700, SeasonProgressionRules.Tier.Silver)]
+    [TestCase(1000, SeasonProgressionRules.Tier.Gold)]
+    [TestCase(1300, SeasonProgressionRules.Tier.Platinum)]
+    [TestCase(1600, SeasonProgressionRules.Tier.Diamond)]
+    [TestCase(2000, SeasonProgressionRules.Tier.Apex)]
+    public void RankedTierThresholdsAreOrdered(int rating, SeasonProgressionRules.Tier expected)
+    {
+        Assert.AreEqual(expected, SeasonProgressionRules.TierForRating(rating));
+    }
+
+    [Test]
+    public void WeeklyChallengesAndSeasonsRollOverInUtc()
+    {
+        var monday = new System.DateTimeOffset(2026, 1, 5, 0, 0, 0, System.TimeSpan.Zero);
+        Assert.AreEqual(SeasonProgressionRules.SkillChallenge.Score,
+            SeasonProgressionRules.ChallengeForWeek(monday.AddTicks(-1)));
+        Assert.AreEqual(SeasonProgressionRules.SkillChallenge.Grapple,
+            SeasonProgressionRules.ChallengeForWeek(monday));
+        Assert.AreEqual(SeasonProgressionRules.SkillChallenge.ChargeThrow,
+            SeasonProgressionRules.ChallengeForWeek(monday.AddDays(7)));
+        Assert.AreEqual(20261, SeasonProgressionRules.SeasonKey(monday));
+        Assert.AreEqual(20262, SeasonProgressionRules.SeasonKey(monday.AddMonths(3)));
+    }
+
+    [Test] public void ObjectiveArrowUsesTheInsetAndTurnsForTargetsBehindTheCamera()
+    {
+        var size = new Vector2(1920f, 1080f);
+        Assert.IsFalse(BoundaryHUD.TryObjectiveEdge(new Vector3(.5f, .5f, 1f), size, size, 66f, out _, out _));
+        Assert.IsTrue(BoundaryHUD.TryObjectiveEdge(new Vector3(1.2f, .5f, 1f), size, size, 66f, out var right, out var edge));
+        Assert.AreEqual(Vector2.right, right);
+        Assert.AreEqual(new Vector2(894f, 0f), edge);
+        Assert.IsTrue(BoundaryHUD.TryObjectiveEdge(new Vector3(1.2f, .5f, -1f), size, size, 66f, out var left, out _));
+        Assert.AreEqual(Vector2.left, left);
+        Assert.IsTrue(BoundaryHUD.TryObjectiveEdge(new Vector3(.5f, .5f, -1f), size, size, 66f, out var back, out _));
+        Assert.AreEqual(Vector2.down, back);
+    }
+
+    [Test] public void DysonDetectsFastShotsAcrossTheFullSphere()
+    {
+        Assert.IsTrue(StarMatchState.CrossesDyson(Vector3.left * 18, Vector3.right * 18));
+        Assert.IsTrue(StarMatchState.CrossesDyson(Vector3.up * 4 + Vector3.left * 18, Vector3.up * 4 + Vector3.right * 18));
+        Assert.IsFalse(StarMatchState.CrossesDyson(Vector3.up * 5 + Vector3.left * 18, Vector3.up * 5 + Vector3.right * 18));
+        Assert.IsTrue(StarMatchState.CrossesDyson(Vector3.zero, Vector3.zero));
+    }
+
+    [Test] public void StarFallsAtTenUnitsPerSecondSquared()
+    {
+        Assert.AreEqual(Vector3.down * 10f, StarMatchState.BallGravity);
+        var drop = StarMatchState.BallisticDisplacement(Vector3.zero, StarMatchState.BallGravity, 1f);
+        Assert.AreEqual(Vector3.down * 5f,drop);
+    }
+
+    [Test] public void BallisticStepMatchesTwoHalfSteps()
+    {
+        var velocity = new Vector3(13f, 3f, -8f);
+        var gravity = Vector3.down * 25f;
+        const float dt = .02f;
+        var full = StarMatchState.BallisticDisplacement(velocity, gravity, dt);
+        var first = StarMatchState.BallisticDisplacement(velocity, gravity, dt / 2f);
+        var second = StarMatchState.BallisticDisplacement(velocity + gravity * (dt / 2f), gravity, dt / 2f);
+        Assert.Less((full - first - second).magnitude, .00001f);
+    }
+
+    [Test] public void BounceRetainsTangentAndOnlyReflectsAnIncomingNormal()
+    {
+        var incoming = new Vector3(10f, -5f, 0f);
+        Assert.Less((new Vector3(8.8f, 2.4f, 0f) -
+            StarMatchState.BounceVelocity(incoming, Vector3.up, .48f)).magnitude, .00001f);
+        Assert.AreEqual(Vector3.up, StarMatchState.BounceVelocity(Vector3.up, Vector3.up, .48f));
+    }
+
+    [Test] public void ThrowAimReachesAnElevatedCoreAndRejectsOutOfRange()
+    {
+        Vector3 gravity=Vector3.down*25;
+        Vector3 target=new Vector3(24,8,-9);
+        Assert.IsTrue(StarMatchState.TryAim(target,gravity,out Vector3 aim,out float flight));
+        Vector3 arrival=aim*StarMatchState.ThrowSpeed*flight+gravity*(.5f*flight*flight);
+        Assert.Less(Vector3.Distance(target,arrival),.001f);
+        Assert.IsFalse(StarMatchState.TryAim(Vector3.forward*100,gravity,out _,out _));
+    }
+
+    [Test] public void CutFacesPreserveSourceTextureAndPaletteCoordinates()
+    {
+        var root=new GameObject("Fracture texture sample");
+        var filter=root.AddComponent<MeshFilter>();
+        var type=typeof(CityFractureWorld).Assembly.GetType("CityFractureEffects",true);
+        var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        var effects=System.Activator.CreateInstance(type,flags,null,new object[]{root.transform},null);
+        try
+        {
+            var triangle=new[]{Vector3.zero,Vector3.right*3,Vector3.up*2};
+            var uv=new System.Collections.Generic.List<Vector4>{
+                new Vector4(4,8,0,3),new Vector4(6,8,0,3),new Vector4(4,9,0,3)};
+            type.GetMethod("StyleFace",flags).Invoke(effects,new object[]{filter,triangle,new[]{0,1,2},uv,Vector3.zero,3,15});
+            var actual=new System.Collections.Generic.List<Vector4>();
+            filter.sharedMesh.GetUVs(0,actual);
+            Assert.AreEqual(72,actual.Count);
+            Assert.Less(Vector4.Distance((uv[0]+uv[1]+uv[2])/3,actual[0]),.0001f);
+            foreach (var v in actual)
+            {
+                Assert.That(v.x,Is.InRange(4,6));
+                Assert.That(v.y,Is.InRange(8,9.13));
+                Assert.AreEqual(3,v.w);
+            }
+        }
+        finally
+        {
+            type.GetMethod("Dispose",flags|System.Reflection.BindingFlags.Public)?.Invoke(effects,null);
+            Object.DestroyImmediate(root);
+        }
+    }
+
+    [Test] public void ArenaAndAimRejectPitAndInvalidVectors()
+    {
+        Assert.IsFalse(StarMatchState.InArena(Vector3.zero));
+        Assert.IsTrue(StarMatchState.InArena(Vector3.forward*144));
+        Assert.IsFalse(StarMatchState.InArena(Vector3.forward*240));
+        Assert.IsFalse(StarMatchState.InArena(new Vector3(-97,-12.62f,36)));
+        Assert.IsTrue(StarMatchState.InArena(new Vector3(0,-3,101)));
+        Assert.IsTrue(StarMatchState.InArena(new Vector3(0,12,187)));
+        Assert.IsTrue(StarMatchState.InArena(new Vector3(0,75,187)));
+        Assert.IsFalse(StarMatchState.InArena(new Vector3(0,75.01f,187)));
+        Assert.IsTrue(StarMatchState.InArena(new Vector3(0,5,187)));
+        Assert.IsFalse(StarMatchState.InArena(new Vector3(0,4.99f,187)));
+        Assert.IsFalse(StarMatchState.ValidAim(new Vector3(float.NaN,0,0)));
+        Assert.IsFalse(StarMatchState.ValidAim(Vector3.positiveInfinity));
+        Assert.IsTrue(StarMatchState.ValidAim(Vector3.up));
+    }
+}
+
+public static partial class ColiseumPlayScenarios
+{
+    public static IEnumerator StarBowCatchDrawAndReturn()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        yield return Until(() => match.Stars.active, "Waiting for star", 4);
+        var owner = rider.GetComponent<BoundaryPlayerState>();
+        Assert.IsTrue(BoundaryPlayerState.TryGetOpponent(owner,out var defender));
+        var eye = rider.GetComponentInChildren<Cam>(true).GameplayCamera;
+        int priorSound = -1;
+        for (int shot = 0; shot < 10; shot++)
+        {
+            rider.rb.position = rider.transform.position = match.Stars.ball;
+            rider.rb.linearVelocity = Vector3.zero;
+            Physics.SyncTransforms();
+            Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,false,Vector3.forward,false), $"Catch {shot}: carrier={match.Stars.carrier}, active={match.Stars.active}, respawning={owner.Respawning}, distance={Vector3.Distance(owner.transform.position,match.Stars.ball)}");
+            Place(rider, ColiseumGeometry.Polar(165f,188f,14f));
+            float duration = shot == 1 ? .575f : shot == 2 ? 1.2f : shot == 3 ? .8f : .02f;
+            Server(match,"StartStarCharge",owner);
+            Assert.Greater(match.Stars.chargeStarted,0);
+            double began = match.Stars.chargeStarted;
+            yield return Until(() => match.NetworkTime-began >= duration,"Draw timeline",4);
+            if (shot == 3)
+            {
+                Server(match,"CancelStarCharge",defender);
+                Assert.Greater(match.Stars.chargeStarted,0,"Another fighter canceled the carrier's draw");
+                Server(match,"CancelStarCharge",owner);
+                Assert.AreEqual(0,match.Stars.chargeStarted);
+                yield return new WaitForSeconds(.26f);
+                Assert.IsTrue(match.CarryingStar(owner));
+                Server(match,"StartStarCharge",owner);
+            }
+            Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,true,eye.transform.forward,false));
+            Assert.IsFalse(match.CarryingStar(owner));
+            Assert.AreEqual(0,match.Stars.chargeStarted);
+            var gun = rider.transform.Find("Solar blaster").GetComponent("StarBowView");
+            int sound = (int)gun.GetType().GetField("lastShot",PrivateInstance).GetValue(gun);
+            Assert.That(sound,Is.InRange(0,3));
+            Assert.AreNotEqual(priorSound,sound,"Consecutive shots repeated their discharge sample");
+            priorSound = sound;
+            double launched = match.NetworkTime;
+            yield return Until(() => match.NetworkTime-launched >= 1.01,"Release lock",3);
+        }
+        yield return null;
+    }
+
+    public static IEnumerator EquippedSkinColorsTheBlockArmsAndBow()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        var owner = rider.GetComponent<BoundaryPlayerState>();
+        var kit = rider.GetComponent<PlayerAbilities>();
+        yield return Until(() => match.Stars.active,"Waiting for star",4);
+        rider.rb.position = rider.transform.position = match.Stars.ball;
+        Physics.SyncTransforms();
+        Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,false,Vector3.forward,false));
+        var finishes = new System.Collections.Generic.HashSet<Mesh>();
+        foreach (string skin in new[] { "beard","turtle","sun_ducker","stripes" })
+        {
+            kit.ConfigurePracticeDummySkin(skin);
+            yield return null;
+            yield return null;
+            var bow = rider.transform.Find("Solar blaster");
+            Assert.IsNotNull(bow);
+            var forearm = bow.Find("Trigger forearm");
+            Assert.IsNotNull(forearm);
+            Assert.AreEqual("Cube",forearm.GetComponent<MeshFilter>().sharedMesh.name);
+            Assert.IsNull(bow.Find("Trigger upper arm"));
+            Assert.IsNull(bow.Find("Support upper arm"));
+            Assert.IsFalse(bow.Find("Support forearm").gameObject.activeSelf);
+            Assert.IsTrue(bow.Find("Fire switch").gameObject.activeSelf);
+            var material = forearm.GetComponent<MeshRenderer>().sharedMaterial;
+            if (skin == "stripes") Assert.AreSame(SkinAssetCatalog.Load().stripesBodyMaterial.mainTexture,material.mainTexture);
+            if (skin == "turtle") Assert.Greater(material.color.g,material.color.r);
+            if (skin == "sun_ducker") Assert.AreEqual(Color.black,material.color);
+            if (skin == "beard") Assert.AreEqual(Color.white,material.color);
+            Assert.IsTrue(finishes.Add(bow.Find("Receiver").GetComponentInChildren<MeshFilter>().sharedMesh),"Duplicate bow finish: "+skin);
+        }
+    }
+
+    public static IEnumerator DamageFumblesStarAwayFromImpact()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        var carrier = rider.GetComponent<BoundaryPlayerState>();
+        yield return Until(() => match.Stars.active && !carrier.IsServerInvulnerable, "Waiting for vulnerable carrier", 6);
+        Assert.IsTrue(BoundaryPlayerState.TryGetOpponent(carrier, out var attacker));
+        rider.rb.position = rider.transform.position = match.Stars.ball;
+        Physics.SyncTransforms();
+        Assert.IsTrue((bool)Server(match, "ServerStarAction", carrier, false, Vector3.forward, false));
+        rider.rb.position = rider.transform.position = new Vector3(0,65,144);
+        Physics.SyncTransforms();
+        Vector3 incoming = -carrier.transform.forward;
+        var hit = typeof(BoundaryPlayerState).GetMethod("ServerTryApplyCityHit", PrivateInstance,
+            null, new[] { typeof(BoundaryPlayerState), typeof(float), typeof(Vector3) }, null);
+        Assert.IsTrue((bool)hit.Invoke(carrier, new object[] { attacker, 3f, incoming * 8f }));
+        Assert.IsFalse(match.CarryingStar(carrier));
+        var velocity = (Vector3)typeof(BoundaryMatchController).GetField("ballVelocity",PrivateInstance).GetValue(match);
+        Assert.Less(Vector3.Distance(incoming * 10f, velocity), .001f);
+    }
+
+    public static IEnumerator MovingStarRelease()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        var owner = rider.GetComponent<BoundaryPlayerState>();
+        yield return Until(() => match.Stars.active, "Waiting for star", 4);
+        rider.rb.position = rider.transform.position = match.Stars.ball;
+        Physics.SyncTransforms();
+        Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,false,Vector3.forward,false));
+        rider.rb.position = rider.transform.position = new Vector3(0,65,144);
+        rider.rb.linearVelocity = Vector3.right * 25f;
+        Physics.SyncTransforms();
+        Server(rider.GetComponent<PlayerAbilities>(), "StarButton", true, Vector3.forward, false);
+        Assert.IsFalse(match.CarryingStar(owner));
+        var velocity = (Vector3)typeof(BoundaryMatchController).GetField("ballVelocity",PrivateInstance).GetValue(match);
+        Assert.Less(Vector3.Distance(new Vector3(5,0,35), velocity), .001f,
+            "The shot must inherit lateral velocity on the frame Fire is pressed.");
+        var launch = match.Stars.ball;
+        yield return new WaitForFixedUpdate();
+        yield return new WaitForFixedUpdate();
+        Assert.Greater(match.Stars.ball.x, launch.x);
+        Assert.Greater(match.Stars.ball.z, launch.z);
+    }
+
+    public static IEnumerator PointBlankStarRebounds()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        var owner = rider.GetComponent<BoundaryPlayerState>();
+        yield return Until(() => match.Stars.active, "Waiting for star", 4);
+        rider.rb.position = rider.transform.position = match.Stars.ball;
+        Physics.SyncTransforms();
+        Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,false,Vector3.forward,false));
+        var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        try
+        {
+            Vector3 origin = new Vector3(0,65,144);
+            wall.layer = 3;
+            wall.transform.position = origin + Vector3.right;
+            wall.transform.localScale = new Vector3(1,8,8);
+            rider.rb.position = rider.transform.position = origin;
+            rider.rb.linearVelocity = Vector3.zero;
+            Physics.SyncTransforms();
+            Server(rider.GetComponent<PlayerAbilities>(), "StarButton", true, Vector3.right, false);
+            Assert.IsFalse(match.CarryingStar(owner), "Host fire releases in the input frame");
+            float releaseX = match.Stars.ball.x;
+            Assert.LessOrEqual(releaseX + StarMatchState.BallRadius, origin.x + .501f);
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            Assert.Less(match.Stars.ball.x, releaseX - .1f, "Rebound must move away from the wall");
+        }
+        finally { Object.Destroy(wall); }
+    }
+
+    public static IEnumerator SolarBlasterCarriesBeyondOneStationDiameter()
+    {
+        yield return StartHost(liveCombat:true);
+        var match=BoundaryMatchController.Instance;
+        var owner=rider.GetComponent<BoundaryPlayerState>();
+        yield return Until(() => match.Stars.active,"Waiting for star",4);
+        rider.rb.position=rider.transform.position=match.Stars.ball;
+        Physics.SyncTransforms();
+        Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,false,Vector3.forward,false));
+        var deck=GameObject.CreatePrimitive(PrimitiveType.Cube);
+        try
+        {
+            deck.layer=3;
+            deck.transform.position=new Vector3(8,73,144);
+            deck.transform.localScale=new Vector3(80,.5f,10);
+            Place(rider,deck.transform.position+new Vector3(39,.25f,0));
+            Server(match,"StartStarCharge",owner);
+            yield return Until(() => match.NetworkTime-match.Stars.chargeStarted >= StarMatchState.ChargeSeconds,"Charge",3);
+            Vector3 origin=rider.transform.position;
+            Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,true,Vector3.right,false));
+            float oldLimit = 2f * ColiseumLandmarks.StationRadius;
+            yield return Until(() => match.Stars.ball.x > origin.x + oldLimit,
+                "Shot did not cross the former range limit", 3);
+            float crossedAt = match.Stars.ball.x;
+            yield return Until(() => match.Stars.ball.x > crossedAt + 5f,
+                "Shot lost forward momentum after crossing the former limit", 1);
+        }
+        finally { Object.Destroy(deck); }
+    }
+
+    public static IEnumerator MissedBowShotBouncesOnce()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        var owner = rider.GetComponent<BoundaryPlayerState>();
+        yield return Until(() => match.Stars.active,"Waiting for star",4);
+        rider.rb.position = rider.transform.position = match.Stars.ball;
+        Physics.SyncTransforms();
+        Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,false,Vector3.forward,false));
+        var deck = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        try
+        {
+            deck.layer = 3;
+            deck.transform.position = new Vector3(0,54,144);
+            deck.transform.localScale = new Vector3(16,.5f,16);
+            Place(rider,deck.transform.position+Vector3.up*.25f);
+            Server(match,"StartStarCharge",owner);
+            Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,true,Vector3.up,false));
+            float previous = match.Stars.ball.y;
+            bool descending = false;
+            int rebounds = 0;
+            for (int tick=0;tick<300;tick++)
+            {
+                yield return new WaitForFixedUpdate();
+                float height = match.Stars.ball.y;
+                if (height < previous-.002f) descending = true;
+                if (descending && height > previous+.002f) { rebounds++; descending = false; }
+                previous = height;
+            }
+            Assert.AreEqual(1,rebounds);
+            Assert.That(previous,Is.EqualTo(deck.transform.position.y+.25f+StarMatchState.BallRadius).Within(.08f));
+            rider.rb.position = rider.transform.position = match.Stars.ball;
+            Physics.SyncTransforms();
+            Assert.IsTrue((bool)Server(match,"ServerStarAction",owner,false,Vector3.forward,false));
+        }
+        finally { Object.Destroy(deck); }
+    }
+
+    public static IEnumerator KeyboardGrabsAndThrowsStarBall()
+    {
+        yield return StartHost(liveCombat: true);
+        var match = BoundaryMatchController.Instance;
+        yield return Until(() => match.Stars.active, "No objective spawn", 4);
+        var state = rider.GetComponent<BoundaryPlayerState>();
+        var settings = UnityEngine.InputSystem.InputSystem.settings;
+        var oldBackground = settings.backgroundBehavior;
+        var oldFocus = settings.editorInputBehaviorInPlayMode;
+        settings.backgroundBehavior = UnityEngine.InputSystem.InputSettings.BackgroundBehavior.IgnoreFocus;
+        settings.editorInputBehaviorInPlayMode = UnityEngine.InputSystem.InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        var keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+        UnityEngine.InputSystem.InputSystem.EnableDevice(keyboard);
+        try
+        {
+            void SetKey(bool down)
+            {
+                var keys = down
+                    ? new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.T)
+                    : new UnityEngine.InputSystem.LowLevel.KeyboardState();
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, keys);
+            }
+
+            Place(rider, match.Stars.ball + Vector3.forward * 2f);
+            SetKey(true);
+            yield return Until(() => match.CarryingStar(state), "Pressing T did not grab the Star Ball", 2);
+            SetKey(false);
+            yield return null;
+            yield return null;
+            Assert.IsTrue(match.CarryingStar(state), "Releasing the grab press should keep the ball.");
+
+            SetKey(true);
+            yield return Until(() => !match.CarryingStar(state), "Pressing T did not fire", 2);
+            SetKey(false);
+
+        }
+        finally
+        {
+            UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard);
+            settings.editorInputBehaviorInPlayMode = oldFocus;
+            settings.backgroundBehavior = oldBackground;
+        }
+    }
+
+    public static IEnumerator DysonSpawnsOnDistantRoofsAtDifferentHeights()
+    {
+        yield return StartHost(liveCombat: true);
+        var match = BoundaryMatchController.Instance;
+        yield return Until(() => match.Stars.active, "No scoring ship", 4f);
+        Vector3 station = match.Stars.ball;
+        Vector3 previous = default;
+        bool selectedNewRoof = false;
+        for (int round = 0; round < 24; round++)
+        {
+            Vector3 ship = match.Stars.ship;
+            Assert.That(Vector3.ProjectOnPlane(ship - station, Vector3.up).magnitude, Is.GreaterThanOrEqualTo(140f));
+            Assert.IsTrue(StarMatchState.InArena(ship));
+            Assert.IsTrue(Physics.Raycast(ship, Vector3.down, out var roof, 6f, 1 << 3,
+                QueryTriggerInteraction.Ignore));
+            Assert.That(roof.point.y, Is.GreaterThanOrEqualTo(20f));
+            if (round > 0)
+            {
+                Assert.That(Vector3.ProjectOnPlane(ship - previous, Vector3.up).magnitude, Is.GreaterThanOrEqualTo(55f));
+                Assert.That(Mathf.Abs(ship.y - previous.y), Is.GreaterThanOrEqualTo(8f));
+            }
+            foreach (Vector3 center in ColiseumUndercity.DistrictRoofs)
+                if ((roof.point - center).sqrMagnitude < .04f) selectedNewRoof = true;
+            previous = ship;
+            Server(match, "SpawnStars");
+        }
+        Assert.IsTrue(selectedNewRoof, "The Dyson never selected a new district rooftop.");
+    }
+
+    public static IEnumerator StarBallRound() => PlayStarBallRound("beard");
+    public static IEnumerator StripesWinsFromDyson() => PlayStarBallRound("stripes");
+
+    public static IEnumerator TurtleWinsInArena() => PlayStarBallRound("turtle");
+    public static IEnumerator SunDuckerWinsInArena() => PlayStarBallRound("sun_ducker");
+
+    private static IEnumerator PlayStarBallRound(string skin)
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        yield return Until(()=>match.Stars.active,"No objective spawn",4);
+        Assert.IsTrue(StarMatchState.InArena(match.Stars.ship) && StarMatchState.InArena(match.Stars.ball));
+        Assert.Greater(Vector3.Distance(match.Stars.ball,match.Stars.ship),29);
+        var stationSpawn=match.Stars.ball;
+        var state = rider.GetComponent<BoundaryPlayerState>();
+        var kit = rider.GetComponent<PlayerAbilities>();
+        Server(kit,"ApplySkinVisual",skin);
+        Assert.IsTrue(BoundaryPlayerState.TryGetOpponent(state,out var rival));
+        bool Act(bool throwing,Vector3 aim) => (bool)Server(match,"ServerStarAction",state,throwing,aim,false);
+        void At(Vector3 center)
+        {
+            rider.rb.position=rider.transform.position=center;
+            rider.rb.linearVelocity=Vector3.zero;
+            Physics.SyncTransforms();
+        }
+        At(match.Stars.ball + Vector3.forward * (StarMatchState.PickupRadius + .1f));
+        Assert.IsFalse(Act(false,Vector3.forward));
+        At(match.Stars.ball + Vector3.forward * (StarMatchState.PickupRadius - .1f));
+        Assert.IsTrue(Act(false,Vector3.forward));
+        Assert.IsTrue(match.CarryingStar(state) && kit.CityCastLocked);
+        var enemyBody=rival.GetComponent<PlayerMovement>();
+        enemyBody.rb.position=enemyBody.transform.position=match.Stars.ball;
+        Physics.SyncTransforms();
+        Assert.IsFalse((bool)Server(match,"ServerStarAction",rival,false,Vector3.forward,false));
+        Assert.IsFalse(Act(true,new Vector3(float.NaN,0,0)));
+        Assert.IsTrue(Act(true,Vector3.up));
+        Assert.IsFalse(kit.CityCastLocked);
+        double releasedAt = match.NetworkTime;
+        float startY=match.Stars.ball.y;
+        yield return new WaitForSeconds(.18f);
+        Assert.Greater(match.Stars.ball.y,startY+2);
+        var stateField = typeof(BoundaryMatchController).GetField("round",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        var beforeVoidCrossing = match.Stars;
+        var airborne = beforeVoidCrossing;
+        airborne.ball = new Vector3(0f, 24f, 50f);
+        stateField.SetValue(match, airborne);
+        yield return new WaitForFixedUpdate();
+        Assert.IsFalse(match.Stars.bubble, "Crossing above the inner void reset a live ball");
+        stateField.SetValue(match, beforeVoidCrossing);
+        At(match.Stars.ball);
+        Assert.IsFalse(Act(false,Vector3.forward));
+        yield return Until(() => match.NetworkTime >= releasedAt + 1, "Throw cooldown", 2);
+        At(match.Stars.ball);
+        Assert.IsTrue(Act(false,Vector3.forward));
+        yield return Until(()=>!state.IsServerInvulnerable,"Spawn protection never ended",4);
+        Assert.IsTrue(state.ServerTryApplyCityHit(rival,3));
+        Assert.IsFalse(match.CarryingStar(state));
+        At(match.Stars.ball);
+        Assert.IsFalse(Act(false,Vector3.forward));
+        yield return new WaitForSeconds(.6f);
+        At(match.Stars.ball);
+        Assert.IsFalse(Act(false,Vector3.forward));
+        yield return new WaitForSeconds(.42f);
+        for (int goal=1;goal<=2;goal++)
+        {
+            At(match.Stars.ball);
+            Assert.IsTrue(Act(false,Vector3.forward));
+            Vector3 ship=match.Stars.ship;
+            At(ship + Vector3.up * 5 + Vector3.right * 3);
+            Assert.IsTrue(Act(true,Vector3.down));
+            yield return Until(()=>match.Stars.energized,"Off-center shot missed the Dyson sphere",3);
+            Assert.AreEqual(goal,match.Stars.cyanScore+match.Stars.orangeScore);
+            if (goal==1)
+            {
+                yield return Until(()=>!match.Stars.energized,"No restart after first ignition",4);
+                Assert.Less(Vector3.Distance(match.Stars.ball,stationSpawn),.01f);
+                Assert.IsTrue(match.Stars.bubble);
+                Assert.Greater(Vector3.Distance(ship, match.Stars.ship), 19f);
+                Assert.Greater(Mathf.Abs(ship.y - match.Stars.ship.y), 3f);
+                Assert.Greater(Vector3.Distance(match.Stars.ship,match.Stars.ball),29);
+            }
+        }
+        yield return Until(()=>GameManager.I.State==GameManager.GameState.GameOver,"No result after final zoom",6);
+        Assert.AreEqual(GameManager.MatchResult.Win,GameManager.I.lastMatchResult);
+        if (skin=="stripes")
+        {
+            var camera = GameManager.I.GetComponentInChildren<Camera>();
+            Assert.IsNotNull(camera);
+            Assert.AreEqual("Stripes chase camera",camera.name);
+            var actor = camera.transform.parent.Find("Stripes diver");
+            yield return new WaitForSecondsRealtime(.40f);
+            Assert.That(Vector3.Distance(actor.position,match.Stars.ship),Is.LessThan(8f));
+            yield return new WaitForSecondsRealtime(2.4f);
+            Assert.That(Vector3.Distance(actor.position,Vector3.up*ColiseumVortex.CoreY),Is.LessThan(52f));
+            yield return new WaitForSecondsRealtime(.8f);
+            Assert.IsTrue(camera.transform.parent.Find("Core shockwave").GetComponent<LineRenderer>().enabled);
+            var towardCore = (Vector3.up*ColiseumVortex.CoreY - actor.position).normalized;
+            Assert.Greater(Vector3.Dot(actor.forward,towardCore),.85f);
+            foreach (var point in new[] { actor.position, Vector3.up*ColiseumVortex.CoreY })
+            {
+                Vector3 screen = camera.WorldToViewportPoint(point);
+                Assert.That(screen.x,Is.InRange(.05f,.95f));
+                Assert.That(screen.y,Is.InRange(.05f,.95f));
+                Assert.Greater(screen.z,0f);
+            }
+            yield return new WaitForSecondsRealtime(2.15f);
+            Assert.Less(Vector3.Dot(actor.forward,towardCore),-.4f);
+        }
+        else if (!Application.isBatchMode)
+        {
+            var film = GameManager.I.transform.Find("Victory Cinematic");
+            Assert.IsNotNull(film);
+            var camera = film.GetComponentInChildren<Camera>();
+            Assert.IsNotNull(camera.targetTexture);
+            Assert.That(Vector3.Distance(film.Find("Winner pose").position,rider.transform.position),Is.LessThan(4f));
+            yield return new WaitForSecondsRealtime(2.05f);
+            Assert.IsTrue(film.GetComponent<AudioSource>().isPlaying,"Missing timed winner sound");
+
+        }
+    }
+
+    public static IEnumerator FirstMenuTutorialWalksThroughLoadoutAndPractice()
+    {
+        if (Application.isBatchMode) Assert.Ignore("The walkthrough runs against the graphical Menu.");
+        using var viewport = new PhoneViewport(2000, 900);
+        yield return EnterPracticeMenu();
+        yield return Until(() => Screen.width == 2000 && Screen.height == 900, "Tutorial menu viewport", 5);
+
+        Transform main = Object.FindFirstObjectByType<MainMenu>().transform;
+        var entry = main.Find("EZ Tutorial Entry/Tutorial")?.GetComponent<UnityEngine.UI.Button>();
+        yield return Until(() =>
+        {
+            entry = main.Find("EZ Tutorial Entry/Tutorial")?.GetComponent<UnityEngine.UI.Button>();
+            return entry && entry.isActiveAndEnabled;
+        }, "Tutorial button never appeared on Main Menu", 5);
+
+        Rect? previousSafeArea = SafeAreaFitter.SimulatedSafeArea;
+        try
+        {
+            var safe = new Rect(Screen.width * .10f, Screen.height * .09f,
+                Screen.width * .8f, Screen.height * .82f);
+            SafeAreaFitter.SimulatedSafeArea = safe;
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            var corners = new Vector3[4];
+            Rect Bounds(UnityEngine.UI.Button button)
+            {
+                ((RectTransform)button.transform).GetWorldCorners(corners);
+                return new Rect(corners[0], corners[2] - corners[0]);
+            }
+            Rect entryBounds = Bounds(entry);
+            Assert.That(entryBounds.xMin, Is.GreaterThanOrEqualTo(safe.xMin));
+            Assert.That(entryBounds.xMax, Is.LessThanOrEqualTo(safe.xMax));
+            Assert.That(entryBounds.yMin, Is.GreaterThanOrEqualTo(safe.yMin));
+            Assert.That(entryBounds.yMax, Is.LessThanOrEqualTo(safe.yMax));
+            foreach (var button in main.GetComponentsInChildren<UnityEngine.UI.Button>())
+                if (button != entry)
+                    Assert.IsFalse(entryBounds.Overlaps(Bounds(button)), button.name);
+        }
+        finally
+        {
+            SafeAreaFitter.SimulatedSafeArea = previousSafeArea;
+        }
+        entry.onClick.Invoke();
+
+        var start = main.parent.Find("StartMenu");
+        var abilities = main.parent.Find("AbilitiesMenu");
+        var multiplayer = main.parent.Find("MuiltiplayerMenu");
+        Assert.IsTrue(start.gameObject.activeInHierarchy);
+        start.Find("AbilitiesButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        Assert.IsTrue(abilities.gameObject.activeInHierarchy);
+        yield return Until(() => abilities.Find("EZ Cosmic loadout/Tactical abilities/Cards") != null,
+            "Tactical slots did not load", 4);
+
+        var selected = LoadoutManager.I.GetSelectedAbilities();
+        try
+        {
+            LoadoutManager.I.Clear();
+            var walkthrough = main.parent.Find("EZ Tutorial Walkthrough");
+            var next = walkthrough.Find("Tutorial safe area/Continue Tutorial").GetComponent<UnityEngine.UI.Button>();
+            void Tap(Transform control)
+            {
+                var rect = (RectTransform)control;
+                var pointer = new PointerEventData(EventSystem.current)
+                {
+                    position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center))
+                };
+                var hits = new System.Collections.Generic.List<RaycastResult>();
+                Canvas.ForceUpdateCanvases();
+                EventSystem.current.RaycastAll(pointer, hits);
+                Assert.IsNotEmpty(hits, control.name);
+                Assert.AreEqual(control.gameObject,
+                    ExecuteEvents.GetEventHandler<IPointerClickHandler>(hits[0].gameObject), control.name);
+                ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, pointer, ExecuteEvents.pointerClickHandler);
+            }
+
+            yield return Until(() => next.isActiveAndEnabled, "Missing base kit Continue button", 3);
+            Tap(next.transform);
+            yield return null;
+
+            var card = abilities.Find("EZ Cosmic loadout/Tactical abilities/Cards").GetChild(0);
+            Tap(card);
+            Assert.AreEqual(1, LoadoutManager.I.GetSelectedAbilities().Length);
+            Tap(card);
+            Assert.IsEmpty(LoadoutManager.I.GetSelectedAbilities());
+            Tap(card);
+            var tutorialPick = LoadoutManager.I.GetSelectedAbilities()[0];
+            Tap(next.transform);
+            yield return null;
+
+            var back = System.Array.Find(abilities.GetComponentsInChildren<UnityEngine.UI.Button>(),
+                button => button.name.StartsWith("Back"));
+            Assert.NotNull(back);
+            back.onClick.Invoke();
+            Assert.IsTrue(start.gameObject.activeInHierarchy);
+            start.Find("ServerSelectorButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            multiplayer.Find("PracticeButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            var launch = GameObject.Find("Practice Mode/Tutorial")?.GetComponent<UnityEngine.UI.Button>();
+            Assert.NotNull(launch, "The existing Practice Tutorial button is still the launch action");
+            launch.onClick.Invoke();
+            Assert.IsFalse(launch.interactable);
+            startedPractice = true;
+            yield return Until(() => GameManager.I.State == GameManager.GameState.Playing &&
+                BoundaryMatchController.Instance && BoundaryMatchController.Instance.Stars.active,
+                "Menu walkthrough did not start the local tutorial", 48);
+            CollectionAssert.AreEqual(new[] { tutorialPick }, LoadoutManager.I.GetSelectedAbilities());
+        }
+        finally
+        {
+            if (LoadoutManager.I)
+            {
+                LoadoutManager.I.Clear();
+                foreach (var ability in selected) LoadoutManager.I.Toggle(ability);
+            }
+        }
+    }
+
+    public static IEnumerator StarTutorialCompletesOnARealFumbleAndScore()
+    {
+        yield return StartHost(liveCombat: true, tutorial: true);
+        using var viewport = new PhoneViewport(2000, 900);
+        yield return Until(() => Screen.width == 2000 && Screen.height == 900, "Tutorial viewport", 5);
+        var match = BoundaryMatchController.Instance;
+        var local = rider.GetComponent<BoundaryPlayerState>();
+        Assert.IsTrue(BoundaryPlayerState.TryGetOpponent(local, out var opponent));
+        string Step() => typeof(BoundaryMatchController)
+            .GetProperty("TutorialStep", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .GetValue(match).ToString();
+        bool Act(bool throwing, Vector3 aim) =>
+            (bool)Server(match, "ServerStarAction", local, throwing, aim, false);
+        void Position(Vector3 point)
+        {
+            rider.rb.position = rider.transform.position = point;
+            rider.rb.linearVelocity = Vector3.zero;
+            Physics.SyncTransforms();
+        }
+
+        yield return Until(() => Step() == "Grapple", "Tutorial did not start", 3);
+        var coach = GameObject.Find("Guided movement and Star Ball");
+        Assert.NotNull(coach);
+        bool Shows(string lesson) => System.Array.Exists(coach.GetComponentsInChildren<UnityEngine.UI.Text>(),
+            text => text.text.Contains(lesson));
+        yield return Until(() => Shows("01 / 08"), "Missing initial look step", 2);
+        var camera = rider.GetComponentInChildren<Cam>(true);
+        Server(camera, "UpdateFirstPersonPose", new Vector2(150f, 0f));
+        yield return Until(() => Shows("02 / 08"), "Turning the camera did not advance to Move", 2);
+        Assert.IsTrue(Shows("left joystick"));
+        Assert.IsFalse(Shows("WASD"));
+        Vector3 movementStart = rider.rb.position;
+        rider.SetPracticeAutopilot(true);
+        Vector3 towardShip = Vector3.ProjectOnPlane(match.Stars.ship - movementStart, Vector3.up).normalized;
+        rider.SetCpuInput(towardShip, false);
+        yield return Until(() => Shows("03 / 08"), "Walking did not advance to Jump", 3);
+        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(EvidenceDir, "tutorial-jump-spotlight.png"));
+        rider.SetPracticeAutopilot(false);
+        Place(rider, Vector3.Lerp(ColiseumSkybridge.InnerGate, ColiseumSkybridge.OuterGate, .5f));
+        yield return new WaitForFixedUpdate();
+        yield return Until(() => rider.IsStableGrounded && !rider.ColiseumRideActive,
+            "Fighter never settled on the bridge for the jump lesson", 2);
+        Server(rider, "RequestJump");
+        yield return Until(() => Shows("04 / 08"), "Ground jump did not advance to Dash", 2);
+        Server(rider.GetComponent<PlayerAbilities>(), "BasePress", AbilityId.Dash);
+        yield return Until(() => Shows("05 / 08"), "Dash did not advance to Grapple", 2);
+        yield return SamplePhoneFrames("tutorial");
+        double lessonStart = match.NetworkTime;
+        Server(match, "TutorialGrappleAccepted", opponent);
+        Assert.AreEqual("Grapple", Step());
+        Server(match, "TutorialGrappleAccepted", local);
+        Assert.AreEqual("ChargeThrow", Step());
+        Position(match.Stars.ball);
+        Assert.IsTrue(Act(false, Vector3.up));
+        Server(match, "StartStarCharge", local);
+        yield return new WaitForSeconds(StarMatchState.ChargeSeconds);
+        Assert.IsTrue(Act(true, Vector3.up));
+        yield return Until(() => match.CarryingStar(opponent), "Tutorial rival did not receive the ball", 3);
+        yield return Until(() => !opponent.IsServerInvulnerable, "Tutorial rival was still spawn-protected", 4);
+        Assert.IsTrue(opponent.ServerTryApplyCityHit(local, 3f));
+        Assert.AreEqual("Score", Step());
+        yield return new WaitForSeconds(1f); // Server pickup lock after firing.
+        Position(match.Stars.ball);
+        Assert.IsTrue(Act(false, Vector3.up));
+        const string unlock = "cosmetics.first_ignition";
+        int priorUnlock = PlayerPrefs.GetInt(unlock, -1);
+        try
+        {
+            Position(match.Stars.ship + Vector3.up * 4f);
+            Assert.IsTrue(Act(true, Vector3.down));
+            yield return Until(() => Step() == "Complete", "Tutorial did not detect the score", 3);
+            yield return Until(() => Shows("Dyson ignited!"), "Missing completion prompt after absorption", 4);
+            var hud = coach.GetComponentInParent<BoundaryHUD>();
+            var banner = (UnityEngine.UI.Image)typeof(BoundaryHUD)
+                .GetField("bannerPanel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .GetValue(hud);
+            Assert.IsFalse(banner.gameObject.activeInHierarchy, "Ignition banner duplicates the tutorial prompt");
+            double lessonSeconds = match.NetworkTime - lessonStart;
+            Assert.Less(lessonSeconds, 30d);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(EvidenceDir, "tutorial-flow-metrics.txt"),
+                System.FormattableString.Invariant($"duration_seconds={lessonSeconds:F2} goals={match.Stars.cyanScore + match.Stars.orangeScore}"));
+            Assert.AreEqual(1, match.Stars.cyanScore + match.Stars.orangeScore);
+            var feat = typeof(GameManager).GetProperty("HasStarTutorialFeat",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsTrue((bool)feat.GetValue(GameManager.I));
+            Assert.AreEqual(1, PlayerPrefs.GetInt(unlock));
+            var view = Object.FindFirstObjectByType<DysonObjectiveView>();
+            Assert.NotNull(view);
+            var trail = view.GetComponentInChildren<TrailRenderer>(true);
+            Assert.NotNull(trail);
+            yield return Until(() => trail.startColor.b > .95f && trail.startColor.r < .95f,
+                "The earned Star Ball trail was not applied", 2);
+            var rim = view.transform.Find("Dyson scoring ship/Dyson outer outline").GetComponent<LineRenderer>();
+            Assert.That(rim.sharedMaterial.GetColor("_Color").r, Is.EqualTo(.42f).Within(.01f));
+            var exit = coach.transform.Find("Tutorial safe area/Escape Tutorial").GetComponent<UnityEngine.UI.Button>();
+            exit.onClick.Invoke();
+            yield return Until(() => GameManager.I.State == GameManager.GameState.Menu,
+                "Exit Tutorial did not return to the menu", 8);
+        }
+        finally
+        {
+            if (priorUnlock == -1) PlayerPrefs.DeleteKey(unlock);
+            else PlayerPrefs.SetInt(unlock, priorUnlock);
+            PlayerPrefs.Save();
+        }
+    }
+
+    public static IEnumerator RandomSearchCpuFallback()
+    {
+        if (Application.isBatchMode)
+            Assert.Ignore("The CPU match launch requires the graphical Boot and Menu host.");
+        bool liveEmulator = System.Environment.GetEnvironmentVariable("BOUNDARY_COLISEUM_EMULATOR") == "1";
+        yield return EnterPracticeMenu();
+        var panel=Resources.FindObjectsOfTypeAll<RectTransform>();
+        RectTransform multiplayer=null;
+        foreach (var rect in panel)
+            if(rect.name=="MuiltiplayerMenu" && rect.gameObject.scene==UnityEngine.SceneManagement.SceneManager.GetActiveScene())
+                multiplayer=rect;
+        Assert.NotNull(multiplayer);
+        multiplayer.gameObject.SetActive(true);
+        EZLayouts.Apply(multiplayer);
+        var find=multiplayer.Find("Random Match").GetComponent<UnityEngine.UI.Button>();
+        var label=find.GetComponentInChildren<TMPro.TMP_Text>();
+        var search = find.GetComponentInParent<ColiseumMatchSearch>();
+        double clock = 0;
+        var actions = new System.Collections.Generic.List<string>();
+        if (!liveEmulator)
+        {
+            System.Func<System.Threading.Tasks.Task<string>> signIn =
+                () => System.Threading.Tasks.Task.FromResult("local-test");
+            System.Func<string, string, string, System.Threading.Tasks.Task<string>> send = (_, _, action) =>
+            {
+                actions.Add(action);
+                string status = action == "timeout" ? "timeout" : action == "cancel" ? "cancelled" : "waiting";
+                return System.Threading.Tasks.Task.FromResult(status);
+            };
+            System.Func<double> now = () => clock;
+            Server(search, "SetLocalTestQueue", signIn, send, now);
+        }
+        find.onClick.Invoke();
+        yield return Until(()=>label.text.Contains("Searching"),"Timer did not start",2);
+        find.onClick.Invoke();
+        yield return Until(()=>label.text=="Find Match","Cancel never left the online queue",8);
+        find.onClick.Invoke();
+        if (!liveEmulator)
+        {
+            clock = 119;
+            yield return Until(() => label.text.Contains("1:59"), "Search did not reach 119 seconds", 4);
+            Assert.IsFalse(actions.Contains("timeout"), "Queue timed out before 120 seconds");
+            Assert.Contains("cancel", actions);
+            clock = 120;
+        }
+        else
+        {
+            yield return Until(() => label.text.Contains("0:01"), "No live elapsed timer", 4);
+            if (System.Environment.GetEnvironmentVariable("BOUNDARY_REAL_TIMEOUT") != "1")
+                typeof(ColiseumMatchSearch).GetField("started",PrivateInstance)
+                    .SetValue(search, Time.realtimeSinceStartupAsDouble - 120);
+        }
+        yield return Until(()=>label.text.Contains("Starting CPU"),"No CPU fallback notice",124);
+        startedPractice=true;
+        yield return Until(()=>GameManager.I && GameManager.I.IsCpuPractice && BoundaryMatchController.Instance &&
+            BoundaryMatchController.Instance.Stars.active,"Timeout did not launch a playable CPU match",35);
+        Assert.NotNull(Object.FindFirstObjectByType<BoundaryCpuController>());
+        if (!liveEmulator)
+        {
+            Assert.AreEqual(1, actions.FindAll(action => action == "timeout").Count);
+            System.IO.Directory.CreateDirectory(EvidenceDir);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(EvidenceDir, "queue-fallback-metrics.txt"),
+                "waiting_at_seconds=119 cpu_fallback_at_seconds=120 timeout_requests=1");
+        }
+    }
+
+    public static IEnumerator UnderstructureRespawnsOnAReachableDeck()
+    {
+        yield return StartHost(liveCombat:true);
+        var director=BoundaryMatchController.Instance;
+        yield return Until(()=>director.Stars.active,"No scoring zone",3);
+        var brain=Object.FindFirstObjectByType<BoundaryCpuController>();
+        brain.enabled=false;
+        var body=brain.GetComponent<Rigidbody>();
+        var state=brain.GetComponent<BoundaryPlayerState>();
+        var takeoff=ColiseumMap.Spawn(false);
+        Assert.IsTrue(Physics.Raycast(takeoff+Vector3.up*3,Vector3.down,out var deck,12,1<<3));
+        Place(brain.GetComponent<PlayerMovement>(),deck.point);
+        yield return Until(()=>brain.GetComponent<PlayerMovement>().IsStableGrounded,"Missing takeoff ledge",4);
+        yield return new WaitForFixedUpdate();
+        var ledge=brain.GetComponent<PlayerMovement>().TransitPhysicsFeet;
+        body.position=brain.transform.position=new Vector3(ledge.x,BoundarySkyline.HorizonY-2,ledge.z);
+        body.linearVelocity=Vector3.zero;
+        Physics.SyncTransforms();
+        yield return Until(()=>state.Respawning,"Missing void penalty",1);
+        // Move the ship after the penalty starts. The landing must use its new position.
+        Vector3 initialShip = director.Stars.ship;
+        Server(director, "StarImpulse", rider.GetComponent<BoundaryPlayerState>(), initialShip,
+            Vector3.up, 0f, 14f, 22f, false, false, false);
+        yield return Until(() => !state.Respawning, "Fighter never reached the Dyson deck", 6f);
+        Assert.That(Vector3.Distance(initialShip, director.Stars.ship), Is.GreaterThan(.5f));
+        AssertFlagshipRespawn(director, body);
+    }
+
+    private static void AssertFlagshipRespawn(BoundaryMatchController match, Rigidbody body)
+    {
+        Assert.IsTrue(Physics.Raycast(body.position, Vector3.down, out var support, 3f,
+            1 << 3, QueryTriggerInteraction.Ignore));
+        Assert.NotNull(support.collider.GetComponentInParent<VoidFlagshipController>(),
+            "Respawn must land on the central flagship over the void");
+    }
+
+    public static IEnumerator SliceLaunchesRubbleAndCutsPanels()
+    {
+        yield return StartHost(liveCombat:true);
+        var (kit,enemy,rival)=ArrangeFighters(32);
+        var city=CityFractureWorld.InScene(rider.gameObject.scene);
+        var match=BoundaryMatchController.Instance;
+        var chunks=(PurrNet.SyncDictionary<int,CityChunkState>)typeof(BoundaryMatchController)
+            .GetField("CityChunks",PrivateInstance).GetValue(match);
+        for (int shot=0;shot<2;shot++)
+        {
+            bool wave=shot==1;
+            Vector3 axis=wave ? Vector3.left : Vector3.right;
+            Vector3 origin=rider.transform.position+Vector3.up*(wave ? .45f : 0);
+            var pane=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            pane.layer=3;
+            pane.transform.position=origin+axis*(wave ? 18 : 6);
+            pane.transform.localScale=new Vector3(.3f,3,4);
+            var wall=pane.GetComponent<BoxCollider>();
+            city.RegisterPanel(1,wall,pane.GetComponent<Renderer>());
+            Physics.SyncTransforms();
+            if (wave)
+            {
+                Server(kit,"BasePress",AbilityId.Slice);
+                yield return Until(()=>(bool)typeof(PlayerAbilities).GetField("serverSliceHoldActive",PrivateInstance)
+                    .GetValue(kit),"Hold input never reached the server",1);
+                yield return new WaitForSeconds(CityCombatKit.WaveHold+.08f);
+            }
+            int slot=CityFractureRules.ChunkCap-1-shot;
+            chunks[slot]=new CityChunkState {motion=CityChunkMotion.Stasis,origin=origin+axis*(wave ? 8 : 3),
+                rotation=Quaternion.identity,size=Vector3.one,startedAt=match.NetworkTime};
+            Server(kit,"ServerSlice",axis,-1);
+            yield return Until(()=>chunks.TryGetValue(slot,out var chunk) && chunk.motion==CityChunkMotion.Barrage &&
+                Vector3.Dot(chunk.velocity,axis)>15,"Slice did not bat the loose slab forward",1);
+            yield return Until(()=>!wall.enabled,"Slice did not carve the wall",1);
+            Object.Destroy(pane);
+            yield return new WaitForSeconds(1.1f);
+        }
+    }
+
+    public static IEnumerator FullPoolKeepsFloorIntact()
+    {
+        yield return StartHost(liveCombat:true);
+        var director=BoundaryMatchController.Instance;
+        var city=CityFractureWorld.InScene(rider.gameObject.scene);
+        var chunks=(PurrNet.SyncDictionary<int,CityChunkState>)typeof(BoundaryMatchController).GetField("CityChunks",PrivateInstance).GetValue(director);
+        for(int i=0;i<CityFractureRules.ChunkCap;i++)
+            chunks[i]=new CityChunkState{origin=rider.transform.position+Vector3.up*45,rotation=Quaternion.identity,
+                size=Vector3.one,motion=CityChunkMotion.Barrage,startedAt=director.NetworkTime,velocity=Vector3.forward};
+        var floor=GameObject.CreatePrimitive(PrimitiveType.Cube);
+        floor.transform.position=rider.transform.position+Vector3.up*35;
+        floor.layer = 3;
+        floor.transform.localScale=new Vector3(7,.8f,5);
+        var surface=floor.GetComponent<BoxCollider>();
+        city.RegisterPanel(0,surface,floor.GetComponent<Renderer>());
+        Physics.SyncTransforms();
+        var contact = surface.bounds.center + Vector3.up * surface.bounds.extents.y;
+        Assert.AreEqual(0,director.ServerFracture(CityImpactKind.Slam,contact,Vector3.down,84,null,0));
+        Assert.IsTrue(surface.enabled);
+        chunks.Remove(0);
+        Assert.Greater(director.ServerFracture(CityImpactKind.Slam,contact,Vector3.down,84,null,0),0);
+        Assert.IsFalse(surface.enabled);
+        Assert.AreEqual(CityFractureRules.ChunkCap,chunks.Count);
+        Object.Destroy(floor);
+    }
+}
+#endif

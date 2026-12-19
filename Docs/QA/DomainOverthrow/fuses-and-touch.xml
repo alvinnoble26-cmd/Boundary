@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-run id="2" testcasecount="3" result="Passed" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-04 22:44:55Z" end-time="2026-12-04 22:45:30Z" duration="34.6290986">
+  <test-suite type="TestSuite" id="1031" name="Entropy Zero" fullname="Entropy Zero" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:44:55Z" end-time="2026-12-04 22:45:30Z" duration="34.629099" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1027" name="Boundary.Coliseum.PlayMode.dll" fullname="Boundary.Coliseum.PlayMode.dll" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:44:55Z" end-time="2026-12-04 22:45:30Z" duration="34.617381" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestFixture" id="1001" name="ColiseumPlayModeTests" fullname="ColiseumPlayModeTests" classname="ColiseumPlayModeTests" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:44:55Z" end-time="2026-12-04 22:45:30Z" duration="34.612810" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-case id="1002" name="CoreSiphonAndTimedFieldCleanup" fullname="ColiseumPlayModeTests.CoreSiphonAndTimedFieldCleanup" methodname="CoreSiphonAndTimedFieldCleanup" classname="ColiseumPlayModeTests" runstate="Runnable" seed="770029303" result="Passed" start-time="2026-12-04 22:44:55Z" end-time="2026-12-04 22:45:18Z" duration="22.582119" asserts="0">
+          </test-case>
+        <test-case id="1013" name="DomainThresholdAndKnockIn" fullname="ColiseumPlayModeTests.DomainThresholdAndKnockIn" methodname="DomainThresholdAndKnockIn" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1316737264" result="Passed" start-time="2026-12-04 22:45:18Z" end-time="2026-12-04 22:45:24Z" duration="5.819231" asserts="0">
+          </test-case>
+        <test-case id="1008" name="LoadoutAndLiveHud" fullname="ColiseumPlayModeTests.LoadoutAndLiveHud" methodname="LoadoutAndLiveHud" classname="ColiseumPlayModeTests" runstate="Runnable" seed="407119706" result="Passed" start-time="2026-12-04 22:45:24Z" end-time="2026-12-04 22:45:30Z" duration="6.188404" asserts="0">
+          </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

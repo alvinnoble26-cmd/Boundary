@@ -14,9 +14,11 @@ public class FirebaseManager : MonoBehaviour
 
     public FirebaseFirestore Db { get; private set; }
     public FirebaseAuth Auth { get; private set; }
-    public FirebaseUser CurrentUser => Auth != null ? Auth.CurrentUser : null;
+    public FirebaseUser CurrentUser => initialAuthRead?.Status == TaskStatus.RanToCompletion
+        ? Auth.CurrentUser : null;
     public bool IsReady => CurrentUser != null && Db != null;
 
+    private Task initialAuthRead;
     private Task<FirebaseUser> signInTask;
     private const string RecordResultUrl =
         "https://us-central1-entropy-7c113.cloudfunctions.net/recordMatchResult";
@@ -30,10 +32,12 @@ public class FirebaseManager : MonoBehaviour
     public string SelectedSkin { get; private set; } = "beard";
     public bool OwnsSunDucker { get; private set; }
     public bool OwnsTurtle { get; private set; }
+    public bool OwnsStripes { get; private set; }
     public event Action SkinDataChanged;
 #if UNITY_EDITOR
     private bool editorSunDuckerPreview;
     private bool editorTurtlePreview;
+    private bool editorStripesPreview;
     private bool editorSkinSelectionActive;
 #endif
     private bool hasPendingSkinSync;
@@ -103,21 +107,29 @@ public class FirebaseManager : MonoBehaviour
         }
     }
 
-    public Task<FirebaseUser> EnsureSignedInAsync()
+    public async Task<FirebaseUser> EnsureSignedInAsync()
     {
         if (IsServerBuild())
-            return Task.FromResult<FirebaseUser>(null);
+            return null;
 
         if (Auth == null)
             Auth = FirebaseAuth.DefaultInstance;
 
-        if (Auth.CurrentUser != null)
-            return Task.FromResult(Auth.CurrentUser);
+        // The first SDK lookup can synchronously wait for credential restoration. Create
+        // Auth on the Unity thread, but share that initial wait without stalling rendering.
+        if (initialAuthRead == null || initialAuthRead.IsFaulted || initialAuthRead.IsCanceled)
+        {
+            FirebaseAuth auth = Auth;
+            initialAuthRead = Task.Run(() => { _ = auth.CurrentUser; });
+        }
+        await initialAuthRead;
+        FirebaseUser user = CurrentUser;
+        if (user != null) return user;
 
         if (signInTask == null || signInTask.IsFaulted || signInTask.IsCanceled)
             signInTask = SignInGuestAsync();
 
-        return signInTask;
+        return await signInTask;
     }
 
     private async Task<FirebaseUser> SignInGuestAsync()
@@ -214,6 +226,10 @@ public class FirebaseManager : MonoBehaviour
             .GetSnapshotAsync();
         OwnsTurtle = turtle.Exists && turtle.ContainsField("owned") &&
                      turtle.GetValue<bool>("owned");
+        DocumentSnapshot stripes = await profile.Collection("skins").Document("stripes")
+            .GetSnapshotAsync();
+        OwnsStripes = stripes.Exists && stripes.ContainsField("owned") &&
+                     stripes.GetValue<bool>("owned");
 #if UNITY_EDITOR
         if (editorSunDuckerPreview)
         {
@@ -223,6 +239,7 @@ public class FirebaseManager : MonoBehaviour
         {
             OwnsTurtle = true;
         }
+        if (editorStripesPreview) OwnsStripes = true;
 #endif
         string selected = hasPendingSkinSync ? SelectedSkin : remoteSelected;
 #if UNITY_EDITOR
@@ -265,6 +282,16 @@ public class FirebaseManager : MonoBehaviour
         SkinDataChanged?.Invoke();
     }
 
+    public void PreviewStripesInEditor()
+    {
+        editorStripesPreview = true;
+        editorSkinSelectionActive = true;
+        OwnsStripes = true;
+        SelectedSkin = "stripes";
+        Debug.Log("[SkinShop] Stripes preview enabled for this Editor run. No purchase was created.");
+        SkinDataChanged?.Invoke();
+    }
+
     public void PreviewTurtleInEditor()
     {
         editorTurtlePreview = true;
@@ -285,6 +312,13 @@ public class FirebaseManager : MonoBehaviour
         {
             editorSkinSelectionActive = true;
             SelectedSkin = "sun_ducker";
+            SkinDataChanged?.Invoke();
+            return true;
+        }
+        if (skinId == "stripes" && editorStripesPreview)
+        {
+            editorSkinSelectionActive = true;
+            SelectedSkin = "stripes";
             SkinDataChanged?.Invoke();
             return true;
         }
@@ -351,7 +385,9 @@ public class FirebaseManager : MonoBehaviour
             }
         }
         await RefreshSkinDataAsync();
-        return productId == SkinPurchaseManager.TurtleProductId ? OwnsTurtle : OwnsSunDucker;
+        return productId == SkinPurchaseManager.StripesProductId ? OwnsStripes :
+            productId == SkinPurchaseManager.TurtleProductId ? OwnsTurtle :
+            productId == SkinPurchaseManager.SunDuckerProductId && OwnsSunDucker;
     }
 
     public async Task DeletePlayerAccountAsync()
@@ -374,6 +410,7 @@ public class FirebaseManager : MonoBehaviour
 
         OwnsSunDucker = false;
         OwnsTurtle = false;
+        OwnsStripes = false;
         SaveSelectedSkinLocally("beard", false, true);
         Auth?.SignOut();
         signInTask = null;
@@ -384,14 +421,15 @@ public class FirebaseManager : MonoBehaviour
 
     private static string NormalizeSkinId(string skinId)
     {
-        return skinId == "sun_ducker" || skinId == "turtle" ? skinId : "beard";
+        return skinId == "sun_ducker" || skinId == "turtle" || skinId == "stripes" ? skinId : "beard";
     }
 
     private bool IsOwnedSkin(string skinId)
     {
         return skinId == "beard" ||
                (skinId == "sun_ducker" && OwnsSunDucker) ||
-               (skinId == "turtle" && OwnsTurtle);
+               (skinId == "turtle" && OwnsTurtle) ||
+               (skinId == "stripes" && OwnsStripes);
     }
 
     private void SaveSelectedSkinLocally(string skinId, bool pendingSync, bool notify)
@@ -447,6 +485,9 @@ public class FirebaseManager : MonoBehaviour
 
     private static bool IsServerBuild()
     {
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
+        if (MetroLoopbackSmoke.Rendered) return true;
+#endif
         return Application.isBatchMode ||
                SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
     }

@@ -1,0 +1,59 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-run id="2" testcasecount="25" result="Passed" total="25" passed="25" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-04 22:49:30Z" end-time="2026-12-04 22:59:47Z" duration="616.4196051">
+  <test-suite type="TestSuite" id="1031" name="Entropy Zero" fullname="Entropy Zero" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:49:30Z" end-time="2026-12-04 22:59:47Z" duration="616.419605" total="25" passed="25" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1027" name="Boundary.Coliseum.PlayMode.dll" fullname="Boundary.Coliseum.PlayMode.dll" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:49:30Z" end-time="2026-12-04 22:59:47Z" duration="616.411325" total="25" passed="25" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestFixture" id="1001" name="ColiseumPlayModeTests" fullname="ColiseumPlayModeTests" classname="ColiseumPlayModeTests" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:49:30Z" end-time="2026-12-04 22:59:47Z" duration="616.407183" total="25" passed="25" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-case id="1026" name="AllDevicesAndContinuousCrossTierChain" fullname="ColiseumPlayModeTests.AllDevicesAndContinuousCrossTierChain" methodname="AllDevicesAndContinuousCrossTierChain" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1086295706" result="Passed" start-time="2026-12-04 22:49:30Z" end-time="2026-12-04 22:50:39Z" duration="68.820866" asserts="0">
+          </test-case>
+        <test-case id="1017" name="AutonomousOverthrowAndRematch" fullname="ColiseumPlayModeTests.AutonomousOverthrowAndRematch" methodname="AutonomousOverthrowAndRematch" classname="ColiseumPlayModeTests" runstate="Runnable" seed="80189593" result="Passed" start-time="2026-12-04 22:50:39Z" end-time="2026-12-04 22:52:15Z" duration="96.049918" asserts="0">
+          </test-case>
+        <test-case id="1022" name="BoardRideFullOrbitAndDisembark" fullname="ColiseumPlayModeTests.BoardRideFullOrbitAndDisembark" methodname="BoardRideFullOrbitAndDisembark" classname="ColiseumPlayModeTests" runstate="Runnable" seed="121260629" result="Passed" start-time="2026-12-04 22:52:15Z" end-time="2026-12-04 22:53:21Z" duration="65.346594" asserts="0">
+          </test-case>
+        <test-case id="1021" name="CaptureGameCameras" fullname="ColiseumPlayModeTests.CaptureGameCameras" methodname="CaptureGameCameras" classname="ColiseumPlayModeTests" runstate="Runnable" seed="687070204" result="Passed" start-time="2026-12-04 22:53:21Z" end-time="2026-12-04 22:53:29Z" duration="8.794090" asserts="0">
+          </test-case>
+        <test-case id="1025" name="ClimbBothSkybridgeStairsAndCrossTheHighSpan" fullname="ColiseumPlayModeTests.ClimbBothSkybridgeStairsAndCrossTheHighSpan" methodname="ClimbBothSkybridgeStairsAndCrossTheHighSpan" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1728547099" result="Passed" start-time="2026-12-04 22:53:29Z" end-time="2026-12-04 22:54:39Z" duration="69.663427" asserts="0">
+          </test-case>
+        <test-case id="1023" name="ClimbRoofAndJumpOnMovingCoach" fullname="ColiseumPlayModeTests.ClimbRoofAndJumpOnMovingCoach" methodname="ClimbRoofAndJumpOnMovingCoach" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1663318525" result="Passed" start-time="2026-12-04 22:54:39Z" end-time="2026-12-04 22:55:11Z" duration="31.675046" asserts="0">
+          </test-case>
+        <test-case id="1014" name="CoachDeployments" fullname="ColiseumPlayModeTests.CoachDeployments" methodname="CoachDeployments" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1928698527" result="Passed" start-time="2026-12-04 22:55:11Z" end-time="2026-12-04 22:55:23Z" duration="12.175474" asserts="0">
+          </test-case>
+        <test-case id="1002" name="CoreSiphonAndTimedFieldCleanup" fullname="ColiseumPlayModeTests.CoreSiphonAndTimedFieldCleanup" methodname="CoreSiphonAndTimedFieldCleanup" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1646139271" result="Passed" start-time="2026-12-04 22:55:23Z" end-time="2026-12-04 22:55:37Z" duration="14.581048" asserts="0">
+          </test-case>
+        <test-case id="1016" name="DefendedDistrictDuel" fullname="ColiseumPlayModeTests.DefendedDistrictDuel" methodname="DefendedDistrictDuel" classname="ColiseumPlayModeTests" runstate="Runnable" seed="21402225" result="Passed" start-time="2026-12-04 22:55:37Z" end-time="2026-12-04 22:57:03Z" duration="85.394416" asserts="0">
+          </test-case>
+        <test-case id="1013" name="DomainThresholdAndKnockIn" fullname="ColiseumPlayModeTests.DomainThresholdAndKnockIn" methodname="DomainThresholdAndKnockIn" classname="ColiseumPlayModeTests" runstate="Runnable" seed="582712880" result="Passed" start-time="2026-12-04 22:57:03Z" end-time="2026-12-04 22:57:08Z" duration="4.831663" asserts="0">
+          </test-case>
+        <test-case id="1019" name="EverySpokeAtriumAndMonolithHasCameraClearance" fullname="ColiseumPlayModeTests.EverySpokeAtriumAndMonolithHasCameraClearance" methodname="EverySpokeAtriumAndMonolithHasCameraClearance" classname="ColiseumPlayModeTests" runstate="Runnable" seed="848229351" result="Passed" start-time="2026-12-04 22:57:08Z" end-time="2026-12-04 22:57:08Z" duration="0.083567" asserts="0">
+          </test-case>
+        <test-case id="1007" name="GlassOrbitAndBeamCarving" fullname="ColiseumPlayModeTests.GlassOrbitAndBeamCarving" methodname="GlassOrbitAndBeamCarving" classname="ColiseumPlayModeTests" runstate="Runnable" seed="994868463" result="Passed" start-time="2026-12-04 22:57:08Z" end-time="2026-12-04 22:57:12Z" duration="4.593625" asserts="0">
+          </test-case>
+        <test-case id="1012" name="JetAndHorizon" fullname="ColiseumPlayModeTests.JetAndHorizon" methodname="JetAndHorizon" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1019477198" result="Passed" start-time="2026-12-04 22:57:12Z" end-time="2026-12-04 22:57:20Z" duration="7.456722" asserts="0">
+          </test-case>
+        <test-case id="1003" name="LensingAndSnapRedirectOrdnance" fullname="ColiseumPlayModeTests.LensingAndSnapRedirectOrdnance" methodname="LensingAndSnapRedirectOrdnance" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1895750312" result="Passed" start-time="2026-12-04 22:57:20Z" end-time="2026-12-04 22:57:24Z" duration="4.219637" asserts="0">
+          </test-case>
+        <test-case id="1008" name="LoadoutAndLiveHud" fullname="ColiseumPlayModeTests.LoadoutAndLiveHud" methodname="LoadoutAndLiveHud" classname="ColiseumPlayModeTests" runstate="Runnable" seed="545690121" result="Passed" start-time="2026-12-04 22:57:24Z" end-time="2026-12-04 22:57:28Z" duration="4.025552" asserts="0">
+          </test-case>
+        <test-case id="1005" name="OrbDwarfAndMirage" fullname="ColiseumPlayModeTests.OrbDwarfAndMirage" methodname="OrbDwarfAndMirage" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1204102595" result="Passed" start-time="2026-12-04 22:57:28Z" end-time="2026-12-04 22:57:37Z" duration="8.648003" asserts="0">
+          </test-case>
+        <test-case id="1011" name="PermanentActionsAndIntercept" fullname="ColiseumPlayModeTests.PermanentActionsAndIntercept" methodname="PermanentActionsAndIntercept" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1637158785" result="Passed" start-time="2026-12-04 22:57:37Z" end-time="2026-12-04 22:57:45Z" duration="7.782243" asserts="0">
+          </test-case>
+        <test-case id="1020" name="PhysicalCapsulesFollowAllDeviceTrajectories" fullname="ColiseumPlayModeTests.PhysicalCapsulesFollowAllDeviceTrajectories" methodname="PhysicalCapsulesFollowAllDeviceTrajectories" classname="ColiseumPlayModeTests" runstate="Runnable" seed="984586224" result="Passed" start-time="2026-12-04 22:57:45Z" end-time="2026-12-04 22:57:45Z" duration="0.160046" asserts="0">
+          </test-case>
+        <test-case id="1010" name="ReflectedFlareAndGrapple" fullname="ColiseumPlayModeTests.ReflectedFlareAndGrapple" methodname="ReflectedFlareAndGrapple" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1248613033" result="Passed" start-time="2026-12-04 22:57:45Z" end-time="2026-12-04 22:57:52Z" duration="6.985978" asserts="0">
+          </test-case>
+        <test-case id="1004" name="SingularityBlocksLaneAndWellsBendShots" fullname="ColiseumPlayModeTests.SingularityBlocksLaneAndWellsBendShots" methodname="SingularityBlocksLaneAndWellsBendShots" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1554849563" result="Passed" start-time="2026-12-04 22:57:52Z" end-time="2026-12-04 22:57:56Z" duration="4.140963" asserts="0">
+          </test-case>
+        <test-case id="1024" name="SphereExpressBoardsAndDisembarksAtBothStations" fullname="ColiseumPlayModeTests.SphereExpressBoardsAndDisembarksAtBothStations" methodname="SphereExpressBoardsAndDisembarksAtBothStations" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1696292142" result="Passed" start-time="2026-12-04 22:57:56Z" end-time="2026-12-04 22:59:09Z" duration="72.738945" asserts="0">
+          </test-case>
+        <test-case id="1009" name="SweptLineAndChargedWell" fullname="ColiseumPlayModeTests.SweptLineAndChargedWell" methodname="SweptLineAndChargedWell" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1549431072" result="Passed" start-time="2026-12-04 22:59:09Z" end-time="2026-12-04 22:59:22Z" duration="12.981500" asserts="0">
+          </test-case>
+        <test-case id="1006" name="SwordContestAndCrescent" fullname="ColiseumPlayModeTests.SwordContestAndCrescent" methodname="SwordContestAndCrescent" classname="ColiseumPlayModeTests" runstate="Runnable" seed="616658718" result="Passed" start-time="2026-12-04 22:59:22Z" end-time="2026-12-04 22:59:27Z" duration="5.425616" asserts="0">
+          </test-case>
+        <test-case id="1018" name="TerritoryAndUniversalKit" fullname="ColiseumPlayModeTests.TerritoryAndUniversalKit" methodname="TerritoryAndUniversalKit" classname="ColiseumPlayModeTests" runstate="Runnable" seed="542350285" result="Passed" start-time="2026-12-04 22:59:27Z" end-time="2026-12-04 22:59:35Z" duration="8.355717" asserts="0">
+          </test-case>
+        <test-case id="1015" name="WellsLensAndAnchor" fullname="ColiseumPlayModeTests.WellsLensAndAnchor" methodname="WellsLensAndAnchor" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1679904981" result="Passed" start-time="2026-12-04 22:59:35Z" end-time="2026-12-04 22:59:47Z" duration="11.455406" asserts="0">
+          </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

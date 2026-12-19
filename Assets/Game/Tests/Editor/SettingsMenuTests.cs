@@ -11,6 +11,16 @@ public sealed class SettingsMenuTests
     }
 
     [Test]
+    public void ScreenFlashesHasItsOwnDefaultOnPreference()
+    {
+        Assert.AreNotEqual(SettingsMenu.ScreenShakePreferenceKey, SettingsMenu.ScreenFlashesPreferenceKey);
+        Assert.IsTrue(SettingsMenu.IsPreferenceOn(1));
+        Assert.IsFalse(SettingsMenu.IsPreferenceOn(0));
+        Assert.IsFalse(SettingsMenu.ScreenFlashesLabel.Contains("SHAKE"),
+            "the layout finds the shake row by the word SHAKE");
+    }
+
+    [Test]
     public void VolumePercentIsClampedToSupportedRange()
     {
         Assert.AreEqual(-80f, SettingsMenu.VolumePercentToDecibels(-1f), 0.001f);

@@ -34,19 +34,18 @@ public sealed class BullseyeAbility : MonoBehaviour, IAbility
     public const float ProjectileSpeed = 570f;
     public const float ProjectileRadius = 0.08f;
     public const float MaximumLifetime = 30f;
-    // Normalized against TargetRadius below (1.0 = exactly the edge of the ring drawn on
-    // screen by BullseyeTargetPresentation). Previously this was normalized against
-    // whichever collider the knife's raycast happened to connect with (a body capsule, a
-    // head sphere, or a shorter capsule - three different sizes/centers on the same
-    // player), which almost never matched where the ring was actually drawn, making the
-    // ability read as much harder to hit than the reticle suggested.
+    // Circular band helpers remain available for the authored ring dimensions.
+    // Live shots use DamageForAim so the highlighted body is the center target.
     public const float CenterRadius = 0.30f;
     public const float RingRadius = 1f;
     public const float CenterDamage = 12f;
     public const float RingDamage = 7f;
+    // The highlighted center is the standard player body, not a small circle at
+    // the outer ring's raised pivot. Authored body capsule dimensions, before scale.
+    public const float CenterBodyRadius = 0.5f;
+    public const float CenterBodyHalfHeight = 1f;
     public const float TargetCenterHeight = 0.8f;
-    // The real-world radius (in metres) that CenterRadius/RingRadius above are normalized
-    // against - kept identical to the ring's own drawn radius so the reticle is WYSIWYG.
+    // World radius of the surrounding 7-damage ring, matching its presentation.
     public const float TargetRadius = BullseyeTargetPresentation.OuterRingRadius;
 
     public AbilityId Id => AbilityId.Bullseye;
@@ -174,6 +173,50 @@ public sealed class BullseyeAbility : MonoBehaviour, IAbility
         return Vector3.up;
     }
 
+    /// <summary>
+    /// Scores the release ray against the body silhouette first, then the visible
+    /// outer ring. Crosshair strokes, cosmetic appendages and flight-time movement
+    /// do not change which band a centered shot receives. Uses no client damage data.
+    /// </summary>
+    public static float DamageForAim(Vector3 origin, Vector3 shotDirection,
+        Vector3 playerPosition, out bool centerHit) =>
+        DamageForAim(origin, shotDirection, playerPosition, out centerHit, TargetRadius);
+
+    public static float DamageForAim(Vector3 origin, Vector3 shotDirection,
+        Vector3 playerPosition, out bool centerHit, float outerRadius)
+    {
+        centerHit = false;
+        if (!IsFinite(origin) || !IsFinite(shotDirection) || !IsFinite(playerPosition) ||
+            shotDirection.sqrMagnitude < 0.0001f)
+            return 0f;
+
+        Vector3 direction = shotDirection.normalized;
+        Vector3 targetCenter = TargetCenter(playerPosition);
+        if (Vector3.Dot(targetCenter - origin, direction) <= 0f)
+            return 0f;
+
+        float radius = PlayerMovement.ScaleDistance(CenterBodyRadius);
+        float axisHalfLength = PlayerMovement.ScaleDistance(
+            CenterBodyHalfHeight - CenterBodyRadius);
+        // Project the body capsule onto the aim plane. The distance from the
+        // ray to its projected axis is independent of viewing distance and FOV.
+        Vector3 lower = Vector3.ProjectOnPlane(
+            playerPosition - Vector3.up * axisHalfLength - origin, direction);
+        Vector3 upper = Vector3.ProjectOnPlane(
+            playerPosition + Vector3.up * axisHalfLength - origin, direction);
+        Vector3 axis = upper - lower;
+        float progress = axis.sqrMagnitude > 0.000001f
+            ? Mathf.Clamp01(-Vector3.Dot(lower, axis) / axis.sqrMagnitude) : 0f;
+        if ((lower + axis * progress).sqrMagnitude <= radius * radius)
+        {
+            centerHit = true;
+            return CenterDamage;
+        }
+
+        float offset = NormalizedTargetOffset(origin, targetCenter, outerRadius, direction);
+        return offset <= RingRadius ? RingDamage : 0f;
+    }
+
     public static float DamageForNormalizedTargetOffset(float normalizedOffset)
     {
         if (normalizedOffset <= CenterRadius)
@@ -182,6 +225,10 @@ public sealed class BullseyeAbility : MonoBehaviour, IAbility
             return RingDamage;
         return 0f;
     }
+
+    // The shipped impact prefab carries a three-unit additive glow particle.
+    public static bool ImpactSurroundsEye(Vector3 impact, Vector3 eye) =>
+        (impact - eye).sqrMagnitude <= 3f * 3f;
 
     public static bool IsCenterHit(float normalizedOffset) => normalizedOffset <= CenterRadius;
 

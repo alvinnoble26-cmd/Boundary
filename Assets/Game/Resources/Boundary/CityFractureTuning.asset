@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 555bbf9777a44425927277bf3b9cf8c7, type: 3}
+  m_Name: CityFractureTuning
+  m_EditorClassIdentifier:
+  activePlatforms: 32
+  hullResistance: 1
+  ejectionSpeed: 1
+  barrageSpeed: 62
+  shortestBlackout: 5
+  longestBlackout: 8

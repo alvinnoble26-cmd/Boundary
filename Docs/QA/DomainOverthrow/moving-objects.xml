@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-run id="2" testcasecount="3" result="Passed" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-04 22:53:45Z" end-time="2026-12-04 22:54:18Z" duration="32.9827676">
+  <test-suite type="TestSuite" id="1031" name="Entropy Zero" fullname="Entropy Zero" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:53:45Z" end-time="2026-12-04 22:54:18Z" duration="32.982768" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1027" name="Boundary.Coliseum.PlayMode.dll" fullname="Boundary.Coliseum.PlayMode.dll" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:53:45Z" end-time="2026-12-04 22:54:18Z" duration="32.974210" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestFixture" id="1001" name="ColiseumPlayModeTests" fullname="ColiseumPlayModeTests" classname="ColiseumPlayModeTests" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:53:45Z" end-time="2026-12-04 22:54:18Z" duration="32.970604" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-case id="1014" name="CoachDeployments" fullname="ColiseumPlayModeTests.CoachDeployments" methodname="CoachDeployments" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1974660968" result="Passed" start-time="2026-12-04 22:53:45Z" end-time="2026-12-04 22:54:04Z" duration="19.524707" asserts="0">
+          </test-case>
+        <test-case id="1012" name="JetAndHorizon" fullname="ColiseumPlayModeTests.JetAndHorizon" methodname="JetAndHorizon" classname="ColiseumPlayModeTests" runstate="Runnable" seed="279352008" result="Passed" start-time="2026-12-04 22:54:04Z" end-time="2026-12-04 22:54:13Z" duration="8.885053" asserts="0">
+          </test-case>
+        <test-case id="1004" name="SingularityBlocksLaneAndWellsBendShots" fullname="ColiseumPlayModeTests.SingularityBlocksLaneAndWellsBendShots" methodname="SingularityBlocksLaneAndWellsBendShots" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1462805791" result="Passed" start-time="2026-12-04 22:54:13Z" end-time="2026-12-04 22:54:18Z" duration="4.542438" asserts="0">
+          </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

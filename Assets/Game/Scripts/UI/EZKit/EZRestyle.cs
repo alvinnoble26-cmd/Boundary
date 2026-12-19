@@ -70,6 +70,20 @@ public static class EZRestyle
         CleanMaterial(t);
     }
 
+    private static TMP_FontAsset abilityNameFont;
+
+    public static void SetupAbilityName(TMP_Text text)
+    {
+        if (abilityNameFont == null)
+            abilityNameFont = Resources.Load<TMP_FontAsset>("Fonts & Materials/Roboto-Bold SDF");
+        if (abilityNameFont == null) return;
+
+        text.font = abilityNameFont;
+        text.fontSharedMaterial = abilityNameFont.material;
+        text.fontStyle = FontStyles.Normal;
+        text.characterSpacing = 0f;
+    }
+
     /// <summary>The project's LiberationSans material has a black face colour baked in; use a clean white-face copy.</summary>
     public static void CleanMaterial(TMP_Text t)
     {
@@ -210,7 +224,8 @@ public static class EZRestyle
             t.enableVertexGradient = false;
             t.color = i == 0 ? textCol : capCol;
             if (i == 0) t.characterSpacing = 3f;
-            SetupText(t, false);
+            if (i == 0 && b.GetComponent<AbilitiesSelectUI>() != null) SetupAbilityName(t);
+            else SetupText(t, false);
         }
         foreach (var l in b.GetComponentsInChildren<Text>(true))
         {

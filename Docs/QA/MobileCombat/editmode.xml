@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results total="22" passed="22" failed="0" skipped="0" duration="1.0239052" start-time="2026-12-05 21:52:18Z" end-time="2026-12-05 21:52:19Z">
+  <test-case fullname="BoundaryMathTests.AbilityTouchTransfer_ArmsAndActivatesOnlyOnMatchingRelease" result="Passed" duration="0.019416" />
+  <test-case fullname="BoundaryMathTests.TouchLookDelta_IsConsumedExactlyOnce" result="Passed" duration="0.002323" />
+  <test-case fullname="ColiseumCpuRouteTests.AnOpponentOnTheMoveIsInterceptedAtTheDestinationBerth" result="Passed" duration="0.012864" />
+  <test-case fullname="ColiseumCpuRouteTests.WaypointsReachTheChosenDeckOverSupportedTerrain(&quot;Two terraces&quot;)" result="Passed" duration="0.012052" />
+  <test-case fullname="ColiseumCpuRouteTests.WaypointsReachTheChosenDeckOverSupportedTerrain(&quot;Elevated bridge&quot;)" result="Passed" duration="0.008025" />
+  <test-case fullname="ColiseumCpuRouteTests.WaypointsReachTheChosenDeckOverSupportedTerrain(&quot;Inner switchbacks&quot;)" result="Passed" duration="0.009980" />
+  <test-case fullname="ColiseumCpuRouteTests.WaypointsReachTheChosenDeckOverSupportedTerrain(&quot;Outer switchbacks&quot;)" result="Passed" duration="0.004932" />
+  <test-case fullname="ColiseumCpuRouteTests.WaypointsReachTheChosenDeckOverSupportedTerrain(&quot;Station return&quot;)" result="Passed" duration="0.011967" />
+  <test-case fullname="ColiseumCpuRouteTests.WaypointsReachTheChosenDeckOverSupportedTerrain(&quot;Express maintenance walk&quot;)" result="Passed" duration="0.008951" />
+  <test-case fullname="ColiseumCpuRouteTests.WaypointsReachTheChosenDeckOverSupportedTerrain(&quot;Distant inner monolith&quot;)" result="Passed" duration="0.024636" />
+  <test-case fullname="ColiseumDeviceTests.AllEightBoostRailsRepeatTheirOnAndOffWindowForLateJoiners" result="Passed" duration="0.019712" />
+  <test-case fullname="ColiseumDeviceTests.ServerSimulatedFighterKeepsItsInitialSnapshotWhenOwnershipRefreshes" result="Passed" duration="0.003388" />
+  <test-case fullname="ColiseumReferenceTests.BootMenuGameAndTheirPrefabsResolve" result="Passed" duration="0.498354" />
+  <test-case fullname="DomainOverthrowRuleTests.BridgeCaptureIsEquidistantFromBothStartingFighters" result="Passed" duration="0.001053" />
+  <test-case fullname="DomainOverthrowRuleTests.ContestFreezesCaptureAndASecondFighterMustNeutralizeBeforeOwning" result="Passed" duration="0.000325" />
+  <test-case fullname="DomainOverthrowRuleTests.CooldownRatesComposeAndVerticalFloorsDoNotContest" result="Passed" duration="0.000895" />
+  <test-case fullname="DomainOverthrowRuleTests.ResolveGrossClaimsBeforeClamping(995,5,0,False,1)" result="Passed" duration="0.000280" />
+  <test-case fullname="DomainOverthrowRuleTests.ResolveGrossClaimsBeforeClamping(5,0,5,False,-1)" result="Passed" duration="0.000039" />
+  <test-case fullname="DomainOverthrowRuleTests.ResolveGrossClaimsBeforeClamping(500,500,500,False,2)" result="Passed" duration="0.000033" />
+  <test-case fullname="DomainOverthrowRuleTests.ResolveGrossClaimsBeforeClamping(990,10,0,True,2)" result="Passed" duration="0.000030" />
+  <test-case fullname="DomainOverthrowRuleTests.ResolveGrossClaimsBeforeClamping(999,1,2,False,0)" result="Passed" duration="0.000028" />
+  <test-case fullname="DomainOverthrowRuleTests.ResolveGrossClaimsBeforeClamping(1,2,1,True,0)" result="Passed" duration="0.000032" />
+</test-results>

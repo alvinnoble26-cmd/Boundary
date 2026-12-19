@@ -8,9 +8,11 @@ using UnityEngine.SceneManagement;
 using UnityEngine.EventSystems;
 using UnityEngine.VFX;
 
-public class PlayerAbilities : NetworkBehaviour
+public partial class PlayerAbilities : NetworkBehaviour
 {
     private bool IsLocalCpu => isServer && GetComponent<PlayerMovement>().IsCpuControlled;
+    private bool CanUseCpuPracticeControl => IsLocalCpu ||
+        (isServer && GetComponent<PlayerMovement>().IsPracticeAutopilot);
 
     // Local host only. These entry points reuse the same validation handlers as
     // human requests; none is an RPC or changes the released network contract.
@@ -23,7 +25,9 @@ public class PlayerAbilities : NetworkBehaviour
         EnsureChargeAbility();
         EnsureSliceAbility();
         EnsureBaseAbility();
+        EnsureSpiderAbility();
         if (!TryApplyAuthoritativeLoadout(selected)) return false;
+        ApplySpiderEquippedVisual();
         serverHasAuthoritativeLoadout = true;
         ApplySkinVisual("beard");
         return true;
@@ -37,31 +41,62 @@ public class PlayerAbilities : NetworkBehaviour
 
     public bool CpuAbilityReady(AbilityId id)
     {
-        if (!IsLocalCpu || !IsAbilityEquipped(id)) return false;
+        if (!CanUseCpuPracticeControl || !IsAbilityEquipped(id)) return false;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && id == AbilityId.Magnetar && cosmicFields.ContainsKey(5)) return true;
+        if (ColiseumMap.Selected && id == AbilityId.AttractThrow && cosmicFields.ContainsKey(GravityWellSlot)) return false;
+#endif
         switch (id)
         {
             case AbilityId.Base: return BaseAbility.FindReadyCharge(
                 Time.time, serverBaseChargeCooldownEnds) >= 0;
+            case AbilityId.Spider: return Time.time >= serverSpiderCooldownUntil;
             case AbilityId.Grapple: return serverGrappleRoutine == null && Time.time >= serverGrappleCooldownUntil;
             case AbilityId.Hollow: return serverHollowRoutine == null && Time.time >= serverHollowCooldownUntil;
-            case AbilityId.Void: return serverVoidRoutine == null && Time.time >= serverVoidCooldownUntil;
+            case AbilityId.Void: return serverVoidRoutine == null && Time.time >= serverVoidCooldownUntil && CityDomainReady;
             default: return !serverAbilityCooldownEnds.TryGetValue(id, out float until) || Time.time >= until;
         }
     }
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    internal void CpuVolleySlice(Vector3 direction)
+    {
+        if (isServer && IsLocalCpu && CpuAbilityReady(AbilityId.Slice))
+            ServerSlice(direction, PermanentSlot);
+    }
+#endif
+
     public void CpuUseAbility(int slot, Vector3 direction)
     {
-        if (!IsLocalCpu || slot < 0 || slot >= slots.Length || !slots[slot].HasValue ||
-            !CpuAbilityReady(slots[slot].Value)) return;
+        AbilityId? requested = slot >= 0 && slot < slots.Length ? slots[slot] : slot switch
+        {
+            3 when ColiseumMap.Selected => AbilityId.Dash,
+            4 when ColiseumMap.Selected => AbilityId.Grapple,
+            5 when ColiseumMap.Selected => AbilityId.Slice,
+            _ => null
+        };
+        if (!CanUseCpuPracticeControl || !requested.HasValue || !CpuAbilityReady(requested.Value)) return;
+        if (slot >= 3) slot = PermanentSlot;
         BoundaryPlayerState state = GetComponent<BoundaryPlayerState>();
         if (state == null || state.State == BoundaryKnockoutState.Consumed ||
             GameManager.I == null || !GameManager.I.IsCpuPractice ||
             GameManager.I.State != GameManager.GameState.Playing) return;
 
-        AbilityId id = slots[slot].Value;
+        AbilityId id = requested.Value;
         Vector3 origin = transform.position + Vector3.up *
             PlayerMovement.ScaleDistance(HollowAbility.EyeHeight);
         direction.Normalize();
+#if UNITY_EDITOR
+        int previousSpider = serverSpiderShotsUsed;
+        int previousBase = BaseAbility.FindReadyCharge(Time.time, serverBaseChargeCooldownEnds);
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && ColiseumCosmicAbility.IsField(id))
+        {
+            ServerCosmicCast(id,slot,direction,false);
+            return;
+        }
+#endif
         switch (id)
         {
             case AbilityId.Base:
@@ -70,23 +105,46 @@ public class PlayerAbilities : NetworkBehaviour
                 break;
             case AbilityId.Bullseye: ServerBullseye(origin, direction, slot); break;
             case AbilityId.Charge: ServerCharge(origin, direction, slot); break;
-            case AbilityId.Slice: ServerSlice(direction, slot); break;
+            case AbilityId.Slice:
+                if (BoundarySkyline.Enabled && BoundaryPlayerState.TryGetOpponent(state, out var sliceTarget) &&
+                    Vector3.Distance(transform.position, sliceTarget.transform.position) > SliceAbility.Radius)
+                    ServerCpuSliceHold(direction, slot);
+                else
+                    ServerSlice(direction, slot);
+                break;
+            case AbilityId.Spider: ServerSpider(direction, slot); break;
             case AbilityId.Hollow: ServerHollow(origin, direction, slot); break;
             case AbilityId.Void: ServerVoid(direction, slot); break;
             case AbilityId.Grapple:
-                if (Physics.Raycast(origin, direction, out RaycastHit hit, GrappleAbility.MaximumRange,
-                        ~0, QueryTriggerInteraction.Ignore) &&
+                var director = BoundaryMatchController.Instance;
+                if (director && director.StarGrappleTarget(origin,direction,GrappleAbility.MaximumRange,out var objectivePoint))
+                {
+                    ServerGrapple(origin,objectivePoint,null,slot);
+                    break;
+                }
+                if (GrappleRay(origin, direction, GrappleAbility.MaximumRange, out RaycastHit hit) &&
                     TryResolveGrappleTarget(hit, out bool movable, out _, out NetworkIdentity target))
-                    ServerGrapple(origin, movable ? target.transform.InverseTransformPoint(hit.point) : hit.point,
+                    ServerGrapple(origin, movable && target != null ? target.transform.InverseTransformPoint(hit.point) : hit.point,
                         movable ? target : null, slot);
                 break;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            case AbilityId.AttractThrow when ColiseumMap.Selected:
+                ServerCosmicCast(id, slot, direction, false);
+                break;
+#endif
             default:
                 // Legacy throws have their own ammunition/cooldown checks too.
-                if ((id == AbilityId.BlackThrow || id == AbilityId.AttractThrow || id == AbilityId.RepelThrow) &&
+                if (!BoundarySkyline.Enabled && (id == AbilityId.BlackThrow || id == AbilityId.AttractThrow || id == AbilityId.RepelThrow) &&
                     !TryConsumeServerAbilityCooldown(id)) return;
                 ServerActivateAbility(id, origin, direction);
                 break;
         }
+#if UNITY_EDITOR
+        if (BoundaryDuelProbe.Running)
+            BoundaryDuelProbe.RecordCast(state, id, (id != AbilityId.Slice && !CpuAbilityReady(id)) ||
+                (id == AbilityId.Spider && previousSpider != serverSpiderShotsUsed) ||
+                (id == AbilityId.Base && previousBase != BaseAbility.FindReadyCharge(Time.time, serverBaseChargeCooldownEnds)));
+#endif
     }
 
     // Sample visible, already-active attacks, never the human's future input.
@@ -158,6 +216,9 @@ public class PlayerAbilities : NetworkBehaviour
     [SerializeField] private AudioClip bullseyeThrowClip;
     [SerializeField] private Sprite bullseyeDragonOverlay;
     [SerializeField] private AudioClip bullseyeRingHitClip;
+    [SerializeField] private AudioClip bullseyeDragonHitClip;
+    [SerializeField] private AudioClip blackHoleContactClip;
+    [SerializeField] private AudioClip blackCubeContactClip;
     [Header("Charge Ability Assets")]
     [SerializeField] private GameObject chargeSwordPrefab;
     [SerializeField] private GameObject chargeLightningAuraPrefab;
@@ -188,18 +249,26 @@ public class PlayerAbilities : NetworkBehaviour
     private readonly DualChargeCooldownButton[] dualCooldownVisuals = new DualChargeCooldownButton[3];
     private readonly float[] localBaseChargeCooldownEnds = new float[BaseAbility.ChargeCount];
     private readonly float[] serverBaseChargeCooldownEnds = new float[BaseAbility.ChargeCount];
+    private readonly int[] localSpiderShotsUsed = new int[3];
+    private readonly RaycastHit[] spiderRaycastHits = new RaycastHit[32];
+    private readonly Collider[] spiderContactOverlaps = new Collider[64];
     private bool hasStartedSkinLoad;
     private Cam localCameraController;
     private Coroutine serverTeleportWindup;
+    private TeleportAbility cityWindingTeleport;
+    public bool CityTeleportWinding => cityWindingTeleport != null;
+    private PlayerMovement cityGrapplePull;
     private GrappleAbility grappleAbility;
     private HollowAbility hollowAbility;
     private VoidAbility voidAbility;
     private BullseyeAbility bullseyeAbility;
+    private Material defaultSkinBodyMaterial;
     private ChargeAbility chargeAbility;
     private ChargeBallPresentation chargePresentation;
     private SliceAbility sliceAbility;
     private SlicePresentation slicePresentation;
     private BaseAbility baseAbility;
+    private SpiderAbility spiderAbility;
     private Coroutine serverGrappleRoutine;
     private Coroutine serverHollowRoutine;
     private Coroutine serverVoidRoutine;
@@ -249,15 +318,27 @@ public class PlayerAbilities : NetworkBehaviour
     private readonly List<ServerSliceFractureState> serverSliceFractures =
         new List<ServerSliceFractureState>();
     private int nextBasePlatformId;
+    private int serverSpiderShotsUsed;
+    private float serverSpiderCooldownUntil;
     private readonly Dictionary<int, ServerBasePlatformState> serverBasePlatforms =
         new Dictionary<int, ServerBasePlatformState>();
     private readonly Dictionary<int, GameObject> localBasePlatforms =
         new Dictionary<int, GameObject>();
 
 
-    protected override void OnSpawned()
+protected override void OnSpawned()
 {
     Debug.Log($"[PlayerAbilities] Spawned! Owner: {isOwner}");
+    AbilitySfx.SetBullseyeDragonHitClip(bullseyeDragonHitClip);
+    AbilitySfx.SetBlackHoleContactClip(blackHoleContactClip);
+    AbilitySfx.SetBlackCubeContactClip(blackCubeContactClip);
+
+    if (isServer)
+    {
+        ResetCityKit();
+        serverSpiderShotsUsed = 0;
+        serverSpiderCooldownUntil = 0f;
+    }
 
     if (isOwner)
     {
@@ -363,6 +444,18 @@ protected override void OnObserverAdded(PlayerID player)
 
 protected override void OnOwnerChanged(PlayerID? oldOwner, PlayerID? newOwner, bool asServer)
 {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (oldOwner.HasValue && oldOwner != newOwner)
+    {
+        ClearEcho();
+        if (asServer && cosmicFields.ContainsKey(GravityWellSlot))
+        {
+            CityFractureWorld.InScene(gameObject.scene)?.ClearGravityWell(fieldCaster);
+            cosmicFields.Remove(GravityWellSlot);
+        }
+    }
+#endif
+    if (!asServer && !isOwner) UnbindColiseumControls();
     // This fires when ownership is assigned AFTER spawn
     if (!asServer && isOwner)
     {
@@ -381,6 +474,7 @@ private void SetupLocalPlayer()
     EnsureChargeAbility();
     EnsureSliceAbility();
     EnsureBaseAbility();
+    EnsureSpiderAbility();
     localCameraController = GetComponentInChildren<Cam>(true);
 
     // Cam owns the Camera and AudioListener lifecycle. Enabling either one
@@ -404,9 +498,11 @@ private void SetupLocalPlayer()
     try
     {
         FindUIButtons();
-        ApplyLocalLoadout();
+        var selected = LoadoutManager.I != null ? LoadoutManager.I.GetSelectedAbilities() : System.Array.Empty<AbilityId>();
+        ApplyLocalLoadout(selected);
         WireButtons();
-        RequestSyncLoadout(GetSelectedIdsFromManager());
+        if (ColiseumMap.Selected) BindColiseumControls();
+        RequestSyncLoadout(selected);
         LoadAndSyncSelectedSkin();
     }
     catch (System.Exception e)
@@ -472,8 +568,10 @@ private void EnsureSliceAbility()
     if (sliceAbility == null) sliceAbility = gameObject.AddComponent<SliceAbility>();
     if (slicePresentation == null) slicePresentation = GetComponent<SlicePresentation>();
     if (slicePresentation == null) slicePresentation = gameObject.AddComponent<SlicePresentation>();
+    var bank = ColiseumMap.Selected ? ColiseumAudio.Bank : null;
+    var swing = bank && bank.sliceSwing ? bank.sliceSwing : sliceSwingClip;
     slicePresentation.Configure(sliceSlashPrefab, sliceMagicCirclePrefab, sliceDistortionMaterial,
-        sliceEnergyTexture, sliceSwingClip, sliceHitClip);
+        sliceEnergyTexture, swing, sliceHitClip);
     SliceSwordFlames.ConfigureVisualAssets(sliceEnergyTexture);
     SliceAirFracture.ConfigureShader(sliceFractureShader);
     registry?.Register(sliceAbility);
@@ -486,6 +584,21 @@ private void EnsureBaseAbility()
     if (baseAbility == null)
         baseAbility = gameObject.AddComponent<BaseAbility>();
     registry?.Register(baseAbility);
+}
+
+private void EnsureSpiderAbility()
+{
+    if (spiderAbility == null)
+        spiderAbility = GetComponent<SpiderAbility>();
+    if (spiderAbility == null)
+        spiderAbility = gameObject.AddComponent<SpiderAbility>();
+    registry?.Register(spiderAbility);
+}
+
+private void ApplySpiderEquippedVisual()
+{
+    EnsureSpiderAbility();
+    spiderAbility.SetEquipped(IsAbilityEquipped(AbilityId.Spider));
 }
 
 private async void LoadAndSyncSelectedSkin()
@@ -538,11 +651,22 @@ private void SyncSelectedSkin(string skinId)
 
 private void ApplySkinVisual(string skinId)
 {
+    bowSkinId = NormalizeSkinId(skinId);
+    if (starBow) starBow.SetSkin(bowSkinId);
     Transform visual = transform.Find("Visual");
     Transform tilt = visual != null ? visual.Find("Tilt") : null;
     Transform beardBody = tilt != null ? tilt.Find("Capsule") : null;
     Transform beardEye = transform.Find("eye");
     RemovePreviouslyEquippedSkins(tilt);
+
+    Renderer capsuleRenderer = beardBody != null ? beardBody.GetComponent<Renderer>() : null;
+    if (capsuleRenderer != null)
+    {
+        if (defaultSkinBodyMaterial == null)
+            defaultSkinBodyMaterial = capsuleRenderer.sharedMaterial;
+        Material stripes = skinId == "stripes" ? SkinAssetCatalog.Load()?.stripesBodyMaterial : null;
+        capsuleRenderer.sharedMaterial = stripes != null ? stripes : defaultSkinBodyMaterial;
+    }
 
     bool useSun = skinId == "sun_ducker";
     bool useTurtle = skinId == "turtle";
@@ -580,6 +704,8 @@ private void ApplySkinVisual(string skinId)
         Destroy(body);
     RefreshLocalFirstPersonVisuals(skinId);
 }
+
+internal string EquippedSkinId => bowSkinId;
 
 private void RefreshLocalFirstPersonVisuals(string skinId)
 {
@@ -651,7 +777,7 @@ private static Transform FindNamedTransform(Transform root, string targetName)
 
 private static string NormalizeSkinId(string skinId)
 {
-    return skinId == "sun_ducker" || skinId == "turtle" ? skinId : "beard";
+    return skinId == "sun_ducker" || skinId == "turtle" || skinId == "stripes" ? skinId : "beard";
 }
 
 private static void RemovePreviouslyEquippedSkins(Transform tilt)
@@ -683,12 +809,6 @@ private static void RemovePreviouslyEquippedSkins(Transform tilt)
 
     if (abilityButton1 == null) Debug.LogWarning($"[PlayerAbilities] Could not find {btn1Name}");
 }
-    private AbilityId[] GetSelectedIdsFromManager()
-    {
-        if (LoadoutManager.I == null) return new AbilityId[0];
-        return LoadoutManager.I.selectedAbilities.ToArray();
-    }
-
     [ServerRpc]
     private void RequestSyncLoadout(AbilityId[] selectedIds)
     {
@@ -699,6 +819,7 @@ private static void RemovePreviouslyEquippedSkins(Transform tilt)
         EnsureChargeAbility();
         EnsureSliceAbility();
         EnsureBaseAbility();
+        EnsureSpiderAbility();
         if (serverHasAuthoritativeLoadout && !MatchesAuthoritativeLoadout(selectedIds))
         {
             Debug.LogWarning("[PlayerAbilities] Rejected an attempt to replace the active match loadout.");
@@ -711,6 +832,7 @@ private static void RemovePreviouslyEquippedSkins(Transform tilt)
         }
 
         serverHasAuthoritativeLoadout = true;
+        ApplySpiderEquippedVisual();
         SyncLoadoutToObservers(selectedIds);
     }
 
@@ -735,7 +857,7 @@ private static void RemovePreviouslyEquippedSkins(Transform tilt)
         for (int index = 0; index < selectedIds.Length; index++)
         {
             AbilityId id = selectedIds[index];
-            if (!System.Enum.IsDefined(typeof(AbilityId), id) || !LoadoutManager.IsAbilityEnabled(id) ||
+            if (!System.Enum.IsDefined(typeof(AbilityId), id) || !LoadoutManager.IsSelectable(id) ||
                 registry == null ||
                 !registry.TryGet(id, out _))
                 return false;
@@ -758,7 +880,11 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     if (isOwner) return;
 
     for (int i = 0; i < slots.Length; i++)
-        slots[i] = selectedIds != null && i < selectedIds.Length ? selectedIds[i] : null;
+        slots[i] = selectedIds != null && i < selectedIds.Length && LoadoutManager.IsAbilityEnabled(selectedIds[i])
+            ? selectedIds[i] : null;
+
+    EnsureSpiderAbility();
+    ApplySpiderEquippedVisual();
 
     // Fixed line
     Debug.Log($"Synced {selectedIds.Length} abilities for player {owner?.id.ToString() ?? "Unknown"}");
@@ -772,12 +898,18 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private void ServerActivateAbility(AbilityId id, Vector3 spawnPosition, Vector3 aimDirection)
     {
+        if (CityCastLocked) return;
         if (!IsFiniteVector(spawnPosition) || !IsFiniteVector(aimDirection) ||
             aimDirection.sqrMagnitude < 0.0001f ||
             Vector3.Distance(spawnPosition, transform.position) > MaximumSubmittedAbilityOriginOffset ||
             !IsAbilityEquipped(id))
             return;
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        if (BoundarySkyline.Enabled && id != AbilityId.Dash && id != AbilityId.Teleport &&
+            id != AbilityId.BlackThrow && id != AbilityId.AttractThrow && id != AbilityId.RepelThrow)
+            return;
+#endif
         if ((id == AbilityId.Dash || id == AbilityId.Slide || id == AbilityId.Teleport) &&
             !TryConsumeServerAbilityCooldown(id))
             return;
@@ -787,6 +919,30 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             // Physical projectiles are instantiated exactly once on the server.
             // Their NetworkTransform then creates and moves the same projectile
             // for every observer.
+            if (BoundarySkyline.Enabled)
+            {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+                if (id == AbilityId.AttractThrow && cosmicFields.ContainsKey(GravityWellSlot)) return;
+#endif
+                if (!TryConsumeServerAbilityCooldown(id)) return;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+                if (ColiseumMap.Selected && id==AbilityId.AttractThrow)
+                {
+                    awaitingOrbitPulse=true;
+                    queuedOrbitRelease=Vector3.zero;
+                }
+                if (ColiseumMap.Selected && id==AbilityId.RepelThrow && ResolveFighters())
+                {
+                    fieldCaster.ServerGrantInvulnerability(0.5f);
+                    parryUntil.value=FieldTime+.5;
+                    LaunchDwarf(transform.position,aimDirection.normalized,false);
+                    opponentKit?.LaunchDwarf(transform.position,aimDirection.normalized,true);
+                }
+#endif
+                spawnPosition = CityShotAim.CameraOrigin(transform.position, aimDirection, spawnPosition,
+                    camera: GetLocalCameraController());
+
+            }
             ActivateNetworkThrow(id, spawnPosition, aimDirection);
             return;
         }
@@ -797,6 +953,12 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             return;
         }
 
+        if (BoundarySkyline.Enabled && id == AbilityId.Dash)
+        {
+            if (CityTeleportWinding || registry == null ||
+                !registry.TryGet(id, out var ability) || !(ability is DashAbility dash) ||
+                !dash.StartDash(aimDirection)) return;
+        }
         ObserversActivateAbility(id, aimDirection);
     }
 
@@ -808,6 +970,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private void ServerBullseye(Vector3 submittedOrigin, Vector3 submittedDirection, int slotIndex)
     {
+        if (CityCastLocked) return;
         EnsureBullseyeAbility();
         if (slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Bullseye ||
             !IsFiniteVector(submittedOrigin) || !IsFiniteVector(submittedDirection) ||
@@ -817,6 +980,10 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             return;
 
         Vector3 direction = submittedDirection.normalized;
+        if (BoundarySkyline.Enabled)
+            submittedOrigin = CityShotAim.ClipLaunch(Physics.defaultPhysicsScene,
+                transform.position, CityShotAim.CameraOrigin(transform.position, direction, submittedOrigin,
+                    camera: GetLocalCameraController()), 0f);
         int projectileId = ++nextBullseyeProjectileId;
         serverBullseyePresentations[projectileId] = new ServerBullseyePresentationState
         {
@@ -825,6 +992,15 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             startedAt = Time.time
         };
         ObserversBeginBullseye(projectileId, submittedOrigin, direction);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        if (BoundarySkyline.Enabled)
+        {
+            // Start this iterator directly so its target/cover snapshot is taken
+            // inside the validated cast, before its first physics yield.
+            StartCoroutine(CityBullseye(projectileId, submittedOrigin, direction));
+            return;
+        }
+#endif
         StartCoroutine(ServerRunBullseye(projectileId, submittedOrigin, direction));
     }
 
@@ -857,19 +1033,29 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             float alongRay = Vector3.Dot(targetCenter - origin, direction);
             if (alongRay > 0f)
             {
-                Vector3 closestPointOnAim = origin + direction * alongRay;
-                float normalizedOffset = BullseyeAbility.NormalizedTargetOffset(
-                    closestPointOnAim, targetCenter, BullseyeAbility.TargetRadius, direction);
-                float candidateDamage = BullseyeAbility.DamageForNormalizedTargetOffset(normalizedOffset);
+                float candidateDamage = BullseyeAbility.DamageForAim(origin, direction,
+                    opponent.transform.position, out bool candidateCenterHit);
                 if (candidateDamage > 0f)
                 {
                     damage = candidateDamage;
-                    centerHit = BullseyeAbility.IsCenterHit(normalizedOffset);
+                    centerHit = candidateCenterHit;
                     target = opponent;
                     endpoint = targetCenter;
                     endpointNormal = (origin - targetCenter).normalized;
                 }
             }
+        }
+
+        int bridgeId = -1;
+        if (BoundarySkyline.Enabled && Physics.Raycast(origin, direction, out RaycastHit cover,
+            Vector3.Distance(origin, endpoint), 1 << 3, QueryTriggerInteraction.Ignore) &&
+            BoundarySkyline.IsSurface(cover.collider))
+        {
+            endpoint = cover.point;
+            endpointNormal = cover.normal;
+            damage = 0f;
+            target = null;
+            BoundarySkyline.TryGetCoupling(cover.collider, out bridgeId);
         }
 
         float travelDistance = Vector3.Distance(origin, endpoint);
@@ -890,6 +1076,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         if (damage > 0f && target != null && CanReceiveServerAbilityDamage(target))
         {
             target.ServerApplyAbilityDamage(damage);
+            target.ServerPushOwner(AbilityKnockback.Bullseye(direction, centerHit));
             PlayerAbilities victimAbilities = target.GetComponent<PlayerAbilities>();
             victimAbilities?.ServerNotifyBullseyeVictim();
             if (owner.HasValue)
@@ -897,6 +1084,12 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             applied = true;
         }
 
+        if (bridgeId >= 0)
+        {
+            BoundaryMatchController match = BoundaryMatchController.Instance;
+            if (match != null && match.Phase != BoundaryPhase.Waiting && match.PlatformContactCount(bridgeId) == 0)
+                match.ServerRegisterPlatformContact(bridgeId);
+        }
         serverBullseyePresentations.Remove(projectileId);
         ObserversEndBullseye(projectileId, endpoint, endpointNormal, applied);
     }
@@ -909,6 +1102,9 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private void ServerCharge(Vector3 submittedOrigin, Vector3 submittedDirection, int slotIndex)
     {
+
+
+        if (CityCastLocked) return;
         EnsureChargeAbility();
         if (slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Charge ||
             !IsFiniteVector(submittedOrigin) || !IsFiniteVector(submittedDirection) ||
@@ -918,6 +1114,10 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             return;
 
         Vector3 direction = submittedDirection.normalized;
+        if (BoundarySkyline.Enabled)
+            submittedOrigin = CityShotAim.ClipLaunch(Physics.defaultPhysicsScene,
+                transform.position, CityShotAim.CameraOrigin(transform.position, direction, submittedOrigin, 0.6f,
+                    GetLocalCameraController()), ChargeAbility.ProjectileRadius);
         int projectileId = ++nextChargeProjectileId;
         serverChargePresentationActive = true;
         serverChargePresentationId = projectileId;
@@ -929,6 +1129,277 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         StartCoroutine(ServerRunCharge(projectileId, submittedOrigin, direction));
     }
 
+    private void ServerSpider(Vector3 submittedDirection, int slotIndex)
+    {
+        if (CityCastLocked) return;
+        if (!isServer || slotIndex < 0 || slotIndex >= slots.Length ||
+            slots[slotIndex] != AbilityId.Spider)
+            return;
+
+        if (!IsFiniteVector(submittedDirection) || submittedDirection.sqrMagnitude < 0.0001f)
+        {
+            SendSpiderStateToOwner(slotIndex);
+            return;
+        }
+
+        EnsureSpiderAbility();
+        BoundaryPlayerState casterState = GetComponent<BoundaryPlayerState>();
+        if (casterState == null || casterState.State == BoundaryKnockoutState.Consumed)
+            return;
+
+        if (Time.time < serverSpiderCooldownUntil)
+        {
+            SendSpiderStateToOwner(slotIndex);
+            return;
+        }
+
+        Vector3 direction = submittedDirection.normalized;
+        int strikeNumber = serverSpiderShotsUsed + 1;
+        int activeTentacleMask = SpiderAbility.TentacleMaskForStrike(strikeNumber);
+        if (activeTentacleMask == 0)
+            return;
+
+        float strikeDistance = SpiderAbility.MaximumRange;
+        if (TryFindActiveSpiderStrikeHit(activeTentacleMask, direction,
+                SpiderAbility.MaximumRange, out RaycastHit initialHit) &&
+            initialHit.collider.GetComponentInParent<BlackHoleKill>() == null)
+        {
+            float initialDistance = initialHit.distance;
+            if (initialHit.collider.GetComponentInParent<BoundaryPlayerState>() != null)
+                initialDistance += SpiderAbility.ClawForwardContactExtent;
+            strikeDistance = Mathf.Clamp(initialDistance, 0.05f, SpiderAbility.MaximumRange);
+        }
+
+        int seed = unchecked(gameObject.GetInstanceID() * 397 ^ Mathf.RoundToInt(Time.time * 1000f) ^ strikeNumber);
+        ObserversPlaySpiderStrike(strikeNumber, direction, strikeDistance, false,
+            transform.position + direction * strikeDistance);
+
+        serverSpiderShotsUsed = strikeNumber;
+        if (serverSpiderShotsUsed >= SpiderAbility.StrikeCount)
+        {
+            serverSpiderShotsUsed = 0;
+            serverSpiderCooldownUntil = Time.time + CityCooldown(SpiderAbility.CooldownSeconds);
+        }
+
+        StartCoroutine(ServerRunSpiderStrike(strikeNumber, direction, strikeDistance, seed));
+        SendSpiderStateToOwner(slotIndex);
+    }
+
+    private bool TryFindActiveSpiderStrikeHit(int activeTentacleMask, Vector3 direction,
+        float maxDistance, out RaycastHit nearestHit)
+    {
+        nearestHit = default;
+        float nearestDistance = float.PositiveInfinity;
+        bool foundHit = false;
+        for (int tentacleIndex = 0; tentacleIndex < SpiderAbility.TentacleCount; tentacleIndex++)
+        {
+            if ((activeTentacleMask & (1 << tentacleIndex)) == 0)
+                continue;
+
+            Vector3 origin = spiderAbility.GetStrikeOrigin(tentacleIndex);
+            if (SpiderAbility.TryFindStrikeHit(origin, direction, transform.root,
+                    spiderRaycastHits, out RaycastHit tentacleHit, maxDistance) &&
+                tentacleHit.distance < nearestDistance)
+            {
+                nearestHit = tentacleHit;
+                nearestDistance = tentacleHit.distance;
+                foundHit = true;
+            }
+
+            if (SpiderAbility.TryFindClawHit(origin, direction, transform.root,
+                    spiderRaycastHits, out RaycastHit clawHit, maxDistance) &&
+                clawHit.distance < nearestDistance)
+            {
+                nearestHit = clawHit;
+                nearestDistance = clawHit.distance;
+                foundHit = true;
+            }
+        }
+
+        return foundHit;
+    }
+
+    private bool TryFindActiveSpiderTentacleContact(int activeTentacleMask,
+        Vector3 direction, float previousDistance, float activeDistance,
+        out Collider nearestCollider,
+        out Vector3 nearestNormal, out float nearestDistance, out Vector3 nearestPoint)
+    {
+        nearestPoint = default;
+        nearestCollider = null;
+        nearestNormal = Vector3.zero;
+        nearestDistance = float.PositiveInfinity;
+        bool nearestIsPlayer = false;
+        for (int tentacleIndex = 0; tentacleIndex < SpiderAbility.TentacleCount; tentacleIndex++)
+        {
+            if ((activeTentacleMask & (1 << tentacleIndex)) == 0)
+                continue;
+
+            Vector3 origin = spiderAbility.GetStrikeOrigin(tentacleIndex);
+            if (SpiderAbility.TryFindTentacleContact(origin, direction, previousDistance,
+                    activeDistance, tentacleIndex, transform.root, spiderContactOverlaps,
+                    spiderRaycastHits,
+                    out Collider candidateCollider, out Vector3 candidateNormal,
+                    out float candidateDistance, out var candidatePoint))
+            {
+                bool candidateIsPlayer =
+                    candidateCollider.GetComponentInParent<BoundaryPlayerState>() != null;
+                if (nearestCollider != null &&
+                    (!candidateIsPlayer && nearestIsPlayer ||
+                     candidateIsPlayer == nearestIsPlayer && candidateDistance >= nearestDistance))
+                {
+                    continue;
+                }
+
+                nearestPoint = candidatePoint;
+                nearestCollider = candidateCollider;
+                nearestIsPlayer = candidateIsPlayer;
+                nearestNormal = candidateNormal;
+                nearestDistance = candidateDistance;
+            }
+        }
+
+        return nearestCollider != null;
+    }
+
+    private IEnumerator ServerRunSpiderStrike(int strikeNumber, Vector3 direction,
+        float strikeDistance, int seed)
+    {
+        if (!isServer)
+            yield break;
+
+        int activeTentacleMask = SpiderAbility.TentacleMaskForStrike(strikeNumber);
+        BoundaryPlayerState casterState = GetComponent<BoundaryPlayerState>();
+        if (casterState == null)
+            yield break;
+
+        float startedAt = Time.time;
+        float previousActiveDistance = 0f;
+        Rigidbody contactedBlackHole = null;
+        bool extendingAgainstBlackHole = false;
+        while (Time.time - startedAt < SpiderAbility.StrikeDurationSeconds)
+        {
+            if (casterState.State == BoundaryKnockoutState.Consumed)
+                yield break;
+
+            if (CityPhaseFrozen)
+            {
+                startedAt += Time.deltaTime;
+                yield return null;
+                continue;
+            }
+            float elapsed = Time.time - startedAt;
+            // A latched black-hole contact must not recoil the owner or apply
+            // one impulse per claw/frame. Wait for full extension, then push once.
+            if (extendingAgainstBlackHole)
+            {
+                if (elapsed >= SpiderAbility.StrikeExtendSeconds)
+                {
+                    if (contactedBlackHole != null && !contactedBlackHole.isKinematic)
+                        contactedBlackHole.AddForce(SpiderAbility.CalculateBlackHolePush(direction),
+                            ForceMode.VelocityChange);
+                    yield break;
+                }
+                yield return null;
+                continue;
+            }
+            float activeDistance = strikeDistance * SpiderAbility.StrikeExtensionAt(elapsed);
+            if (activeDistance > 0.001f && TryFindActiveSpiderTentacleContact(
+                    activeTentacleMask, direction, previousActiveDistance, activeDistance,
+                    out Collider hitCollider, out Vector3 hitNormal, out float hitDistance, out var contactPoint))
+            {
+                BlackHoleKill blackHole = hitCollider.GetComponentInParent<BlackHoleKill>();
+                if (blackHole != null)
+                {
+                    contactedBlackHole = hitCollider.attachedRigidbody;
+                    if (contactedBlackHole == null)
+                        contactedBlackHole = blackHole.GetComponentInParent<Rigidbody>();
+                    extendingAgainstBlackHole = true;
+                    if (elapsed >= SpiderAbility.StrikeExtendSeconds)
+                    {
+                        if (contactedBlackHole != null && !contactedBlackHole.isKinematic)
+                            contactedBlackHole.AddForce(SpiderAbility.CalculateBlackHolePush(direction),
+                                ForceMode.VelocityChange);
+                        yield break;
+                    }
+                    previousActiveDistance = activeDistance;
+                    yield return null;
+                    continue;
+                }
+
+                BoundaryPlayerState victim = hitCollider.GetComponentInParent<BoundaryPlayerState>();
+                if (victim != null && victim.transform.root != transform.root)
+                {
+                    if (CanReceiveServerAbilityDamage(victim))
+                    {
+                        float damage=SpiderAbility.DamageForStrike(strikeNumber);
+                        if (BoundarySkyline.Enabled)
+                        {
+                            if (!victim.ServerTryApplyCityHit(casterState,damage,direction)) yield break;
+                        }
+                        else victim.ServerApplyAbilityDamage(damage);
+                        PlayerAbilities victimAbilities = victim.GetComponent<PlayerAbilities>();
+                        victimAbilities?.ServerBeginSpiderStun(seed);
+                        // Stun clears velocity. Apply the launch after that reset on every owner.
+                        if (BoundarySkyline.Enabled)
+                            ServerSpiderLaunch(casterState, victim, strikeNumber, direction);
+                    }
+                    yield break;
+                }
+
+                if (BoundarySkyline.Enabled && strikeNumber == SpiderAbility.StrikeCount)
+                    ServerSpiderCrater(contactPoint,casterState);
+                Vector3 surfaceRecoil = SpiderAbility.CalculateSurfaceRecoil(hitNormal,
+                    hitDistance);
+                if (surfaceRecoil.sqrMagnitude > 0.0001f)
+                    casterState.ServerPushSpiderRecoil(surfaceRecoil);
+                yield break;
+            }
+
+            previousActiveDistance = activeDistance;
+            yield return null;
+        }
+    }
+
+    private void ServerBeginSpiderStun(int seed)
+    {
+        if (!isServer)
+            return;
+
+        const float duration = SpiderAbility.StunSeconds;
+        if (BoundarySkyline.Enabled)
+            cityStunnedUntil = Mathf.Max(cityStunnedUntil, Time.time + duration);
+        ObserversSpiderStun(duration, seed);
+        PlayerMovement victimMovement = GetComponent<PlayerMovement>();
+        if (victimMovement != null && victimMovement.HasSimulationAuthority)
+        {
+            victimMovement.ApplyAbilityStun(duration);
+            if (!BoundarySkyline.Enabled && !victimMovement.IsCpuControlled)
+                BoundaryHUD.ShowSpiderStunOverlay(duration);
+        }
+        else if (owner.HasValue)
+        {
+            ApplySpiderStunToOwner(owner.Value, duration);
+        }
+    }
+
+    private void SendSpiderStateToOwner(int slotIndex)
+    {
+        if (!isServer || !owner.HasValue || slotIndex < 0 || slotIndex >= slots.Length)
+            return;
+
+        float remaining = Mathf.Max(0f, serverSpiderCooldownUntil - Time.time);
+        int shotsUsed = remaining > 0f ? 0 : serverSpiderShotsUsed;
+        ConfirmSpiderState(owner.Value, slotIndex, shotsUsed, remaining);
+    }
+
+    private void BeginLocalSpiderCooldown(int slotIndex, float durationSeconds)
+    {
+        if (slotIndex < 0 || slotIndex >= slots.Length)
+            return;
+        slotCooldownEnds[slotIndex] = Time.time + durationSeconds;
+        cooldownVisuals[slotIndex]?.BeginCooldown(durationSeconds);
+    }
+
     [ServerRpc]
     private void RequestSlice(Vector3 submittedDirection, int slotIndex)
     {
@@ -937,13 +1408,24 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private void ServerSlice(Vector3 submittedDirection, int slotIndex)
     {
+        if (CityCastLocked) return;
         EnsureSliceAbility();
-        if (slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Slice ||
+        if (!ValidCombatSlot(slotIndex, AbilityId.Slice) ||
             !IsFiniteVector(submittedDirection) || submittedDirection.sqrMagnitude < 0.0001f ||
             !TryConsumeServerAbilityCooldown(AbilityId.Slice))
             return;
 
         Vector3 direction = submittedDirection.normalized;
+        if (BoundarySkyline.Enabled)
+        {
+#if UNITY_EDITOR
+            if (BoundaryDuelProbe.Running)
+                BoundaryDuelProbe.RecordAcceptance(GetComponent<BoundaryPlayerState>(), AbilityId.Slice);
+#endif
+            if (ColiseumMap.Selected) ConfirmPermanentSlice();
+            ServerCitySlice(direction);
+            return;
+        }
         bool hit = false;
         BoundaryPlayerState[] players = FindObjectsByType<BoundaryPlayerState>(FindObjectsSortMode.None);
         foreach (BoundaryPlayerState player in players)
@@ -953,6 +1435,8 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
                 !SliceAbility.IsInSlash(transform.position, direction, player.transform.position))
                 continue;
             player.ServerApplyAbilityDamage(SliceAbility.Damage);
+            player.ServerPushOwner(AbilityKnockback.SliceVictim(
+                transform.position, direction, player.transform.position));
             player.GetComponent<PlayerAbilities>()?.ServerNotifySliceVictim();
             hit = true;
         }
@@ -992,7 +1476,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             serverSliceHoldActive = false;
             return;
         }
-        bool sliceEquipped = false;
+        bool sliceEquipped = ColiseumMap.Selected;
         for (int index = 0; index < slots.Length; index++)
         {
             if (slots[index] == AbilityId.Slice)
@@ -1001,6 +1485,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
                 break;
             }
         }
+        if (sliceEquipped && !serverSliceHoldActive) citySliceHoldStarted = Time.time;
         serverSliceHoldActive = sliceEquipped;
         if (serverSliceHoldActive)
             nextServerSliceAirFractureAt = Time.time;
@@ -1044,12 +1529,96 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     private void ObserversPlaySlice(Vector3 origin, Vector3 direction, bool hit)
     {
         EnsureSliceAbility();
-        slicePresentation.Play(origin, direction, hit, isOwner);
+        slicePresentation.Play(origin, direction, hit);
         AbilityFeedback.NoteCast(AbilityId.Slice, isOwner, origin);
         // This RPC runs on the swinging player's object, so the owner here
         // is the attacker; the victim is served by NotifySliceVictim.
         if (hit && isOwner)
             AbilityFeedback.ReportDealt(AbilityId.Slice, GetOpponentFeedbackPosition());
+        if (hit)
+            PlaySliceImpactPresentation(origin, direction);
+    }
+
+    /// <summary>
+    /// Client presentation for a landed Slice: sparks blasted out of the
+    /// victim along the swing, and the attacker's small bounce-back. The
+    /// attacker's body is owner-simulated, so the owner applies its own recoil.
+    /// </summary>
+    private void PlaySliceImpactPresentation(Vector3 origin, Vector3 direction)
+    {
+        if (Application.isBatchMode)
+            return;
+        BoundaryPlayerState caster = GetComponent<BoundaryPlayerState>();
+        if (caster != null && BoundaryPlayerState.TryGetOpponent(caster, out BoundaryPlayerState target))
+            PlayerHitReaction.For(target.transform)?.PrepareSliceImpact(
+                SliceAbility.SwingDuration + SliceImpactInversionFlash.Duration);
+        bool localAttacker = isOwner && !IsLocalCpu;
+        if (localAttacker && !BoundarySkyline.Enabled)
+        {
+            PlayerMovement movement = GetComponent<PlayerMovement>();
+            movement?.ApplyAbilityImpulse(AbilityKnockback.SliceAttacker(direction));
+        }
+
+        StartCoroutine(PlaySliceContactPresentation(origin, direction));
+    }
+
+    private IEnumerator PlaySliceContactPresentation(Vector3 origin, Vector3 direction)
+    {
+        yield return new WaitForSecondsRealtime(SliceAbility.SwingDuration);
+        if (Application.isBatchMode)
+            yield break;
+        bool localAttacker = isOwner && !IsLocalCpu;
+
+        BoundaryPlayerState self = GetComponent<BoundaryPlayerState>();
+        if (self == null || !BoundaryPlayerState.TryGetOpponent(self, out BoundaryPlayerState victim) ||
+            victim == null)
+            yield break;
+
+        Vector3 victimCenter = victim.transform.position +
+            Vector3.up * PlayerMovement.StandingCenterHeight * 0.75f;
+        SfxManager.PlayWorldClip(Resources.Load<AudioClip>("Boundary/SwordContact"),victimCenter,.95f);
+        Vector3 away = Vector3.ProjectOnPlane(victimCenter - origin, Vector3.up);
+        Vector3 impactDirection = away.sqrMagnitude > 0.01f ? away.normalized : direction;
+        int seed = Mathf.RoundToInt((origin.x * 31f + origin.z * 17f +
+            direction.x * 13f + direction.z * 7f) * 100f);
+
+        // Both clients run this observer presentation locally: the attacker
+        // sees the victim cutout, while the victim sees the attacker's cutout.
+        ImpactJuice.Sparks(victimCenter, impactDirection,
+            new Color(2.5f, 0.22f, 0.08f, 1f), new Color(2.5f, 2.5f, 2.5f, 1f),
+            28, 21f, 70f, 0.075f, 0.28f);
+        ImpactJuice.SliceBurstLines(victimCenter, seed);
+
+        Vector3 cutSide = Vector3.Cross(Vector3.up, direction).normalized;
+        if (cutSide.sqrMagnitude < 0.001f)
+            cutSide = Vector3.right;
+        Vector3 cutCenter = victimCenter + Vector3.up * 0.1f;
+        SliceAirFracture.CreateImpact(cutCenter - cutSide * 0.62f + Vector3.up * 0.34f,
+            cutCenter + cutSide * 0.62f - Vector3.up * 0.34f, sliceEnergyTexture, seed);
+        Transform visibleOpponent = localAttacker ? victim.transform : transform;
+        PlayerHitReaction.For(visibleOpponent)?.FlashSilhouette(SliceImpactInversionFlash.Duration);
+
+        Cam localCamera = Cam.FindLocalOwner();
+        Camera view = localCamera != null ? localCamera.GameplayCamera : Camera.main;
+        Vector2 focus = new Vector2(0.5f, 0.5f);
+        if (localAttacker && view != null)
+        {
+            Vector3 projected = view.WorldToViewportPoint(victimCenter);
+            if (projected.z > 0f)
+                focus = new Vector2(Mathf.Clamp(projected.x, 0.15f, 0.85f),
+                    Mathf.Clamp(projected.y, 0.15f, 0.85f));
+        }
+        SliceImpactInversionFlash.Show(view, focus, seed);
+        if (ColiseumMap.Selected && localCamera && localCamera.GameplayCamera)
+            AnimeImpactRig.Present(localCamera, victimCenter, localAttacker ? 1f : .8f,
+                ImpactJuice.HitStopSeconds(AbilityId.Slice, SliceAbility.Damage),
+                localAttacker ? 15f : 12f, freezeCamera: true, flash: false);
+        else
+        {
+            HitStopDriver.Request(ImpactJuice.HitStopSeconds(AbilityId.Slice, SliceAbility.Damage), true);
+            localCamera?.RequestSliceImpactPunch(localAttacker ? 24f : 20f);
+        }
+        localCamera?.RequestSliceHitShake();
     }
 
     private void ServerNotifySliceVictim()
@@ -1064,21 +1633,28 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         if (!isOwner)
             return;
 
-        GetLocalCameraController()?.RequestSliceHitShake();
         AbilityFeedback.ReportTaken(AbilityId.Slice, GetOpponentFeedbackPosition());
     }
 
     private IEnumerator ServerRunCharge(int projectileId, Vector3 origin, Vector3 direction)
     {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        if (BoundarySkyline.Enabled && !ColiseumMap.Selected) { yield return RunCityChargeProjectile(projectileId,origin,direction); yield break; }
+#endif
         Vector3 localChargeOrigin = transform.InverseTransformPoint(origin);
         yield return new WaitForSeconds(ChargeAbility.ChargeSeconds);
         // Match the observer presentation: the ball remains attached during its
         // buildup and launches from the player's current position after 0.5s.
         Vector3 position = transform.TransformPoint(localChargeOrigin);
         serverChargePresentationPosition = position;
+        var credit = GetComponent<BoundaryPlayerState>();
+        Transform ignoreRoot = transform.root;
+        float speed = ChargeAbility.ProjectileSpeed;
         float detonatesAt = Time.time + ChargeAbility.FirstTickDelay;
         RaycastHit[] hits = new RaycastHit[32];
         Collider[] overlaps = new Collider[32];
+        Collider impactSurface = null;
+        Vector3 surfacePoint = default;
         while (Time.time < detonatesAt)
         {
             yield return new WaitForFixedUpdate();
@@ -1088,8 +1664,10 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             for (int index = 0; index < overlapCount; index++)
             {
                 Collider candidate = overlaps[index];
-                if (candidate != null && candidate.transform.root != transform.root)
+                if (candidate != null && candidate.transform.root != ignoreRoot)
                 {
+                    impactSurface = candidate;
+                    surfacePoint = position;
                     touchingObject = true;
                     break;
                 }
@@ -1097,20 +1675,42 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             if (touchingObject)
                 break;
 
-            float distance = ChargeAbility.ProjectileSpeed * Time.fixedDeltaTime;
+            float distance = speed * Time.fixedDeltaTime;
             int hitCount = Physics.SphereCastNonAlloc(position, ChargeAbility.ProjectileRadius,
                 direction, hits, distance, ~0, QueryTriggerInteraction.Ignore);
+            int nearestIndex = -1;
             float nearestDistance = float.PositiveInfinity;
             for (int index = 0; index < hitCount; index++)
             {
                 Collider candidate = hits[index].collider;
-                if (candidate == null || candidate.transform.root == transform.root)
+                if (candidate == null || candidate.transform.root == ignoreRoot)
                     continue;
                 if (hits[index].distance < nearestDistance)
+                {
+                    nearestIndex = index;
                     nearestDistance = hits[index].distance;
+                }
             }
-            if (!float.IsPositiveInfinity(nearestDistance))
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            if (ColiseumMap.Selected && credit != null && credit.transform == transform &&
+                CityCombatImpact.TryReflect(credit,position,direction*speed,Mathf.Min(distance,nearestDistance),
+                    out var defender,out var pivot,out var reflected))
             {
+                credit = defender;
+                ignoreRoot = defender.transform.root;
+                position = pivot;
+                direction = reflected.normalized;
+                speed = reflected.magnitude;
+                serverChargePresentationPosition = position;
+                serverChargePresentationDirection = reflected / ChargeAbility.ProjectileSpeed;
+                ObserversRedirectCityShot(AbilityId.Charge,projectileId,position,serverChargePresentationDirection);
+                continue;
+            }
+#endif
+            if (nearestIndex >= 0)
+            {
+                impactSurface = hits[nearestIndex].collider;
+                surfacePoint = hits[nearestIndex].point;
                 position = ChargeAbility.GetContactCenter(position, direction, nearestDistance);
                 break;
             }
@@ -1121,15 +1721,25 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         serverChargePresentationPosition = position;
         serverChargePresentationStage = 1;
         serverChargeStageStartedAt = Time.time;
-        ServerApplyChargeDamage(position, ChargeAbility.FirstTickDamage);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && BoundaryMatchController.Instance is { } match)
+        {
+            match.ServerFracture(CityImpactKind.Charge, position, direction, 44, credit, 10, impactSurface, surfacePoint);
+            match.StarImpulse(credit, position, Vector3.up, 0f, ChargeAbility.ExplosionRadius, 18f, radial: true);
+        }
+#endif
+        ServerApplyChargeDamage(position, ChargeAbility.FirstTickDamage,credit);
         ObserversChargeFirstTick(projectileId, position);
         yield return new WaitForSeconds(ChargeAbility.SecondTickDelay);
-        ServerApplyChargeDamage(position, ChargeAbility.SecondTickDamage);
+        if (ColiseumMap.Selected)
+            BoundaryMatchController.Instance?.StarImpulse(credit, position, Vector3.up, 0f,
+                ChargeAbility.ExplosionRadius, 24f, radial: true);
+        ServerApplyChargeDamage(position, ChargeAbility.SecondTickDamage,credit);
         ObserversChargeSecondTick(projectileId, position);
         serverChargePresentationActive = false;
     }
 
-    private static void ServerApplyChargeDamage(Vector3 center, float damage)
+    private static void ServerApplyChargeDamage(Vector3 center, float damage, BoundaryPlayerState attacker = null)
     {
         BoundaryPlayerState[] players = FindObjectsByType<BoundaryPlayerState>(FindObjectsSortMode.None);
         foreach (BoundaryPlayerState player in players)
@@ -1141,7 +1751,15 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             if (CanReceiveServerAbilityDamage(player) &&
                 ChargeAbility.IsInsideExplosion(playerCenter, center))
             {
-                player.ServerApplyAbilityDamage(damage);
+                if (BoundarySkyline.Enabled)
+                {
+                    if (!CityShotAim.HasExposure(Physics.defaultPhysicsScene, center, player.transform.position))
+                        continue;
+                    if (!player.ServerTryApplyCityHit(attacker, damage, playerCenter - center)) continue;
+                }
+                else player.ServerApplyAbilityDamage(damage);
+                player.ServerPushOwner(AbilityKnockback.Charge(center, playerCenter,
+                    damage >= ChargeAbility.SecondTickDamage));
                 player.GetComponent<PlayerAbilities>()?.ServerNotifyChargeHit();
             }
         }
@@ -1161,7 +1779,12 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     private void ObserversShowChargeHit()
     {
         if (chargeElectroHitPrefab == null)
+        {
+            Transform fallbackAnchor = transform.Find("Visual/Tilt") ?? transform;
+            PlayChargeHitPresentation(fallbackAnchor.position + Vector3.up *
+                PlayerMovement.ScaleDistance(ChargeAbility.TargetCenterHeight));
             return;
+        }
 
         Transform anchor = transform.Find("Visual/Tilt") ?? transform;
         GameObject effect = UnityProxy.InstantiateDirectly(chargeElectroHitPrefab,
@@ -1170,6 +1793,17 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         effect.name = "Charge Electro Hit (2 Seconds)";
         effect.transform.SetParent(anchor, true);
         Destroy(effect, ChargeAbility.HitEffectDuration);
+        PlayChargeHitPresentation(anchor.position + Vector3.up *
+            PlayerMovement.ScaleDistance(ChargeAbility.TargetCenterHeight));
+    }
+
+    /// <summary>Sparks off the victim and a crackling electric aftermath that dies down.</summary>
+    private void PlayChargeHitPresentation(Vector3 victimCenter)
+    {
+        ImpactJuice.Sparks(victimCenter, Vector3.up, new Color(0.4f, 1.6f, 3f, 1f),
+            new Color(2.6f, 2.8f, 3f, 1f), 30, 16f, 180f, 0.08f, 0.3f);
+        ImpactJuice.Aftermath(transform, new Color(0.4f, 1.8f, 3.2f, 1f), new Color(2.4f, 2.8f, 3f, 1f),
+            ChargeAbility.HitEffectDuration + 1.5f, true);
     }
 
     [TargetRpc]
@@ -1227,8 +1861,12 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             return;
 
         AbilityFeedback.ReportDealt(AbilityId.Bullseye, GetOpponentFeedbackPosition());
+        PlayBullseyeAttackerImpact(centerHit);
         if (centerHit)
         {
+            // Use the server-confirmed band. Generic generated-hit audio is
+            // disabled for Bullseye and must not suppress its authored dragon clip.
+            AbilitySfx.PlayBullseyeCenterDealt();
             BullseyeScreenFeedback.Show(bullseyeDragonOverlay);
         }
         else
@@ -1239,6 +1877,37 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             BullseyeRingHitFeedback.Show();
             if (bullseyeRingHitClip != null)
                 SfxManager.PlayWorldClip(bullseyeRingHitClip, transform.position, 0.8f);
+        }
+    }
+
+    /// <summary>
+    /// The attacker's payoff. A center hit is much bigger than a ring hit:
+    /// a longer freeze, a heavier shake, a larger burst and a CRIT number.
+    /// </summary>
+    private void PlayBullseyeAttackerImpact(bool centerHit)
+    {
+        BoundaryPlayerState self = GetComponent<BoundaryPlayerState>();
+        if (self == null || !BoundaryPlayerState.TryGetOpponent(self, out BoundaryPlayerState opponent) ||
+            opponent == null)
+            return;
+
+        Vector3 target = BullseyeAbility.TargetCenter(opponent.transform.position);
+        Vector3 away = Vector3.ProjectOnPlane(target - transform.position, Vector3.up);
+        if (centerHit)
+        {
+            BoundaryDamageNumber.MarkCrit(opponent.transform);
+            ImpactJuice.HitStop(ImpactJuice.HitStopSeconds(AbilityId.Bullseye, BullseyeAbility.CenterDamage));
+            ImpactJuice.LocalShake(0.3f, 0.11f);
+            ImpactJuice.Burst(target, new Color(2.6f, 0.2f, 1.3f, 1f), 3.4f, 0.4f, 30f);
+            ImpactJuice.Sparks(target, away, new Color(2.6f, 0.25f, 1.2f, 1f), new Color(2.6f, 2.2f, 1.4f, 1f),
+                70, 30f, 120f, 0.11f, 0.45f);
+        }
+        else
+        {
+            ImpactJuice.LocalShake(0.14f, 0.045f);
+            ImpactJuice.Burst(target, new Color(1.8f, 0.2f, 1f, 1f), 1.4f, 0.22f, 10f);
+            ImpactJuice.Sparks(target, away, new Color(2f, 0.2f, 1f, 1f), new Color(2.2f, 2f, 2f, 1f),
+                22, 18f, 70f, 0.07f, 0.3f);
         }
     }
 
@@ -1268,6 +1937,12 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         visual.transform.rotation = Quaternion.FromToRotation(currentBladeAxis, direction) *
             visual.transform.rotation;
         BullseyeKnifeEffects.AttachRedFlames(visual, true);
+        // A thick, short comet tail behind the thin flame trail, so the knife
+        // reads as a streaking comet rather than a dot at 570 m/s.
+        ImpactJuice.AddTrail(visual, new Color(2.4f, 0.35f, 1.5f, 0.85f), new Color(1f, 0f, 0.6f, 0f),
+            0.55f, 0.07f, 0.2f);
+        ImpactJuice.AddTrail(visual, new Color(2.6f, 2.4f, 2.6f, 1f), new Color(1f, 0.4f, 0.9f, 0f),
+            0.16f, 0.1f, 0.2f);
         BullseyeKnifeEffects.SpawnWindBurst(origin, direction);
         foreach (Collider collider in visual.GetComponentsInChildren<Collider>(true))
             collider.enabled = false;
@@ -1284,7 +1959,13 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         while (visual != null && bullseyeProjectileVisuals.ContainsKey(projectileId) &&
                Time.time < expiresAt)
         {
-            visual.transform.position += direction * BullseyeAbility.ProjectileSpeed * Time.deltaTime;
+            if (CityPhaseFrozen)
+            {
+                yield return null;
+                continue;
+            }
+            Vector3 flight = cityKnifeFlight.TryGetValue(projectileId,out var redirected) ? redirected : direction;
+            visual.transform.position += flight * BullseyeAbility.ProjectileSpeed * Time.deltaTime;
             yield return null;
         }
         if (visual != null && bullseyeProjectileVisuals.TryGetValue(projectileId, out GameObject current) &&
@@ -1298,13 +1979,32 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     [ObserversRpc]
     private void ObserversEndBullseye(int projectileId, Vector3 point, Vector3 normal, bool playerHit)
     {
+        cityKnifeFlight.Remove(projectileId);
         if (bullseyeProjectileVisuals.TryGetValue(projectileId, out GameObject visual))
         {
             bullseyeProjectileVisuals.Remove(projectileId);
             if (visual != null)
                 UnityProxy.DestroyDirectly(visual);
         }
-        if (playerHit && bullseyeHitEffectPrefab != null)
+        Camera viewer = playerHit && BoundarySkyline.Enabled ? Camera.main : null;
+        bool nearEye = viewer != null && BullseyeAbility.ImpactSurroundsEye(point, viewer.transform.position);
+        if (playerHit)
+        {
+            // At the victim’s head the authored glow and shockwave billboards cover
+            // the reticle. The hit tag, flinch, shake and compact sparks still play.
+            ImpactJuice.Sparks(point, normal, new Color(2.4f, 0.25f, 1.3f, 1f),
+                new Color(2.4f, 2.2f, 2.4f, 1f), nearEye ? 6 : 26, nearEye ? 8f : 20f, 80f,
+                nearEye ? 0.025f : 0.08f, nearEye ? 0.12f : 0.32f);
+        }
+        else if (BoundarySkyline.Enabled && normal.sqrMagnitude > 0.1f)
+        {
+            // A short, amber strike marks the actual cover a shot stopped on.
+            ImpactJuice.Sparks(point + normal * 0.04f, normal,
+                new Color(1.9f, 0.65f, 0.12f), Color.white, 12, 11f, 62f, 0.07f, 0.2f);
+            ImpactJuice.GroundBurst(point + normal * 0.04f, normal,
+                new Color(1.6f, 0.57f, 0.11f), 0.75f, 0.15f, 0f);
+        }
+        if (playerHit && !nearEye && bullseyeHitEffectPrefab != null)
         {
             GameObject effect = UnityProxy.InstantiateDirectly(bullseyeHitEffectPrefab, point,
                 Quaternion.LookRotation(normal.sqrMagnitude > 0.0001f ? normal : Vector3.up));
@@ -1316,6 +2016,8 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private bool IsAbilityEquipped(AbilityId id)
     {
+        if (ColiseumMap.Selected && LoadoutManager.IsBaseMove(id)) return true;
+        if (!LoadoutManager.IsAbilityEnabled(id)) return false;
         for (int slotIndex = 0; slotIndex < slots.Length; slotIndex++)
         {
             if (slots[slotIndex] == id)
@@ -1334,7 +2036,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         float cooldown = id == AbilityId.Charge || id == AbilityId.Slice
             ? ability.CooldownDuration
             : GetPhaseAdjustedCooldown(ability.CooldownDuration);
-        serverAbilityCooldownEnds[id] = Time.time + cooldown;
+        serverAbilityCooldownEnds[id] = Time.time + CityCooldown(cooldown);
         return true;
     }
 
@@ -1346,6 +2048,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private void ServerHollow(Vector3 submittedEyePosition, Vector3 aimDirection, int slotIndex)
     {
+        if (CityCastLocked) return;
         EnsureHollowAbility();
         if (serverHollowRoutine != null || Time.time < serverHollowCooldownUntil ||
             slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Hollow ||
@@ -1359,7 +2062,10 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             return;
 
         Vector3 direction = aimDirection.normalized;
-        serverHollowCooldownUntil = Time.time + HollowAbility.CooldownSeconds;
+        serverHollowCooldownUntil = Time.time + CityCooldown(HollowAbility.CooldownSeconds);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        flareParryCredited = false;
+#endif
         serverHollowDirection = direction;
         serverHollowStartedAt = Time.time;
         ObserversBeginHollow(direction);
@@ -1370,9 +2076,16 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     {
         yield return new WaitForSeconds(HollowAbility.ChargeDuration + HollowAbility.AimLockGraceSeconds);
 
+        while (CityPhaseFrozen) yield return null;
+        if (CityCastLocked)
+        {
+            serverHollowRoutine = null;
+            yield break;
+        }
         Vector3 direction = serverHollowDirection;
         Vector3 origin = HollowAbility.GetBlastOrigin(transform.position, direction);
         serverHollowBlastOrigin = origin;
+        if (BoundarySkyline.Enabled) ServerCarveCity(origin, direction);
         PlayerMovement movement = GetComponent<PlayerMovement>();
         BoundaryPlayerState caster = GetComponent<BoundaryPlayerState>();
         if (movement != null && caster != null)
@@ -1383,12 +2096,25 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         while (Time.time - startedAt < HollowAbility.BlastDuration)
         {
             yield return new WaitForFixedUpdate();
+            if (CityPhaseFrozen)
+            {
+                startedAt += Time.time-lastTickAt;
+                lastTickAt = Time.time;
+                continue;
+            }
             float cappedNow = Mathf.Min(Time.time, startedAt + HollowAbility.BlastDuration);
             float elapsed = Mathf.Max(0f, cappedNow - lastTickAt);
             lastTickAt = cappedNow;
             if (elapsed <= 0f)
                 continue;
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            if (ColiseumMap.Selected)
+            {
+                DamageStarFlare(origin,direction,elapsed,caster);
+                continue;
+            }
+#endif
             foreach (BoundaryPlayerState target in targets)
             {
                 if (target == null || target.transform.root == transform.root)
@@ -1396,7 +2122,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
                 Vector3 targetCenter = target.transform.position + Vector3.up *
                     PlayerMovement.ScaleDistance(HollowAbility.TargetCenterHeight);
                 if (HollowAbility.IsPointInsideBlast(targetCenter, origin, direction))
-                    target.ServerApplyAbilityDamage(HollowAbility.DamagePerSecond * elapsed);
+                    target.ServerApplyAbilityDamage(HollowAbility.DamagePerSecond * elapsed,caster);
             }
         }
 
@@ -1411,6 +2137,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private void ServerVoid(Vector3 submittedAimDirection, int slotIndex)
     {
+        if (CityCastLocked) return;
         EnsureVoidAbility();
         if (serverVoidRoutine != null || Time.time < serverVoidCooldownUntil ||
             slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Void ||
@@ -1423,21 +2150,30 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         bool hasOpponent = caster != null &&
             BoundaryPlayerState.TryGetOpponent(caster, out opponent);
         float opponentHealth = hasOpponent && opponent != null ? opponent.CurrentHealth : 0f;
-        if (caster == null || !VoidAbility.CanActivateForMode(
-                practiceMode, hasOpponent, caster.CurrentHealth, opponentHealth))
+        if (caster == null || (BoundarySkyline.Enabled ? !CityDomainReady :
+            !VoidAbility.CanActivateForMode(practiceMode, hasOpponent, caster.CurrentHealth, opponentHealth)))
             return;
 
         Vector3 groundPosition = VoidAbility.GetBlackHoleGroundPosition(transform.position,
             submittedAimDirection);
         int seed = unchecked(gameObject.GetInstanceID() * 397 ^ Mathf.RoundToInt(Time.time * 1000f));
-        serverVoidCooldownUntil = Time.time + VoidAbility.CooldownSeconds;
-        caster.ServerGrantInvulnerability(VoidAbility.ImmunitySeconds);
+        if (BoundarySkyline.Enabled)
+            ServerOpenCityDomain();
+        else
+        {
+            serverVoidCooldownUntil = Time.time + VoidAbility.CooldownSeconds;
+            caster.ServerGrantInvulnerability(VoidAbility.ImmunitySeconds);
+        }
         if (owner.HasValue)
             ConfirmVoidCooldown(owner.Value, slotIndex);
         serverVoidPosition = groundPosition;
         serverVoidSeed = seed;
         serverVoidStartedAt = Time.time;
         ObserversBeginVoid(groundPosition, seed);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        CityFractureWorld.InScene(gameObject.scene)?.Flagship?.VoidPulse(BoundaryMatchController.Instance,
+            groundPosition + Vector3.up * VoidAbility.BlackHoleHeight);
+#endif
         serverVoidRoutine = StartCoroutine(ServerRunVoid(groundPosition, opponent));
     }
 
@@ -1449,6 +2185,11 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         while (Time.time < endsAt)
         {
             yield return new WaitForFixedUpdate();
+            if (CityPhaseFrozen)
+            {
+                endsAt += Time.fixedDeltaTime;
+                continue;
+            }
             if (Time.time >= nextOpponentPullAt)
             {
                 PullVoidOpponent(blackHolePosition, opponent, 0.1f);
@@ -1456,6 +2197,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             }
         }
 
+        ServerCloseCityDomain();
         serverVoidRoutine = null;
     }
 
@@ -1475,26 +2217,30 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     {
         if (!isOwner || slotIndex < 0 || slotIndex >= slotCooldownEnds.Length)
             return;
-        slotCooldownEnds[slotIndex] = Time.time + VoidAbility.CooldownSeconds;
-        cooldownVisuals[slotIndex]?.BeginCooldown(VoidAbility.CooldownSeconds);
+        float duration=BoundarySkyline.Enabled ? 0f : VoidAbility.CooldownSeconds;
+        slotCooldownEnds[slotIndex] = Time.time + duration;
+        cooldownVisuals[slotIndex]?.BeginCooldown(duration);
     }
 
     [ObserversRpc]
     private void ObserversBeginVoid(Vector3 groundPosition, int seed)
     {
+        serverVoidPosition = groundPosition;
         EnsureVoidAbility();
         BoundaryPlayerState caster = GetComponent<BoundaryPlayerState>();
         bool hasOpponent = caster != null && BoundaryPlayerState.TryGetOpponent(caster, out _);
         voidAbility.BeginPresentation(groundPosition, seed,
-            VoidAbility.ShouldShowEnemyHighlight(isOwner, hasOpponent));
+            VoidAbility.ShouldShowEnemyHighlight(isOwner && caster != null && !caster.IsCpu, hasOpponent));
         AbilityFeedback.NoteCast(AbilityId.Void, isOwner, groundPosition);
+        if (ColiseumMap.Selected && !Application.isBatchMode)
+            Cam.FindLocalOwner()?.BeginVoidShot(transform, groundPosition, seed);
     }
 
     [ObserversRpc]
     private void ObserversBeginHollow(Vector3 direction)
     {
         EnsureHollowAbility();
-        hollowAbility.BeginPresentation(direction, true);
+        hollowAbility.BeginPresentation(direction, true, localCaster: isOwner);
         AbilityFeedback.NoteCast(AbilityId.Hollow, isOwner, transform.position);
         // Every observing client resolves and shakes its OWN local camera
         // here, not "isOwner of this ability's object" - the blast should
@@ -1514,8 +2260,8 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         NetworkIdentity requestedTarget, int slotIndex)
     {
         EnsureGrappleAbility();
-        if (serverGrappleRoutine != null || Time.time < serverGrappleCooldownUntil ||
-            slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Grapple ||
+        if (CityCastLocked || CityTeleportWinding || serverGrappleRoutine != null || Time.time < serverGrappleCooldownUntil ||
+            !ValidCombatSlot(slotIndex, AbilityId.Grapple) ||
             !IsFiniteVector(aimOrigin) || !IsFiniteVector(requestedPoint))
             return;
 
@@ -1527,22 +2273,52 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         Vector3 validatedPoint = requestedTarget != null
             ? requestedTarget.transform.TransformPoint(requestedPoint)
             : requestedPoint;
+        if (ColiseumMap.Selected && !GrappleAbility.IsColiseumAnchor(validatedPoint))
+            return;
+
         Vector3 rayDelta = validatedPoint - aimOrigin;
         float requestedDistance = rayDelta.magnitude;
+        Vector3 serverFacing = BoundarySkyline.Enabled && TryGetComponent<PlayerMovement>(out var movement)
+            ? movement.CityFacing : transform.forward;
+        if (!GrappleAbility.IsAimWithinServerFacing(serverFacing, rayDelta) ||
+            !GrappleAbility.IsAimWithinServerFacing(serverFacing, validatedPoint - expectedEye))
+            return;
+
+        var objectiveMatch = BoundaryMatchController.Instance;
+        if (!requestedTarget && requestedDistance > .01f && requestedDistance <= GrappleAbility.MaximumRange &&
+            objectiveMatch &&
+            objectiveMatch.StarGrappleTarget(aimOrigin,rayDelta.normalized,GrappleAbility.MaximumRange,out var objective) &&
+            (objective-requestedPoint).sqrMagnitude < 6.25f)
+        {
+            serverGrappleCooldownUntil = Time.time + CityCooldown(GrappleAbility.CooldownSeconds);
+            objectiveMatch.StarImpulse(GetComponent<BoundaryPlayerState>(),aimOrigin,rayDelta.normalized,requestedDistance,4,-38);
+            objectiveMatch.TutorialGrappleAccepted(GetComponent<BoundaryPlayerState>());
+            ObserversBeginGrapple(objective,null,true);
+            if (owner.HasValue) ConfirmGrappleCooldown(owner.Value,slotIndex);
+            StartCoroutine(EndObjectiveTether());
+            return;
+        }
         if (requestedDistance <= 0.001f || requestedDistance > GrappleAbility.MaximumRange ||
-            !GrappleAbility.IsAimWithinServerFacing(transform.forward, rayDelta) ||
-            !Physics.Raycast(aimOrigin, rayDelta / requestedDistance, out RaycastHit hit,
-                requestedDistance + GrappleHitValidationTolerance, ~0, QueryTriggerInteraction.Ignore) ||
+            !GrappleRay(aimOrigin, rayDelta / requestedDistance, requestedDistance + GrappleHitValidationTolerance, out RaycastHit hit) ||
             !TryResolveGrappleTarget(hit, out bool movable, out Rigidbody targetBody,
                 out NetworkIdentity targetIdentity))
             return;
 
-        if (movable
+        if (movable && targetIdentity != null
             ? requestedTarget == null || targetIdentity != requestedTarget
             : requestedTarget != null || Vector3.Distance(hit.point, requestedPoint) > GrappleHitValidationTolerance)
             return;
 
-        serverGrappleCooldownUntil = Time.time + GrappleAbility.CooldownSeconds;
+        serverGrappleCooldownUntil = Time.time + CityCooldown(GrappleAbility.CooldownSeconds);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected)
+        {
+            var attachment = CosmicAttachment.Capture(hit.point,hit.collider,transform,null);
+            grappleAttachment.value = attachment;
+            if (movable && targetBody != null && targetBody.isKinematic)
+                CityFractureWorld.InScene(gameObject.scene)?.PullChunk(hit.collider, transform.position);
+        }
+#endif
         serverGrapplePresentationActive = true;
         serverGrapplePoint = hit.point;
         serverGrappleTarget = targetIdentity;
@@ -1551,30 +2327,81 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             : Vector3.zero;
         serverGrappleMovable = movable;
         serverGrappleStartedAt = Time.time;
+        objectiveMatch?.TutorialGrappleAccepted(GetComponent<BoundaryPlayerState>());
         ObserversBeginGrapple(hit.point, targetIdentity, movable);
         if (owner.HasValue)
             ConfirmGrappleCooldown(owner.Value, slotIndex);
         serverGrappleRoutine = StartCoroutine(CompleteServerGrapple(
-            targetBody, hit.point, movable, Time.time));
+            targetBody, hit.point, movable, Time.time, ColiseumMap.Selected && !movable && hit.normal.y > .65f));
+    }
+
+    private IEnumerator EndObjectiveTether()
+    {
+        yield return new WaitForSeconds(.24f);
+        ObserversEndGrapple();
     }
 
     private IEnumerator CompleteServerGrapple(Rigidbody targetBody, Vector3 staticAnchor, bool movable,
-        float activatedAt)
+        float activatedAt, bool deck)
     {
         Rigidbody playerBody = GetComponentInChildren<Rigidbody>();
+        float launchY = playerBody ? playerBody.linearVelocity.y : 0f;
         float cableTravelTime = GrappleAbility.GetCableTravelDuration(
             Vector3.Distance(transform.position, staticAnchor));
         yield return new WaitForSeconds(cableTravelTime);
 
+        var movement = BoundarySkyline.Enabled && !movable ? GetComponent<PlayerMovement>() : null;
+        Vector3 approachAxis = Vector3.zero;
         float visibleUntil = Time.time + 0.14f;
-        while (!GrappleAbility.HasTimedOut(activatedAt, Time.time) && (movable
+        while (!CityCastLocked && !GrappleAbility.HasTimedOut(activatedAt, Time.time) && (movable
             ? targetBody != null && (Time.time < visibleUntil || Vector3.Distance(targetBody.position, transform.position) > 1.5f)
             : playerBody != null && (Time.time < visibleUntil || Vector3.Distance(playerBody.worldCenterOfMass, staticAnchor) > GrappleAbility.ReleaseDistance)))
         {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            if (ColiseumMap.Selected &&
+                (!grappleAttachment.value.TryResolve(transform, null, out staticAnchor) ||
+                 !GrappleAbility.IsColiseumAnchor(staticAnchor)))
+                break;
+#endif
             if (movable)
-                targetBody.AddForce((transform.position - targetBody.position).normalized * 36f, ForceMode.Acceleration);
-            yield return new WaitForFixedUpdate();
+                {
+                    if (targetBody.isKinematic) { yield return CityPhysicsStep; continue; }
+                    float acceleration = ColiseumMap.Selected ? Mathf.Clamp(220f / Mathf.Max(0.1f, targetBody.mass), 4f, 65f) : 36f;
+                    targetBody.AddForce((transform.position - targetBody.position).normalized * acceleration, ForceMode.Acceleration);
+                }
+            else if (movement != null && playerBody != null)
+            {
+                Vector3 delta = staticAnchor - playerBody.worldCenterOfMass;
+                // A floor hit anchors the cable at the surface. Pull the capsule feet to it,
+                // compensating for the fall during cable travel without granting extra jump speed.
+                if (deck)
+                {
+                    delta.y += playerBody.worldCenterOfMass.y - movement.TransitPhysicsFeet.y;
+                    if (cityGrapplePull == null && playerBody.linearVelocity.y < 0f)
+                    {
+                        var velocity = playerBody.linearVelocity;
+                        float crossingTime = delta.magnitude / GrappleAbility.MaximumTraversalSpeed;
+                        float lift = -.5f * PlayerMovement.GravityY * crossingTime;
+                        velocity.y = Mathf.Max(velocity.y, Mathf.Min(launchY, 0f) + lift);
+                        playerBody.linearVelocity = velocity;
+                    }
+                }
+                float clearance=GrappleAbility.ReleaseDistance+playerBody.linearVelocity.magnitude*Time.fixedDeltaTime;
+                // Detach on the first fly-by, including a swing that passes beside the anchor.
+                if(approachAxis==Vector3.zero) approachAxis=delta.normalized;
+                if (Vector3.Dot(delta,approachAxis)<=clearance) break;
+                bool catchTick = cityGrapplePull == null;
+                if (catchTick)
+                {
+                    cityGrapplePull = movement;
+                    movement.SetMovementSuppressed(true, GrappleAbility.MaximumTraversalSpeed, false);
+                }
+                playerBody.linearVelocity = GrappleAbility.CalculateTraversalVelocity(
+                    playerBody.linearVelocity, delta, Time.fixedDeltaTime, catchTick, GrappleAbility.SwingInput(movement));
+            }
+            yield return CityPhysicsStep;
         }
+        ReleaseCityGrapplePull();
         serverGrapplePresentationActive = false;
         ObserversEndGrapple();
         serverGrappleRoutine = null;
@@ -1585,13 +2412,14 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     {
         if (!isOwner || slotIndex < 0 || slotIndex >= slotCooldownEnds.Length)
             return;
-        slotCooldownEnds[slotIndex] = Time.time + GrappleAbility.CooldownSeconds;
-        cooldownVisuals[slotIndex]?.BeginCooldown(GrappleAbility.CooldownSeconds);
+        slotCooldownEnds[slotIndex] = Time.time + CityCooldown(GrappleAbility.CooldownSeconds);
+        cooldownVisuals[slotIndex]?.BeginCooldown(CityCooldown(GrappleAbility.CooldownSeconds));
     }
 
     [ObserversRpc]
     private void ObserversBeginGrapple(Vector3 hitPoint, NetworkIdentity targetIdentity, bool movable)
     {
+        coliseumControls?.MarkUsed(AbilityId.Grapple, CityCooldown(GrappleAbility.CooldownSeconds));
         EnsureGrappleAbility();
         grappleAbility.BeginPresentation(hitPoint,
             movable && targetIdentity != null ? targetIdentity.transform : null, movable);
@@ -1606,11 +2434,23 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         grappleAbility?.EndPresentation();
     }
 
+    private void ReleaseCityGrapplePull()
+    {
+        if (cityGrapplePull == null) return;
+        cityGrapplePull.ReleaseMovementSuppressionPreservingMomentum(grapple:true);
+        cityGrapplePull = null;
+    }
+
     public void CancelGrappleForJump()
     {
+        if (BoundarySkyline.Enabled)
+        {
+            if (isServer && serverGrappleRoutine != null) ServerCancelCpuGrapple();
+            return;
+        }
         if ((!isOwner && !IsLocalCpu) || grappleAbility == null)
             return;
-        grappleAbility.CancelForJump();
+        grappleAbility.EndPresentation();
         if (IsLocalCpu)
             ServerCancelCpuGrapple();
         else
@@ -1620,7 +2460,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     [ServerRpc]
     private void RequestCancelGrapple()
     {
-        ServerCancelCpuGrapple();
+        if (serverGrappleRoutine!=null) ServerCancelCpuGrapple();
     }
 
     private void ServerCancelCpuGrapple()
@@ -1630,6 +2470,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             StopCoroutine(serverGrappleRoutine);
             serverGrappleRoutine = null;
         }
+        ReleaseCityGrapplePull();
         serverGrapplePresentationActive = false;
         ObserversEndGrapple();
     }
@@ -1648,15 +2489,33 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             return;
         }
 
+        Vector3 entryVelocity = Vector3.zero;
+        bool carryMomentum = ColiseumMap.Selected;
+        if (BoundarySkyline.Enabled)
+        {
+            if (serverGrappleRoutine != null) ServerCancelCpuGrapple();
+            cityWindingTeleport = teleport;
+            entryVelocity = teleport.BeginCityWindupMotion();
+        }
         ObserversBeginTeleportWindup(start, direction);
-        serverTeleportWindup = StartCoroutine(CompleteServerTeleportWindup(teleport, destination, direction));
+        serverTeleportWindup = StartCoroutine(CompleteServerTeleportWindup(teleport, destination, direction,
+            entryVelocity, carryMomentum));
     }
 
-    private IEnumerator CompleteServerTeleportWindup(TeleportAbility teleport, Vector3 destination, Vector3 direction)
+    private IEnumerator CompleteServerTeleportWindup(TeleportAbility teleport, Vector3 destination, Vector3 direction,
+        Vector3 entryVelocity, bool carryMomentum)
     {
+        var match = BoundaryMatchController.Instance;
+        var initialPhase = match != null ? match.Phase : BoundaryPhase.Waiting;
         yield return new WaitForSeconds(TeleportAbility.WindupDuration);
-        if (teleport != null && teleport.TryCompleteServerTeleport(ref destination))
+        bool phaseValid = !BoundarySkyline.Enabled || (match != null && match.Phase == initialPhase && !CityCastLocked);
+        cityWindingTeleport?.EndCityWindupMotion();
+        cityWindingTeleport = null;
+        if (phaseValid && teleport != null && teleport.TryCompleteServerTeleport(ref destination))
+        {
+            if (carryMomentum) teleport.RestoreCityPortalMomentum(entryVelocity);
             ObserversCompleteTeleportWindup(destination, direction);
+        }
         else
             ObserversTeleportFailed(transform.position, direction);
         serverTeleportWindup = null;
@@ -1690,12 +2549,17 @@ private void ActivateNetworkThrow(AbilityId id, Vector3 spawnPosition, Vector3 a
 {
     if (registry == null || !registry.TryGet(id, out var ability))
     {
-        Debug.LogError($"[PlayerAbilities] Could not find network throw ability {id}");
+        Debug.LogError($"[PlayerAbilities] Could not find network throw ability {AbilityRegistry.DisplayName(id)}");
         return;
     }
 
     if (ability is BlackThrow blackThrow)
+    {
         blackThrow.ActivateFromNetwork(spawnPosition, aimDirection);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected) remainingOrbs.value = blackThrow.Charges;
+#endif
+    }
     else if (ability is AttractThrow attractThrow)
         attractThrow.ActivateFromNetwork(spawnPosition, aimDirection);
     else if (ability is RepelThrow repelThrow)
@@ -1705,15 +2569,18 @@ private void ActivateNetworkThrow(AbilityId id, Vector3 spawnPosition, Vector3 a
 [ObserversRpc]
 private void ObserversActivateAbility(AbilityId id, Vector3 aimDirection)
 {
+    if (id == AbilityId.Dash) coliseumControls?.MarkUsed(id, CityCooldown(2.5f));
     AbilityFeedback.NoteCast(id, isOwner, transform.position);
 
-    // Dash and Slide movement remains owner-simulated. The server relays a
-    // direction-only presentation to every observer so remote clients do not
-    // need to run movement/collision logic merely to see the effects.
+    // In the metropolis, the host already played the effects during simulation.
     if (id == AbilityId.Dash && registry != null && registry.TryGet(id, out var dashAbility) &&
         dashAbility is DashAbility dash)
     {
-        if (isOwner || IsLocalCpu)
+        if (BoundarySkyline.Enabled)
+        {
+            if (!isServer) dash.PlayObserverPresentation(aimDirection);
+        }
+        else if (isOwner || IsLocalCpu)
             dash.Activate();
         else
             dash.PlayObserverPresentation(aimDirection);
@@ -1723,7 +2590,11 @@ private void ObserversActivateAbility(AbilityId id, Vector3 aimDirection)
     if (id == AbilityId.Slide && registry != null && registry.TryGet(id, out var slideAbility) &&
         slideAbility is SlideAbility slide)
     {
-        if (isOwner || IsLocalCpu)
+        if (BoundarySkyline.Enabled)
+        {
+            if (!isServer) slide.PlayObserverPresentation(aimDirection);
+        }
+        else if (isOwner || IsLocalCpu)
             slide.Activate();
         else
             slide.PlayObserverPresentation(aimDirection);
@@ -1764,20 +2635,14 @@ private void ActivateAbility(AbilityId id)
     }
     else
     {
-        Debug.LogError($"[PlayerAbilities] Could not find ability {id} in registry");
+        Debug.LogError($"[PlayerAbilities] Could not find ability {AbilityRegistry.DisplayName(id)} in registry");
     }
 }
-    void ApplyLocalLoadout()
+    void ApplyLocalLoadout(AbilityId[] selected)
     {
-        if (LoadoutManager.I == null) return;
-
-        var list = LoadoutManager.I.selectedAbilities;
         for (int i = 0; i < slots.Length; i++)
-            slots[i] = null;
-        for (int i = 0; i < slots.Length && i < list.Count; i++)
-        {
-            slots[i] = list[i];
-        }
+            slots[i] = i < selected.Length ? selected[i] : null;
+        ApplySpiderEquippedVisual();
     }
 
     void WireButtons()
@@ -1785,6 +2650,47 @@ private void ActivateAbility(AbilityId id)
         SetupButton(abilityButton1, 0);
         SetupButton(abilityButton2, 1);
         SetupButton(abilityButton3, 2);
+        SetupAbilityCancelZone();
+    }
+
+    private void SetupAbilityCancelZone()
+    {
+        if (abilityButton1 == null) return;
+        RectTransform first = abilityButton1.GetComponent<RectTransform>();
+        Canvas canvas = first.GetComponentInParent<Canvas>();
+        if (canvas == null) return;
+        Transform existing = canvas.transform.Find("AbilityCancelZone");
+        RectTransform zone;
+        if (existing != null)
+            zone = (RectTransform)existing;
+        else
+        {
+            GameObject control = new GameObject("AbilityCancelZone", typeof(RectTransform), typeof(CanvasRenderer), typeof(CircleGraphic), typeof(AbilityCancelZone));
+            zone = (RectTransform)control.transform;
+            control.layer = 5;
+            zone.SetParent(canvas.transform, false);
+            CircleGraphic oval = control.GetComponent<CircleGraphic>();
+            oval.StretchToRect = true;
+            oval.color = new Color(0f, 0f, 0f, 0.55f);
+            GameObject caption = new GameObject("Label", typeof(RectTransform), typeof(TMPro.TextMeshProUGUI));
+            caption.transform.SetParent(zone, false);
+            RectTransform labelRect = (RectTransform)caption.transform;
+            labelRect.anchorMin = Vector2.zero;
+            labelRect.anchorMax = Vector2.one;
+            labelRect.offsetMin = labelRect.offsetMax = Vector2.zero;
+            TMPro.TextMeshProUGUI label = caption.GetComponent<TMPro.TextMeshProUGUI>();
+            label.text = "Cancel";
+            label.fontSize = 20f;
+            label.alignment = TMPro.TextAlignmentOptions.Center;
+            label.color = Color.white;
+            label.raycastTarget = false;
+        }
+        ControlLayoutSettings.ApplyToGameCanvas(canvas);
+        foreach (Button button in new[] { abilityButton1, abilityButton2, abilityButton3 })
+        {
+            if (button != null && button.TryGetComponent(out AbilityReleaseButton release))
+                release.SetCancelZone(zone);
+        }
     }
 
     void SetupButton(Button btn, int slotIndex)
@@ -1808,6 +2714,11 @@ private void ActivateAbility(AbilityId id)
             return;
         }
 
+        if (ColiseumMap.Selected && btn.targetGraphic is Image plate)
+        {
+            plate.sprite = ColiseumButtonSprite;
+            plate.color = AbilityCooldownButton.ColiseumButtonColor;
+        }
         if (id.Value == AbilityId.Base)
         {
             AbilityCooldownButton singleCooldown = btn.GetComponent<AbilityCooldownButton>();
@@ -1867,6 +2778,29 @@ private void ActivateAbility(AbilityId id)
             id.Value == AbilityId.Charge ? CancelChargeHold : null;
         if (id.Value == AbilityId.Slice)
             cancelAction = CancelSliceHold;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && ColiseumCosmicAbility.IsField(id.Value))
+        {
+            pressAction = () => cosmicPressTime[slotIndex] = Time.time;
+            cancelAction = () => cosmicPressTime[slotIndex] = float.PositiveInfinity;
+        }
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && id.Value == AbilityId.AttractThrow)
+        {
+            pressAction = () => PressGravityWell(slotIndex);
+        }
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && id == AbilityId.Echo)
+        {
+            System.Action activate = () => RequestCosmicCast(AbilityId.Echo, slotIndex, transform.forward, false);
+            if (!releaseButton) releaseButton = btn.gameObject.AddComponent<AbilityReleaseButton>();
+            releaseButton.Configure(() => {}, activate);
+            transferTarget.Configure(activate);
+            return;
+        }
+#endif
         transferTarget.Configure(() => UseSlot(slotIndex), pressAction, cancelAction);
         if (RequiresReleaseActivation(id.Value))
         {
@@ -1895,6 +2829,10 @@ private void ActivateAbility(AbilityId id)
 
     private static bool RequiresReleaseActivation(AbilityId id)
     {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (ColiseumMap.Selected && ColiseumCosmicAbility.IsField(id)) return true;
+#endif
+
         return id == AbilityId.BlackThrow ||
                id == AbilityId.AttractThrow ||
                id == AbilityId.RepelThrow ||
@@ -1906,6 +2844,7 @@ private void ActivateAbility(AbilityId id)
                id == AbilityId.Bullseye ||
                id == AbilityId.Charge ||
                id == AbilityId.Slice ||
+               id == AbilityId.Spider ||
                id == AbilityId.Base ||
                id == AbilityId.Teleport;
     }
@@ -1929,7 +2868,7 @@ private void CancelHollowHold()
 
 private void BeginGrappleHold(int slotIndex)
 {
-    if (slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Grapple ||
+    if (!ValidCombatSlot(slotIndex, AbilityId.Grapple) ||
         Time.time < slotCooldownEnds[slotIndex])
         return;
 
@@ -1975,7 +2914,7 @@ private void BeginChargeHold(int slotIndex)
 
 private void BeginSliceHold(int slotIndex)
 {
-    if (slotIndex < 0 || slotIndex >= slots.Length || slots[slotIndex] != AbilityId.Slice ||
+    if (!ValidCombatSlot(slotIndex, AbilityId.Slice) ||
         Time.time < slotCooldownEnds[slotIndex])
         return;
     GetLocalCameraController()?.SetSliceSwordActive(true, sliceSwordPrefab, SubmitSliceAirFracture);
@@ -2008,9 +2947,30 @@ private IEnumerator HideChargeStaffAfterBallCharge()
     localChargeReleaseRoutine = null;
 }
 
+internal bool VoidShotActive => localCameraController && localCameraController.VoidShotActive;
+
+internal void CancelHeldInputForVoidShot()
+{
+    if (hollowHeldSlot >= 0) CancelHollowHold();
+    if (grappleHeldSlot >= 0) CancelGrappleHold();
+    if (bullseyeHeldSlot >= 0) CancelBullseyeHold();
+    if (chargeHeldSlot >= 0) CancelChargeHold();
+    for (int slot = 0; slot < slots.Length; slot++)
+    {
+        Button button = GetAbilityButton(slot);
+        if (!button) continue;
+        button.GetComponent<AbilityReleaseButton>()?.OnCancel(null);
+        button.GetComponent<AbilityTouchTransferTarget>()?.CancelTransferredTouch();
+        if (slots[slot] == AbilityId.Slice) CancelSliceHold();
+    }
+    coliseumControls?.CancelHeldInput();
+}
+
 void UseSlot(int slotIndex)
 {
+    if (VoidShotActive || VictoryCinematic.BlocksMatchInput) return;
     PlayerMovement movement = GetComponent<PlayerMovement>();
+    if (movement.IsPracticeAutopilot) return;
     var id = slots[slotIndex];
     if (id == null)
     {
@@ -2018,6 +2978,24 @@ void UseSlot(int slotIndex)
         return;
     }
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (ColiseumMap.Selected && ColiseumCosmicAbility.IsField(id.Value))
+    {
+        var castAim = localCameraController != null ? localCameraController.transform.forward : transform.forward;
+        RequestCosmicCast(id.Value, slotIndex, castAim, Time.time - cosmicPressTime[slotIndex] >= 0.32f);
+        return;
+    }
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (ColiseumMap.Selected && id == AbilityId.AttractThrow)
+    {
+        ReleaseGravityWell(slotIndex);
+        return;
+    }
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (id == AbilityId.Echo) return;
+#endif
     if (id != AbilityId.Base && Time.time < slotCooldownEnds[slotIndex])
     {
         if (id == AbilityId.Bullseye)
@@ -2032,10 +3010,11 @@ void UseSlot(int slotIndex)
          !(slideAbility is SlideAbility slide) || !slide.CanActivate()))
         return;
 
-    Debug.Log($"[PlayerAbilities] UseSlot {slotIndex} id={id}");
+    Debug.Log($"[PlayerAbilities] UseSlot {slotIndex} {AbilityRegistry.DisplayName(id.Value)}");
 
     float cooldownDuration = 0f;
-    if (id != AbilityId.Grapple && id != AbilityId.Void && id != AbilityId.Base)
+    if (id != AbilityId.Grapple && id != AbilityId.Void && id != AbilityId.Base &&
+        id != AbilityId.Spider)
     {
         cooldownDuration = GetCooldownDuration(id.Value);
         BoundaryMatchController match = BoundaryMatchController.Instance;
@@ -2048,6 +3027,7 @@ void UseSlot(int slotIndex)
             else if (match.Phase == BoundaryPhase.InnerRing)
                 cooldownDuration *= 0.76f;
         }
+        cooldownDuration = CityCooldown(cooldownDuration);
         slotCooldownEnds[slotIndex] = Time.time + cooldownDuration;
         cooldownVisuals[slotIndex]?.BeginCooldown(cooldownDuration);
     }
@@ -2055,10 +3035,13 @@ void UseSlot(int slotIndex)
     Transform aim = movement != null && movement.orientation != null
         ? movement.orientation
         : transform;
-    Camera ownerCamera = GetComponentInChildren<Camera>(true);
+    Camera ownerCamera = id == AbilityId.Teleport && localCameraController != null
+        ? localCameraController.GameplayCamera : GetComponentInChildren<Camera>(true);
     ThrowPoint point = transform.root.GetComponentInChildren<ThrowPoint>(true);
     Vector3 cameraDirection = ownerCamera != null ? ownerCamera.transform.forward : aim.forward;
-    Vector3 spawnPosition = id == AbilityId.Teleport && ownerCamera != null
+    bool cityOrb = BoundarySkyline.Enabled &&
+        (id == AbilityId.AttractThrow || id == AbilityId.RepelThrow || id == AbilityId.BlackThrow);
+    Vector3 spawnPosition = (id == AbilityId.Teleport || cityOrb) && ownerCamera != null
         ? ownerCamera.transform.position
         : point != null ? point.transform.position : transform.position + aim.forward;
     Vector3 aimDirection = cameraDirection.sqrMagnitude > 0.0001f
@@ -2083,6 +3066,24 @@ void UseSlot(int slotIndex)
              slideForDirection.TryGetActivationDirection(out Vector3 slideDirection))
     {
         aimDirection = slideDirection;
+    }
+
+    if (id == AbilityId.Spider)
+    {
+        int strikeNumber = Mathf.Clamp(localSpiderShotsUsed[slotIndex] + 1,
+            1, SpiderAbility.StrikeCount);
+        if (strikeNumber >= SpiderAbility.StrikeCount)
+        {
+            localSpiderShotsUsed[slotIndex] = 0;
+            BeginLocalSpiderCooldown(slotIndex, CityCooldown(SpiderAbility.CooldownSeconds));
+        }
+        else
+        {
+            localSpiderShotsUsed[slotIndex] = strikeNumber;
+        }
+
+        RequestSpider(aimDirection, slotIndex);
+        return;
     }
 
     if (id == AbilityId.Grapple)
@@ -2129,6 +3130,8 @@ void UseSlot(int slotIndex)
         Vector3 chargeOrigin = chargeCamera != null
             ? chargeCamera.GetChargeBallWorldPosition(spawnPosition)
             : spawnPosition;
+        if (BoundarySkyline.Enabled && ownerCamera != null)
+            chargeOrigin = ownerCamera.transform.position + aimDirection * 0.6f;
         if (localChargeReleaseRoutine != null)
             StopCoroutine(localChargeReleaseRoutine);
         localChargeReleaseRoutine = StartCoroutine(HideChargeStaffAfterBallCharge());
@@ -2138,7 +3141,7 @@ void UseSlot(int slotIndex)
 
     if (id == AbilityId.Slice)
     {
-        RequestSetSliceHold(false);
+        if (!BoundarySkyline.Enabled) RequestSetSliceHold(false);
         GetLocalCameraController()?.SwingSliceSword(aimDirection, sliceSwordPrefab);
         RequestSlice(aimDirection, slotIndex);
         return;
@@ -2146,7 +3149,7 @@ void UseSlot(int slotIndex)
 
     RequestActivateAbility(id.Value, spawnPosition, aimDirection);
 
-    if (id == AbilityId.BlackThrow || id == AbilityId.AttractThrow)
+    if (id == AbilityId.BlackThrow || id == AbilityId.AttractThrow || id == AbilityId.RepelThrow)
     {
         GetLocalCameraController()?.ShowThrowArm(aimDirection);
     }
@@ -2154,8 +3157,16 @@ void UseSlot(int slotIndex)
 
 private void Update()
 {
-    if (!isOwner || registry == null)
+    if (!isOwner || registry == null || VictoryCinematic.BlocksMatchInput)
         return;
+
+    if (!VoidShotActive && !GetComponent<PlayerMovement>().IsPracticeAutopilot)
+    {
+        if (coliseumControls != null) coliseumControls.ReadKeyboard();
+        HandleKeyboardAbilityInput(0, KeyCode.E);
+        HandleKeyboardAbilityInput(1, KeyCode.R);
+        HandleKeyboardAbilityInput(2, KeyCode.C);
+    }
 
     bool movementAbilityActive =
         (registry.TryGet(AbilityId.Slide, out var slide) && slide is SlideAbility slideAbility && slideAbility.IsActive) ||
@@ -2169,14 +3180,48 @@ private void Update()
     UpdateBaseButtonAvailability();
 }
 
+private void HandleKeyboardAbilityInput(int slotIndex, KeyCode key)
+{
+    if (slotIndex < 0 || slotIndex >= slots.Length || !slots[slotIndex].HasValue)
+        return;
+
+    if (Input.GetKeyDown(key))
+    {
+        AbilityId id = slots[slotIndex].Value;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && id == AbilityId.Echo)
+        {
+            RequestCosmicCast(id, slotIndex, transform.forward, false);
+            return;
+        }
+        if (ColiseumMap.Selected && ColiseumCosmicAbility.IsField(id))
+            cosmicPressTime[slotIndex] = Time.time;
+        else
+#endif
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (ColiseumMap.Selected && id == AbilityId.AttractThrow)
+            PressGravityWell(slotIndex);
+        else
+#endif
+        if (id == AbilityId.Hollow) BeginHollowHold(slotIndex);
+        else if (id == AbilityId.Grapple) BeginGrappleHold(slotIndex);
+        else if (id == AbilityId.Bullseye) BeginBullseyeHold(slotIndex);
+        else if (id == AbilityId.Charge) BeginChargeHold(slotIndex);
+        else if (id == AbilityId.Slice) BeginSliceHold(slotIndex);
+    }
+
+    if (Input.GetKeyUp(key))
+        UseSlot(slotIndex);
+}
+
 private void UseBaseSlot(int slotIndex)
 {
     int charge = BaseAbility.FindReadyCharge(Time.time, localBaseChargeCooldownEnds);
     if (charge < 0)
         return;
 
-    localBaseChargeCooldownEnds[charge] = Time.time + BaseAbility.CooldownSeconds;
-    dualCooldownVisuals[slotIndex]?.BeginCooldown(charge, BaseAbility.CooldownSeconds);
+    localBaseChargeCooldownEnds[charge] = Time.time + CityCooldown(BaseAbility.CooldownSeconds);
+    dualCooldownVisuals[slotIndex]?.BeginCooldown(charge, CityCooldown(BaseAbility.CooldownSeconds));
     Button button = GetAbilityButton(slotIndex);
     if (button != null)
         button.interactable = BaseAbility.FindReadyCharge(
@@ -2229,6 +3274,11 @@ private void SetBullseyeTargetVisible(bool visible)
 
 private void UpdateVoidButtonAvailability()
 {
+    if (BoundarySkyline.Enabled)
+    {
+        UpdateCityDomainGauge();
+        return;
+    }
     BoundaryPlayerState caster = GetComponent<BoundaryPlayerState>();
     bool practiceMode = GameManager.I != null && GameManager.I.IsPlayground;
     BoundaryPlayerState opponent = null;
@@ -2301,6 +3351,7 @@ private IEnumerator ShowLocalHollowArmsDuringCharge(Vector3 direction)
 
 public static float GetPhaseAdjustedCooldown(float baseCooldown)
 {
+    if (ColiseumMap.Selected) return baseCooldown;
     BoundaryMatchController match = BoundaryMatchController.Instance;
     if (match == null)
         return baseCooldown;
@@ -2313,8 +3364,11 @@ public static float GetPhaseAdjustedCooldown(float baseCooldown)
     return baseCooldown;
 }
 
+internal bool HighlightGrappleStar { get; private set; }
+
 private void UpdateGrappleButtonAvailability()
 {
+    HighlightGrappleStar = false;
     bool grappleEquipped = false;
     for (int slotIndex = 0; slotIndex < slots.Length; slotIndex++)
     {
@@ -2328,14 +3382,21 @@ private void UpdateGrappleButtonAvailability()
     if (!grappleEquipped)
     {
         grappleHeldSlot = -1;
-        SetGrappleTargetReticleVisible(false);
+        if (coliseumControls != null && coliseumControls.AimingGrapple)
+        {
+            bool hasTarget = TryCaptureGrappleRequest(out _, out _, out _, out bool star);
+            SetGrappleTargetReticleVisible(hasTarget);
+            HighlightGrappleStar = hasTarget && star;
+        }
+        else SetGrappleTargetReticleVisible(false);
         return;
     }
 
-    bool hasValidTarget = TryCaptureGrappleRequest(out _, out _, out _);
+    bool hasValidTarget = TryCaptureGrappleRequest(out _, out _, out _, out bool aimingAtStar);
     bool grappleHeld = grappleHeldSlot >= 0 && grappleHeldSlot < slots.Length &&
         slots[grappleHeldSlot] == AbilityId.Grapple;
     SetGrappleTargetReticleVisible(grappleHeld && hasValidTarget);
+    HighlightGrappleStar = grappleHeld && hasValidTarget && aimingAtStar;
 
     for (int slotIndex = 0; slotIndex < slots.Length; slotIndex++)
     {
@@ -2410,20 +3471,39 @@ private Button GetAbilityButton(int slotIndex)
     }
 }
 
+private bool GrappleRay(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit)
+{
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (ColiseumMap.Selected) return RaycastPlacement(origin, direction, distance, out hit);
+#endif
+    return Physics.Raycast(origin, direction, out hit, distance, ~0, QueryTriggerInteraction.Ignore);
+}
+
 private bool TryCaptureGrappleRequest(out Vector3 aimOrigin, out Vector3 requestedPoint,
-    out NetworkIdentity requestedTarget)
+    out NetworkIdentity requestedTarget) =>
+    TryCaptureGrappleRequest(out aimOrigin, out requestedPoint, out requestedTarget, out _);
+
+private bool TryCaptureGrappleRequest(out Vector3 aimOrigin, out Vector3 requestedPoint,
+    out NetworkIdentity requestedTarget, out bool star)
 {
     aimOrigin = Vector3.zero;
     requestedPoint = Vector3.zero;
     requestedTarget = null;
+    star = false;
 
-    Camera ownerCamera = GetComponentInChildren<Camera>(true);
-    if (ownerCamera == null)
+    Cam ownerView = GetLocalCameraController();
+    Camera ownerCamera = ownerView != null ? ownerView.GameplayCamera : GetComponentInChildren<Camera>();
+    if (ownerCamera == null || !ownerCamera.isActiveAndEnabled)
         return false;
 
     aimOrigin = ownerCamera.transform.position;
-    if (!Physics.Raycast(aimOrigin, ownerCamera.transform.forward, out RaycastHit hit,
-            GrappleAbility.MaximumRange, ~0, QueryTriggerInteraction.Ignore) ||
+    var director = BoundaryMatchController.Instance;
+    if (director && director.StarGrappleTarget(aimOrigin,ownerCamera.transform.forward,GrappleAbility.MaximumRange,out requestedPoint))
+    {
+        star = director.Stars.carrier == 0 && requestedPoint == director.Stars.ball;
+        return true;
+    }
+    if (!GrappleRay(aimOrigin, ownerCamera.transform.forward, GrappleAbility.MaximumRange, out RaycastHit hit) ||
         !TryResolveGrappleTarget(hit, out bool movable, out _, out NetworkIdentity targetIdentity))
         return false;
 
@@ -2459,6 +3539,12 @@ private bool TryResolveGrappleTarget(RaycastHit hit, out bool movable,
         hitCollider.GetComponentInParent<PlayerMovement>() != null)
         return false;
 
+    // The flagship suspension tether has a convex damage hull across the empty space
+    // between its strands. That volume cannot be a traversal anchor.
+    if (ColiseumMap.Selected && (hitCollider == CityFractureWorld.InScene(gameObject.scene)?.Flagship?.SuspensionHull ||
+        !GrappleAbility.IsColiseumAnchor(hit.point)))
+        return false;
+
     BoundaryHazard hazard = hitCollider.GetComponentInParent<BoundaryHazard>();
     NetworkProjectilePhysics projectile = hitCollider.GetComponentInParent<NetworkProjectilePhysics>();
     movable = (hazard != null && hazard.IsArenaMass &&
@@ -2468,6 +3554,23 @@ private bool TryResolveGrappleTarget(RaycastHit hit, out bool movable,
     if ((hazard != null || projectile != null) && !movable)
         return false;
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (ColiseumMap.Selected && hit.rigidbody != null)
+    {
+        var city = CityFractureWorld.InScene(gameObject.scene);
+        if (city != null && city.TrySupport(hitCollider,out int index,out _) && index < 6 + CityFractureRules.ChunkCap)
+        {
+            return !hitCollider.isTrigger;
+        }
+        var bus = ColiseumHoverBus.Active;
+        if (bus != null)
+            for (int i=0;i<ColiseumHoverBus.CarCount;i++)
+                if (hitCollider.transform.IsChildOf(bus.Car(i))) return true;
+        var identity=hitCollider.GetComponentInParent<NetworkIdentity>();
+        if (identity!=null && identity.isSpawned && !hit.rigidbody.isKinematic && hit.rigidbody.mass>0)
+        { movable=true; targetBody=hit.rigidbody; targetIdentity=identity; return true; }
+    }
+#endif
     targetBody = movable ? hit.rigidbody : null;
     if ((movable && targetBody == null) || (!movable && hit.rigidbody != null))
         return false;
@@ -2481,7 +3584,7 @@ private float GetCooldownDuration(AbilityId id)
     if (registry != null && registry.TryGet(id, out var ability))
         return Mathf.Max(0f, ability.CooldownDuration);
 
-    Debug.LogWarning($"[PlayerAbilities] No cooldown source found for {id}.");
+    Debug.LogWarning($"[PlayerAbilities] No cooldown source found for {AbilityRegistry.DisplayName(id)}.");
     return 0f;
 }
     // =========================================================
@@ -2498,6 +3601,7 @@ public void RequestThrow(Vector3 spawnPos, Vector3 dir, float force, float upFor
 private void ServerRequestThrow(Vector3 spawnPos, Vector3 dir,
     float force, float upForce, string prefabName)
 {
+    if (BoundarySkyline.Enabled) return;
     // Find the prefab from the registry or Resources folder
     GameObject prefab = Resources.Load<GameObject>(prefabName);
     if (prefab == null)
@@ -2530,6 +3634,7 @@ public void RequestTeleport(Vector3 destination)
 [ServerRpc]
 private void ServerRequestTeleport(Vector3 destination)
 {
+    if (BoundarySkyline.Enabled) return;
     // Move the rigidbody on the server — NetworkTransform syncs it to all clients
     Rigidbody rb = GetComponentInChildren<Rigidbody>();
     if (rb != null)
@@ -2557,14 +3662,14 @@ private void ReconstructAbilityPresentation(PlayerID target, AbilityId abilityId
             break;
         case AbilityId.Hollow:
             EnsureHollowAbility();
-            hollowAbility.BeginPresentation(direction, true, elapsed);
+            hollowAbility.BeginPresentation(direction, true, elapsed, localCaster: isOwner);
             break;
         case AbilityId.Void:
             EnsureVoidAbility();
             BoundaryPlayerState caster = GetComponent<BoundaryPlayerState>();
             bool hasOpponent = caster != null && BoundaryPlayerState.TryGetOpponent(caster, out _);
             voidAbility.BeginPresentation(position, sequenceId,
-                VoidAbility.ShouldShowEnemyHighlight(isOwner, hasOpponent), elapsed);
+                VoidAbility.ShouldShowEnemyHighlight(isOwner && caster != null && !caster.IsCpu, hasOpponent), elapsed);
             break;
         case AbilityId.Bullseye:
             BeginBullseyePresentation(sequenceId, position, direction);
@@ -2574,6 +3679,8 @@ private void ReconstructAbilityPresentation(PlayerID target, AbilityId abilityId
             if (stage == 0)
             {
                 chargePresentation.Begin(sequenceId, position, direction, elapsed);
+                if (BoundarySkyline.Enabled && direction.sqrMagnitude > 1.01f)
+                    chargePresentation.Redirect(sequenceId, position, direction);
             }
             else
             {
@@ -2585,7 +3692,7 @@ private void ReconstructAbilityPresentation(PlayerID target, AbilityId abilityId
             if (stage == 0)
             {
                 EnsureSliceAbility();
-                slicePresentation.Play(position, direction, flag, isOwner);
+                slicePresentation.Play(position, direction, flag);
             }
             else
             {
@@ -2634,7 +3741,7 @@ private void RequestBase(Vector3 submittedPlayerPosition, int slotIndex, int cha
 private void ServerBase(Vector3 submittedPlayerPosition, int slotIndex, int charge)
 {
     EnsureBaseAbility();
-    bool valid = slotIndex >= 0 && slotIndex < slots.Length &&
+    bool valid = !CityCastLocked && slotIndex >= 0 && slotIndex < slots.Length &&
         slots[slotIndex] == AbilityId.Base &&
         charge >= 0 && charge < BaseAbility.ChargeCount &&
         IsFiniteVector(submittedPlayerPosition) &&
@@ -2647,9 +3754,10 @@ private void ServerBase(Vector3 submittedPlayerPosition, int slotIndex, int char
         return;
     }
 
-    serverBaseChargeCooldownEnds[charge] = Time.time + BaseAbility.CooldownSeconds;
+    serverBaseChargeCooldownEnds[charge] = Time.time + CityCooldown(BaseAbility.CooldownSeconds);
     Vector3 platformCenter = BaseAbility.PlatformCenterForPlayer(
-        submittedPlayerPosition, transform.position, playerCollider.bounds);
+        BoundarySkyline.Enabled ? transform.position : submittedPlayerPosition,
+        transform.position, playerCollider.bounds);
     int platformId = ++nextBasePlatformId;
     serverBasePlatforms[platformId] = new ServerBasePlatformState
     {
@@ -2658,9 +3766,14 @@ private void ServerBase(Vector3 submittedPlayerPosition, int slotIndex, int char
         expiresAt = Time.time + BaseAbility.PlatformLifetime
     };
 
+    if (BoundarySkyline.Enabled)
+    {
+        Vector3 facing = TryGetComponent<PlayerMovement>(out var movement) ? movement.CityFacing : transform.forward;
+        GetComponent<BoundaryPlayerState>()?.ServerPushOwner(CityCombatKit.SpringVelocity(facing));
+    }
     ObserversBeginBase(platformId, platformCenter, BaseAbility.PlatformLifetime, true);
     if (owner != null)
-        ResolveBaseCooldown(owner.Value, slotIndex, charge, true, BaseAbility.CooldownSeconds);
+        ResolveBaseCooldown(owner.Value, slotIndex, charge, true, CityCooldown(BaseAbility.CooldownSeconds));
     StartCoroutine(ExpireServerBasePlatform(platformId));
 }
 
@@ -2727,6 +3840,18 @@ private void SpawnLocalBasePlatform(int platformId, Vector3 position, float rema
     localBasePlatforms[platformId] = BaseAbility.SpawnPlatform(
         position, remainingLifetime, playCastSound);
     StartCoroutine(ForgetLocalBasePlatform(platformId, remainingLifetime));
+    // Only a live cast (not a late-join reconstruction) shakes the caster.
+    if (playCastSound && isOwner && !IsLocalCpu)
+    {
+        GetLocalCameraController()?.RequestImpactShake(0.12f, 0.04f);
+        StartCoroutine(ShakeOnBaseDissolve(remainingLifetime));
+    }
+}
+
+private IEnumerator ShakeOnBaseDissolve(float lifetime)
+{
+    yield return new WaitForSeconds(Mathf.Max(0f, lifetime - BaseAbilityVisual.DissolveSeconds(lifetime)));
+    GetLocalCameraController()?.RequestImpactShake(0.1f, 0.03f);
 }
 
 private IEnumerator ForgetLocalBasePlatform(int platformId, float lifetime)
@@ -2735,9 +3860,93 @@ private IEnumerator ForgetLocalBasePlatform(int platformId, float lifetime)
     localBasePlatforms.Remove(platformId);
 }
 
+// Spider's RPCs are appended after the released PlayerAbilities RPCs so all
+// earlier PurrNet method IDs remain stable for existing clients.
+[ServerRpc]
+private void RequestSpider(Vector3 submittedDirection, int slotIndex)
+{
+    ServerSpider(submittedDirection, slotIndex);
+}
+
+[ObserversRpc(runLocally: true)]
+private void ObserversPlaySpiderStrike(int strikeNumber, Vector3 direction, float distance,
+    bool hitPlayer, Vector3 hitPoint)
+{
+    // Keep the existing RPC payload stable; impact audio now plays when the
+    // server confirms a hit through the Spider stun observer RPC.
+    AbilityFeedback.NoteCast(AbilityId.Spider, isOwner, transform.position);
+    if (Application.isBatchMode)
+        return;
+
+    EnsureSpiderAbility();
+    spiderAbility.PlayStrike(strikeNumber, direction, distance);
+    SfxManager.PlayGrappleActivation(transform.position);
+}
+
+[ObserversRpc(runLocally: true)]
+private void ObserversSpiderStun(float duration, int seed)
+{
+    if (Application.isBatchMode) return;
+    if (BoundarySkyline.Enabled && isOwner && !IsLocalCpu)
+    {
+        cityStunnedUntil = Mathf.Max(cityStunnedUntil, Time.time + duration);
+        BoundaryHUD.ShowSpiderStunOverlay(duration);
+    }
+    SpiderStunVisual visual = GetComponent<SpiderStunVisual>();
+    if (visual == null)
+        visual = gameObject.AddComponent<SpiderStunVisual>();
+    visual.Play(duration, seed);
+    AbilitySfx.PlayWorldAccent(AbilityId.Spider, true, transform.position, 0.82f);
+}
+
+[TargetRpc]
+private void ApplySpiderStunToOwner(PlayerID target, float duration)
+{
+    if (!isOwner)
+        return;
+
+    GetComponent<PlayerMovement>()?.ApplyAbilityStun(duration);
+    BoundaryHUD.ShowSpiderStunOverlay(duration);
+}
+
+[TargetRpc]
+private void ConfirmSpiderState(PlayerID target, int slotIndex, int shotsUsed,
+    float remainingCooldown)
+{
+    if (!isOwner || slotIndex < 0 || slotIndex >= slots.Length ||
+        slots[slotIndex] != AbilityId.Spider)
+        return;
+
+    remainingCooldown = Mathf.Max(0f, remainingCooldown);
+    localSpiderShotsUsed[slotIndex] = remainingCooldown > 0f
+        ? 0
+        : Mathf.Clamp(shotsUsed, 0, SpiderAbility.StrikeCount - 1);
+    if (remainingCooldown > 0f)
+        BeginLocalSpiderCooldown(slotIndex, remainingCooldown);
+    else
+    {
+        slotCooldownEnds[slotIndex] = 0f;
+        cooldownVisuals[slotIndex]?.BeginCooldown(0f);
+    }
+}
+
 private void OnDisable()
 {
+    UnbindColiseumControls();
+    serverHasAuthoritativeLoadout = false;
+    ClearActiveCasts();
+}
+
+private void ClearActiveCasts()
+{
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    ClearCosmicFields();
+#endif
+    ResetCityKit();
     StopAllCoroutines();
+    cityWindingTeleport?.EndCityWindupMotion();
+    cityWindingTeleport = null;
+    ReleaseCityGrapplePull();
     serverTeleportWindup = null;
     serverGrappleRoutine = null;
     serverHollowRoutine = null;
@@ -2746,14 +3955,18 @@ private void OnDisable()
     serverHollowCooldownUntil = 0f;
     serverVoidCooldownUntil = 0f;
     serverAbilityCooldownEnds.Clear();
-    serverHasAuthoritativeLoadout = false;
+    System.Array.Clear(slotCooldownEnds,0,slotCooldownEnds.Length);
     serverGrapplePresentationActive = false;
     serverGrappleTarget = null;
+    cityKnifeFlight.Clear();
     serverBullseyePresentations.Clear();
     serverChargePresentationActive = false;
     serverSlicePresentationEndsAt = 0f;
     serverSliceFractures.Clear();
     serverBasePlatforms.Clear();
+    serverSpiderShotsUsed = 0;
+    serverSpiderCooldownUntil = 0f;
+    System.Array.Clear(localSpiderShotsUsed, 0, localSpiderShotsUsed.Length);
     System.Array.Clear(serverBaseChargeCooldownEnds, 0, serverBaseChargeCooldownEnds.Length);
     System.Array.Clear(localBaseChargeCooldownEnds, 0, localBaseChargeCooldownEnds.Length);
     hollowHeldSlot = -1;
@@ -2769,7 +3982,12 @@ private void OnDisable()
     GetLocalCameraController()?.SetBullseyeKnifeActive(false, bullseyeKnifePrefab);
     GetLocalCameraController()?.SetChargeSwordActive(false, chargeSwordPrefab, chargeLightningAuraPrefab);
     GetLocalCameraController()?.SetSliceSwordActive(false, sliceSwordPrefab);
+    foreach (var fill in cooldownVisuals) fill?.BeginCooldown(0f);
+    coliseumControls?.ResetTimers();
+    hollowAbility?.StopPresentation();
+    voidAbility?.EndDomainPresentation();
     grappleAbility?.EndPresentation();
+    spiderAbility?.SetEquipped(false);
 
     if (grappleTargetReticle != null)
         Destroy(grappleTargetReticle);
@@ -2798,6 +4016,11 @@ private void OnDisable()
 /// is released. This keeps the button held without consuming a second touch
 /// used by the look area.
 /// </summary>
+public sealed class AbilityCancelZone : MonoBehaviour, IPointerDownHandler
+{
+    public void OnPointerDown(PointerEventData eventData) { }
+}
+
 [DisallowMultipleComponent]
 public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler
 {
@@ -2806,6 +4029,21 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
     private System.Action onCancel;
     private int holdingPointerId = int.MinValue;
     private TouchLookHandler touchLook;
+    private RectTransform cancelZone;
+    public void SetCancelZone(RectTransform zone) => cancelZone = zone;
+
+    private bool TryCancelAt(PointerEventData eventData)
+    {
+        if (eventData.pointerId != holdingPointerId || cancelZone == null ||
+            !cancelZone.gameObject.activeInHierarchy ||
+            (!RectTransformUtility.RectangleContainsScreenPoint(cancelZone, eventData.position, eventData.pressEventCamera) ||
+             (cancelZone.TryGetComponent(out CircleGraphic oval) &&
+              !oval.IsRaycastLocationValid(eventData.position, eventData.pressEventCamera))))
+            return false;
+        OnCancel(eventData);
+        return true;
+    }
+
     public bool IsHolding => holdingPointerId != int.MinValue;
 
     public void Configure(System.Action releaseAction, System.Action pressAction = null,
@@ -2834,18 +4072,20 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
 
     public void OnDrag(PointerEventData eventData)
     {
-        if (eventData.pointerId == holdingPointerId)
+        if (!TryCancelAt(eventData) && eventData.pointerId == holdingPointerId)
             touchLook?.SubmitLookDelta(eventData.delta);
     }
 
     public void OnPointerUp(PointerEventData eventData)
     {
-        if (eventData.pointerId != holdingPointerId)
+        if (TryCancelAt(eventData) || eventData.pointerId != holdingPointerId)
             return;
 
         holdingPointerId = int.MinValue;
         onRelease?.Invoke();
     }
+
+    private void OnDisable() => OnCancel(null);
 
     public void OnCancel(BaseEventData eventData)
     {
@@ -2931,12 +4171,14 @@ public sealed class AbilityTouchTransferSource : MonoBehaviour,
     private readonly List<RaycastResult> raycastResults = new List<RaycastResult>();
     private int pointerId = int.MinValue;
     private AbilityTouchTransferTarget currentTarget;
+    private bool cancelled;
 
     public void OnPointerDown(PointerEventData eventData)
     {
         if (pointerId != int.MinValue)
             return;
         pointerId = eventData.pointerId;
+        cancelled = false;
         UpdateTarget(eventData);
     }
 
@@ -2970,7 +4212,7 @@ public sealed class AbilityTouchTransferSource : MonoBehaviour,
 
     private void UpdateTarget(PointerEventData eventData)
     {
-        AbilityTouchTransferTarget nextTarget = FindTarget(eventData);
+        AbilityTouchTransferTarget nextTarget = cancelled ? null : FindTarget(eventData);
         if (nextTarget == currentTarget)
             return;
 
@@ -2990,6 +4232,11 @@ public sealed class AbilityTouchTransferSource : MonoBehaviour,
         eventSystem.RaycastAll(eventData, raycastResults);
         for (int i = 0; i < raycastResults.Count; i++)
         {
+            if (raycastResults[i].gameObject.GetComponentInParent<AbilityCancelZone>() != null)
+            {
+                cancelled = true;
+                return null;
+            }
             AbilityTouchTransferTarget target =
                 raycastResults[i].gameObject.GetComponentInParent<AbilityTouchTransferTarget>();
             if (target != null)

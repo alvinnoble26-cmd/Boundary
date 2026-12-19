@@ -1,0 +1,143 @@
+using System.Collections;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+public sealed class ColiseumDeviceTests
+{
+    [TestCase(0f)]
+    [TestCase(1.28f)]
+    public void BreakingSupportDisablesOnlyTheRailAboveIt(float radialOffset)
+    {
+        var root = new GameObject("Rail support fixture");
+        try
+        {
+            var mobility = root.AddComponent<ColiseumMobility>();
+            var floor = root.AddComponent<BoxCollider>();
+            floor.size = new Vector3(.5f,1,.5f);
+            root.transform.position = ColiseumMobility.Sample(ColiseumDeviceKind.Rail,3,.5f) - Vector3.up*.5f;
+            var radial = Vector3.ProjectOnPlane(root.transform.position,Vector3.up).normalized;
+            root.transform.position += radial * radialOffset;
+            Physics.SyncTransforms();
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var type = typeof(ColiseumMobility);
+            type.GetMethod("OnEnable",flags).Invoke(mobility,null);
+            int mask = (int)type.GetMethod("FindSupportedRails",flags).Invoke(mobility,new object[]{floor});
+            Assert.AreEqual(1 << 3,mask);
+            var change = type.GetMethod("ChangeSupport",flags);
+            var intact = type.GetMethod("RailIntact",System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            foreach (var delta in new[]{1,1,-1}) change.Invoke(mobility,new object[]{mask,delta});
+            Assert.AreEqual(false,intact.Invoke(null,new object[]{3}));
+            Assert.AreEqual(true,intact.Invoke(null,new object[]{4}));
+            change.Invoke(mobility,new object[]{mask,-1});
+            Assert.AreEqual(true,intact.Invoke(null,new object[]{3}));
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [Test]
+    public void AllEightBoostRailsRepeatTheirOnAndOffWindowForLateJoiners()
+    {
+        for (int i = 0; i < ColiseumMobility.Count(ColiseumDeviceKind.Rail); i++)
+        {
+            int activeSamples = 0;
+            for (int tick = 0; tick < 400; tick++)
+            {
+                double seconds = (tick + 0.5d) * 0.02d;
+                bool ready = ColiseumMobility.RailPowered(i, seconds);
+                if (ready) activeSamples++;
+                Assert.AreEqual(ready, ColiseumMobility.RailPowered(i, seconds + 1200d * ColiseumMobility.RailPeriod));
+            }
+            Assert.AreEqual(250, activeSamples, "Expected five powered seconds in each eight-second cycle.");
+        }
+    }
+
+#if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
+    [Test]
+    public void ServerSimulatedFighterKeepsItsInitialSnapshotWhenOwnershipRefreshes()
+    {
+        var fighter = new GameObject("Server simulated fighter");
+        fighter.SetActive(false);
+        try
+        {
+            fighter.AddComponent<PlayerMovement>();
+            var networkTransform = fighter.AddComponent<PurrNet.NetworkTransform>();
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var type = typeof(PurrNet.NetworkTransform);
+            type.GetField("_ownerAuth", flags).SetValue(networkTransform, false);
+            var snapshot = type.GetField("_currentData", flags);
+            var server = new PurrNet.NetworkTransformData(new Vector3(11, 7, -4), Quaternion.identity, Vector3.one);
+            snapshot.SetValue(networkTransform, server);
+            type.GetMethod("ApplyInitialOwnerState", flags).Invoke(networkTransform,
+                new object[] { default(PurrNet.NetworkTransformData) });
+            Assert.AreEqual(server, (PurrNet.NetworkTransformData)snapshot.GetValue(networkTransform));
+        }
+        finally { Object.DestroyImmediate(fighter); }
+    }
+#endif
+}
+
+#if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
+public static partial class ColiseumPlayScenarios
+{
+    public static IEnumerator PhysicalDeviceTrajectories()
+    {
+        var scene = SceneManager.CreateScene("Coliseum mobility field", new CreateSceneParameters(LocalPhysicsMode.Physics3D));
+        var root = new GameObject("Local field test");
+        SceneManager.MoveGameObjectToScene(root, scene);
+        try
+        {
+            var physics = scene.GetPhysicsScene();
+            ColiseumMap.Build(root.transform, false);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Items/Models & Prefabs/Player.prefab");
+            var player = new GameObject("Production-sized player capsule");
+            SceneManager.MoveGameObjectToScene(player, scene);
+            player.transform.SetParent(root.transform, false);
+            var capsule = player.AddComponent<CapsuleCollider>();
+            var original = prefab.GetComponent<CapsuleCollider>();
+            capsule.height = original.height * PlayerMovement.CharacterScale;
+            capsule.radius = original.radius * PlayerMovement.CharacterScale;
+            var rb = player.AddComponent<Rigidbody>();
+            var originalBody = prefab.GetComponent<Rigidbody>();
+            rb.linearDamping = originalBody.linearDamping;
+            rb.mass = originalBody.mass;
+            rb.constraints = RigidbodyConstraints.FreezeRotation;
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            float dt = Time.fixedDeltaTime;
+            float footOffset = Mathf.Max(0.5f * capsule.height, capsule.radius);
+
+            foreach (ColiseumDeviceKind kind in System.Enum.GetValues(typeof(ColiseumDeviceKind)))
+            for (int i = 0; i < ColiseumMobility.Count(kind); i++)
+            {
+                float duration = ColiseumMobility.Duration(kind);
+                Vector3 start = ColiseumMobility.Entry(kind, i), end = ColiseumMobility.Exit(kind, i);
+                Assert.IsTrue(physics.Raycast(start + Vector3.up * 0.4f, Vector3.down, 0.6f, 1 << 3), kind + " start " + i);
+                Assert.IsTrue(physics.Raycast(end + Vector3.up * 0.4f, Vector3.down, 0.6f, 1 << 3), kind + " end " + i);
+                rb.position = start + Vector3.up * (footOffset + 0.012f);
+                rb.linearVelocity = Vector3.zero;
+                rb.WakeUp();
+                Physics.SyncTransforms();
+                Vector3 foot = rb.position - Vector3.up * footOffset;
+                for (float elapsed = 0; elapsed < duration;)
+                {
+                    elapsed = Mathf.Min(duration, elapsed + dt);
+                    Vector3 target = ColiseumMobility.Sample(kind, i, elapsed / duration);
+                    rb.linearVelocity = ColiseumMobility.FieldVelocity(foot, target, rb.linearDamping, dt);
+                    physics.Simulate(dt);
+                    foot = rb.position - Vector3.up * footOffset;
+                    Assert.That(Vector3.Distance(foot, target), Is.LessThan(0.3f),
+                        $"{kind} {i} interrupted at {elapsed:F2}s, expected {target:F2}, capsule at {foot:F2}");
+                }
+                Assert.That(Vector3.Distance(foot, end), Is.LessThan(0.2f), $"{kind} {i} missed its exit.");
+            }
+        }
+        finally
+        {
+            Object.DestroyImmediate(root);
+            SceneManager.UnloadSceneAsync(scene);
+        }
+        yield return null;
+    }
+}
+#endif

@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results duration="251.730525" start-time="2026-12-05 21:53:14Z" end-time="2026-12-05 21:57:26Z" total="6" passed="6" failed="0" skipped="0" source="mobile-routes.xml">
+  <test-case fullname="ColiseumPlayModeTests.BentFlareHitsAroundCover" result="Passed" duration="11.092137" />
+  <test-case fullname="ColiseumPlayModeTests.BoardRideFullOrbitAndDisembark" result="Passed" duration="65.098879" />
+  <test-case fullname="ColiseumPlayModeTests.ClimbBothSkybridgeStairsAndCrossTheHighSpan" result="Passed" duration="69.888587" />
+  <test-case fullname="ColiseumPlayModeTests.ClimbRoofAndJumpOnMovingCoach" result="Passed" duration="31.458731" />
+  <test-case fullname="ColiseumPlayModeTests.PhysicalCapsulesFollowAllDeviceTrajectories" result="Passed" duration="0.290495" />
+  <test-case fullname="ColiseumPlayModeTests.SphereExpressBoardsAndDisembarksAtBothStations" result="Passed" duration="73.852108" />
+</test-results>

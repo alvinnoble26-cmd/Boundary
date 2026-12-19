@@ -20,6 +20,9 @@ public class ControlLayoutEditorUI : MonoBehaviour
     private GameObject editorPanel;
     private RectTransform workspace;
     private Slider sensitivitySlider;
+    private readonly RectTransform[] basePreview = new RectTransform[3];
+    private RectTransform starPreview;
+    private bool coliseum;
     private Text sensitivityValue;
     private Slider fieldOfViewSlider;
     private Text fieldOfViewValue;
@@ -44,8 +47,8 @@ public class ControlLayoutEditorUI : MonoBehaviour
 
         UITheme theme = UITheme.Current;
         editorPanel = CreateImage(canvas.transform, "ControlLayoutEditor", theme != null ? theme.background : Navy).gameObject;
-        editorPanel.AddComponent<SafeAreaFitter>();
         StretchToParent((RectTransform)editorPanel.transform);
+        editorPanel.AddComponent<SafeAreaFitter>();
         editorPanel.transform.SetAsLastSibling();
 
         workspace = (RectTransform)CreateImage(editorPanel.transform, "ControlWorkspace", theme != null ? theme.background : new Color(0.018f, 0.055f, 0.13f, 1f)).transform;
@@ -79,10 +82,10 @@ public class ControlLayoutEditorUI : MonoBehaviour
 
         CreateButton(topBar, "Cancel", new Vector2(0f, 1f), new Vector2(90f, -52f), new Vector2(buttonWidth, 58f), new Color(0.08f, 0.16f, 0.28f, 1f), Cancel);
         CreateButton(topBar, "Save", new Vector2(1f, 1f), new Vector2(-90f, -52f), new Vector2(buttonWidth, 58f), AccentBlue, Save);
-        CreateButton(topBar, "Reset", new Vector2(1f, 1f), new Vector2(-90f, -122f), new Vector2(buttonWidth, 45f), new Color(0.08f, 0.16f, 0.28f, 1f), ResetToDefaults);
+        CreateButton(topBar, "Reset", new Vector2(1f, 1f), new Vector2(-90f, -158f), new Vector2(buttonWidth, 45f), new Color(0.08f, 0.16f, 0.28f, 1f), ResetToDefaults);
 
         float cursor = -16f;
-        const float rowGap = 22f;
+        const float rowGap = 10f;
 
         float title1Y = cursor - 15f; cursor -= 30f + rowGap;
         CreateText(topBar, "CAMERA SENSITIVITY", 20, TextAnchor.MiddleCenter, Color.white,
@@ -115,14 +118,23 @@ public class ControlLayoutEditorUI : MonoBehaviour
             TextAnchor.MiddleCenter, new Color(0.68f, 0.84f, 1f, 1f),
             new Vector2(0.5f, 1f), new Vector2(0f, hintY), new Vector2(hintWidth, 28f));
 
-        topBar.sizeDelta = new Vector2(0f, Mathf.Max(242f, -cursor + 20f));
+        topBar.sizeDelta = new Vector2(0f, -cursor + 8f);
 
+        coliseum = ColiseumMap.Selected;
         CreateControlWidget("Move", 175f, new Color(0.20f, 0.55f, 0.86f, 0.88f));
-        CreateControlWidget("Jump", 250f, new Color(0.92f, 0.45f, 0.20f, 0.88f));
-        CreateControlWidget("A1", 150f, new Color(0.12f, 0.42f, 0.82f, 0.90f));
-        CreateControlWidget("A2", 150f, new Color(0.12f, 0.42f, 0.82f, 0.90f));
-        CreateControlWidget("A3", 150f, new Color(0.12f, 0.42f, 0.82f, 0.90f));
+        CreateControlWidget("Jump", ControlLayoutSettings.JumpBaseSize, new Color(0.92f, 0.45f, 0.20f, 0.88f));
+        CreateControlWidget("A1", ControlLayoutSettings.AbilityBaseSize, new Color(0.12f, 0.42f, 0.82f, 0.90f));
+        CreateControlWidget("A2", ControlLayoutSettings.AbilityBaseSize, new Color(0.12f, 0.42f, 0.82f, 0.90f));
+        CreateControlWidget("A3", ControlLayoutSettings.AbilityBaseSize, new Color(0.12f, 0.42f, 0.82f, 0.90f));
+        CreateControlWidget(ControlLayoutSettings.CancelControlId, ControlLayoutSettings.CancelBaseSize, new Color(0f, 0f, 0f, 0.55f));
         CreateCrosshairWidget();
+        if (coliseum)
+        {
+            basePreview[0] = CreatePreviewButton("Dash");
+            basePreview[1] = CreatePreviewButton("Grapple");
+            basePreview[2] = CreatePreviewButton("Slice");
+            starPreview = CreatePreviewButton("Grab / Throw");
+        }
 
         editorPanel.SetActive(false);
         UpdateEditButtonVisibility();
@@ -165,9 +177,10 @@ public class ControlLayoutEditorUI : MonoBehaviour
 
     private void OpenEditor()
     {
-        ApplyWorkingLayout(ControlLayoutSettings.Load());
         optionsMenu.SetActive(false);
         editorPanel.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+        ApplyWorkingLayout(ControlLayoutSettings.Load());
         editorPanel.transform.SetAsLastSibling();
     }
 
@@ -206,6 +219,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
 
     private void ApplyWorkingLayout(ControlLayoutSettings.LayoutData data)
     {
+        ControlLayoutSettings.AdaptLegacyFanLayout(data);
         sensitivitySlider.SetValueWithoutNotify(data.cameraSensitivity);
         UpdateSensitivityLabel(data.cameraSensitivity);
         fieldOfViewSlider.SetValueWithoutNotify(data.cameraFieldOfView);
@@ -230,11 +244,17 @@ public class ControlLayoutEditorUI : MonoBehaviour
     private void CreateControlWidget(string id, float baseSize, Color color)
     {
         CircleGraphic circle = CreateCircle(workspace, id, color);
+        circle.StretchToRect = id == ControlLayoutSettings.CancelControlId;
         RectTransform rect = circle.rectTransform;
         var widget = circle.gameObject.AddComponent<EditableControlWidget>();
         widget.Initialize(id, baseSize, workspace);
+        if (coliseum && (id == "Jump" || id == "A1" || id == "A2" || id == "A3"))
+        {
+            widget.UseFanSlot(id == "Jump" ? -1 : id[1] - '1');
+            circle.enabled = false;
+        }
 
-        CreateText(rect, id, id == "Jump" ? 32 : 38, TextAnchor.MiddleCenter, Color.white,
+        CreateText(rect, id, id == ControlLayoutSettings.CancelControlId ? 20 : id == "Jump" ? 32 : 38, TextAnchor.MiddleCenter, Color.white,
             new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, true);
 
         CircleGraphic handleGraphic = CreateCircle(rect, "ResizeHandle", new Color(0.78f, 0.90f, 1f, 1f));
@@ -249,6 +269,45 @@ public class ControlLayoutEditorUI : MonoBehaviour
         handleGraphic.gameObject.AddComponent<ControlResizeHandle>().Initialize(widget);
 
         widgets[id] = widget;
+    }
+
+    private RectTransform CreatePreviewButton(string label)
+    {
+        var face = CreateCircle(workspace, label, ColiseumTouchArc.DefaultColor);
+        face.raycastTarget = false;
+        var caption = CreateText(face.rectTransform, label, 20, TextAnchor.MiddleCenter, Color.white,
+            Vector2.one * .5f, Vector2.zero, Vector2.zero, true);
+        caption.resizeTextForBestFit = true;
+        caption.resizeTextMinSize = 9;
+        caption.resizeTextMaxSize = 20;
+        face.transform.SetAsFirstSibling();
+        return face.rectTransform;
+    }
+
+    private void LateUpdate()
+    {
+        if (!coliseum || editorPanel == null || !editorPanel.activeSelf) return;
+
+        foreach (var widget in widgets.Values) widget.RefreshFanViewport();
+
+        var move = (RectTransform)widgets["Move"].transform;
+        float unit = workspace.rect.height * .1f;
+        for (int i = 0; i < basePreview.Length; i++)
+        {
+            var button = basePreview[i];
+            button.anchorMin = button.anchorMax = i < 2 ? move.anchorMin : new Vector2(1f, 0f);
+            button.anchoredPosition = ControlLayoutSettings.BaseControlOffset(i, unit, move.rect.height * .5f);
+            button.sizeDelta = Vector2.one * ControlLayoutSettings.BaseControlDiameter(i, unit);
+        }
+
+        var ability = (RectTransform)widgets["A1"].transform;
+        var sector = ability.GetComponentInChildren<ColiseumTouchArc>();
+        var bounds = ControlLayoutSettings.StarButtonRect(workspace.rect,
+            (Vector2)ability.localPosition + Vector2.up * (sector.outer + sector.rectTransform.anchoredPosition.y),
+            GetComponent<Canvas>().scaleFactor);
+        starPreview.anchorMin = starPreview.anchorMax = Vector2.one * .5f;
+        starPreview.anchoredPosition = bounds.center - workspace.rect.center;
+        starPreview.sizeDelta = bounds.size;
     }
 
     private void CreateCrosshairWidget()

@@ -7,7 +7,7 @@ public sealed class ChargeAbilityTests
     public void UsesRequestedTimingDamageAndRadius()
     {
         Assert.That(ChargeAbility.CooldownSeconds, Is.EqualTo(7f));
-        Assert.That(ChargeAbility.ChargeSeconds, Is.EqualTo(0.35f));
+        Assert.That(ChargeAbility.ChargeSeconds, Is.EqualTo(0.2f));
         Assert.That(ChargeAbility.FirstTickDelay, Is.EqualTo(2f));
         Assert.That(ChargeAbility.SecondTickDelay, Is.EqualTo(2f));
         Assert.That(ChargeAbility.FirstTickDamage, Is.EqualTo(5f));

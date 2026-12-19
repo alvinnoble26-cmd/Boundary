@@ -234,8 +234,8 @@ public static class BoundaryFeatureValidator
                 BoundaryMatchController.GroundArenaMassesPerKind == 17 &&
                 BoundaryMatchController.FloatingArenaMassesPerKind == 13,
             "The arena must begin with 17 floor and 13 floating masses of each kind.");
-        Require(BoundaryMatchController.PlatformHitsToCollapse == 6,
-            "Arena platforms must withstand six cube or black-hole hits.");
+        Require(BoundaryMatchController.PlatformHitsToCollapse == 10,
+            "Arena platforms must withstand ten cube or black-hole hits.");
         Require(Mathf.Approximately(BoundaryMatchController.HazardSizeMultiplier, 1.6f) &&
                 Mathf.Approximately(BoundaryMatchController.ArenaMassCubeScale, 4.48f) &&
                 Mathf.Approximately(BoundaryMatchController.ArenaMassBlackHoleScale, 2.8f) &&
@@ -287,6 +287,7 @@ public static class BoundaryFeatureValidator
             throw new System.InvalidOperationException("[BoundaryFeatureValidator] " + message);
     }
 
+    [MenuItem("Boundary/Build Mac Development Player")]
     public static void BuildMacValidation()
     {
         string[] scenes = EditorBuildSettings.scenes

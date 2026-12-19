@@ -18,7 +18,7 @@ public sealed class BaseAbilityTests
     {
         Assert.That(BaseAbility.ChargeCount, Is.EqualTo(2));
         Assert.That(BaseAbility.CooldownSeconds, Is.EqualTo(4f));
-        Assert.That(BaseAbility.PlatformLifetime, Is.EqualTo(1f));
+        Assert.That(BaseAbility.PlatformLifetime, Is.EqualTo(3f));
         Assert.That(BaseAbility.PlatformRadius, Is.EqualTo(8.25f));
     }
 
@@ -49,5 +49,13 @@ public sealed class BaseAbilityTests
         float expectedTop = submittedPosition.y - 0.65f - BaseAbility.SurfaceGap;
         Assert.That(center.y + BaseAbility.PlatformThickness * 0.5f,
             Is.EqualTo(expectedTop).Within(0.0001f));
+    }
+    [Test]
+    public void ColiseumBackboardRedirectsAnIncomingBallTowardArenaCenter()
+    {
+        Vector3 normal = BaseAbility.ColiseumBackboardRotation(Vector3.right * 100f) * Vector3.up;
+        Vector3 bounce = StarMatchState.BounceVelocity(Vector3.down * 20f, normal, .48f);
+        Assert.Less(bounce.x, -1f);
+        Assert.Greater(bounce.y, 0f);
     }
 }

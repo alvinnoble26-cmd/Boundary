@@ -97,6 +97,10 @@ public class ServerSceneDriver : MonoBehaviour
 
     private static bool IsServerBuild()
     {
+#if UNITY_EDITOR
+        // EditMode fixtures can enter Play Mode without starting a dedicated host.
+        if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-runTests") >= 0) return false;
+#endif
         return Application.isBatchMode ||
                SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
     }

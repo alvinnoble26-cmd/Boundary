@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results total="8" passed="8" failed="0" skipped="0" duration="67.9833525" start-time="2026-12-05 22:09:07Z" end-time="2026-12-05 22:10:15Z">
+  <test-case fullname="ColiseumPlayModeTests.BentFlareHitsAroundCover" result="Passed" duration="10.049081" />
+  <test-case fullname="ColiseumPlayModeTests.CoreSiphonAndTimedFieldCleanup" result="Passed" duration="14.324468" />
+  <test-case fullname="ColiseumPlayModeTests.JetAndHorizon" result="Passed" duration="7.745438" />
+  <test-case fullname="ColiseumPlayModeTests.LoadoutAndLiveHud" result="Passed" duration="4.179822" />
+  <test-case fullname="ColiseumPlayModeTests.MovingCoachComboAndTowerTether" result="Passed" duration="9.844543" />
+  <test-case fullname="ColiseumPlayModeTests.ReflectedFlareAndGrapple" result="Passed" duration="7.352108" />
+  <test-case fullname="ColiseumPlayModeTests.SwordContestAndCrescent" result="Passed" duration="5.857436" />
+  <test-case fullname="ColiseumPlayModeTests.TerritoryAndUniversalKit" result="Passed" duration="8.608472" />
+</test-results>

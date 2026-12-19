@@ -46,8 +46,15 @@ public class BlackCubeKill : MonoBehaviour
 
     private void RegisterServerPlayerContact(Collider other)
     {
+        if (other == null)
+            return;
+
+        PlayerMovement hitPlayer = other.GetComponentInParent<PlayerMovement>();
+        if (hitPlayer != null && hitPlayer.isOwner && !Application.isBatchMode)
+            AbilityFeedback.NoteBlackCubeContact();
+
         NetworkManager net = NetworkManager.main;
-        if (net == null || !net.isServer || other == null)
+        if (net == null || !net.isServer)
             return;
 
         BoundaryPlayerState state = other.GetComponentInParent<BoundaryPlayerState>();

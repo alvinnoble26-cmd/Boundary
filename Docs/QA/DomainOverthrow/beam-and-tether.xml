@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-run id="2" testcasecount="2" result="Passed" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-04 22:52:04Z" end-time="2026-12-04 22:52:30Z" duration="26.8025234">
+  <test-suite type="TestSuite" id="1031" name="Entropy Zero" fullname="Entropy Zero" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:52:04Z" end-time="2026-12-04 22:52:30Z" duration="26.802523" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1027" name="Boundary.Coliseum.PlayMode.dll" fullname="Boundary.Coliseum.PlayMode.dll" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:52:04Z" end-time="2026-12-04 22:52:30Z" duration="26.796258" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestFixture" id="1001" name="ColiseumPlayModeTests" fullname="ColiseumPlayModeTests" classname="ColiseumPlayModeTests" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-12-04 22:52:04Z" end-time="2026-12-04 22:52:30Z" duration="26.793124" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-case id="1014" name="CoachDeployments" fullname="ColiseumPlayModeTests.CoachDeployments" methodname="CoachDeployments" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1765577024" result="Passed" start-time="2026-12-04 22:52:04Z" end-time="2026-12-04 22:52:22Z" duration="18.264642" asserts="0">
+          </test-case>
+        <test-case id="1012" name="JetAndHorizon" fullname="ColiseumPlayModeTests.JetAndHorizon" methodname="JetAndHorizon" classname="ColiseumPlayModeTests" runstate="Runnable" seed="1443391154" result="Passed" start-time="2026-12-04 22:52:22Z" end-time="2026-12-04 22:52:30Z" duration="8.514518" asserts="0">
+          </test-case>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

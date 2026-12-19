@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<test-results total="1" passed="1" source="phone-profile.xml">
+  <test-case fullname="ColiseumPlayModeTests.PhoneFieldFrameTimes" result="Passed" duration="16.067913" />
+</test-results>
