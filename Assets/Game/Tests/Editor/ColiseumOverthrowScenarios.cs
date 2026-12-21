@@ -119,15 +119,18 @@ public static partial class ColiseumPlayScenarios
                     slide.OnPointerDown(drag);
                     var target=baseRow.Find(index==0?"Dash":"Grapple");
                     drag.position=RectTransformUtility.WorldToScreenPoint(null,target.position);
-                    slide.OnDrag(drag); Assert.AreEqual(index,fired);
+                    slide.OnDrag(drag);
+                    Assert.AreEqual(index*2+1,fired,"First contact must activate immediately");
+                    slide.OnDrag(drag);
+                    Assert.AreEqual(index*2+1,fired,"Holding must not repeat");
                     drag.position=RectTransformUtility.WorldToScreenPoint(null,slide.transform.position);
                     slide.OnDrag(drag);
-                    Assert.AreEqual(index,fired,"Leaving a button must not activate it");
+                    Assert.AreEqual(index*2+1,fired,"Leaving a button must not activate it");
                     drag.position=RectTransformUtility.WorldToScreenPoint(null,target.position);
                     slide.OnDrag(drag);
                     slide.OnPointerUp(drag);
                     slide.OnPointerUp(drag);
-                    Assert.AreEqual(index+1,fired); Assert.AreEqual(index,activated);
+                    Assert.AreEqual((index+1)*2,fired); Assert.AreEqual(index,activated);
                 }
                 slide.OnPointerUp(drag);
             }
@@ -374,7 +377,7 @@ public static partial class ColiseumPlayScenarios
         finally { Object.Destroy(roof); }
     }
 
-    public static IEnumerator TouchFiresBlasterOnPress()
+    public static IEnumerator TouchFiresBlasterOnRelease()
     {
         yield return StartHost(liveCombat:true);
         var match = BoundaryMatchController.Instance;
@@ -397,18 +400,102 @@ public static partial class ColiseumPlayScenarios
             yield return Until(() => match.CarryingStar(owner),"Touch grab failed",2);
             Vector2 point = RectTransformUtility.WorldToScreenPoint(null,action.TransformPoint(action.rect.center));
             Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Began);
-            yield return Until(() => !match.CarryingStar(owner),"Touch did not fire on press",2);
+            yield return null;
+            yield return null;
+            var camera = rider.GetComponentInChildren<Cam>(true).GameplayCamera;
+            Vector3 before = camera.transform.forward;
+            point += new Vector2(-80, 45);
+            Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Moved);
+            yield return Until(() => Vector3.Angle(before, camera.transform.forward) > 1f, "Fire drag did not aim", 2);
+            Assert.IsTrue(match.CarryingStar(owner), "Fired before release");
+            Vector3 aim = camera.ViewportPointToRay(new Vector3(.5f, .5f, 0f)).direction;
+            Vector3 expected = aim * 30f + Vector3.ClampMagnitude(rider.WorldVelocity, 42f) * .2f;
+            Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Ended);
+            yield return Until(() => !match.CarryingStar(owner),"Touch did not fire on release",2);
+            var velocity = (Vector3)typeof(BoundaryMatchController).GetField("ballVelocity", PrivateInstance).GetValue(match);
+            Assert.Less(Vector3.Distance(expected, velocity), .75f, "Server shot missed the release crosshair");
             yield return Until(() => rider.transform.Find("Solar blaster/Support forearm").gameObject.activeSelf,"Off hand missed the switch",1);
             yield return new WaitForSeconds(.16f);
             Assert.IsFalse(rider.transform.Find("Solar blaster/Support forearm").gameObject.activeSelf);
-            Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Ended);
-
         }
         finally
         {
             settings.backgroundBehavior = priorBackground;
             settings.editorInputBehaviorInPlayMode = priorFocus;
             InputSystem.RemoveDevice(device);
+        }
+    }
+
+    public static IEnumerator PhonePracticeColdStart()
+    {
+        if (Application.isBatchMode) Assert.Ignore("Requires a graphical phone viewport.");
+        var settings = InputSystem.settings;
+        var focus = settings.editorInputBehaviorInPlayMode;
+        var background = settings.backgroundBehavior;
+        var safe = SafeAreaFitter.SimulatedSafeArea;
+        settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+        var device = InputSystem.AddDevice<Touchscreen>();
+        try
+        {
+            yield return EnterPracticeMenu();
+            yield return new WaitForSecondsRealtime(1.5f);
+            foreach (var size in new[] { new Vector2Int(1600,1200), new Vector2Int(1920,1080), new Vector2Int(2400,1080) })
+            {
+                using var screen = new PhoneViewport(size.x,size.y);
+                yield return Until(()=>Screen.width==size.x && Screen.height==size.y,"Menu viewport",6);
+                yield return null;
+                CheckMenuCoverage();
+            }
+            using var phone = new PhoneViewport(2622,1206);
+            SafeAreaFitter.SimulatedSafeArea = new Rect(177,63,2268,1143);
+            yield return Until(()=>Screen.width==2622 && Screen.height==1206,"Reported phone viewport",6);
+            yield return new WaitForSecondsRealtime(.5f);
+            CheckMenuCoverage();
+            yield return Photograph("home-2622");
+            LoadoutManager.I.Clear();
+            yield return TapMenu(device,"Canvas/MainMenu/PlayButton");
+            yield return TapMenu(device,"Canvas/StartMenu/ServerSelectorButton");
+            yield return TapMenu(device,"Canvas/MuiltiplayerMenu/PracticeButton");
+            yield return TapMenu(device,"Practice Mode/CPU");
+            yield return StartHost(liveCombat:true,autonomous:true,fromTouchMenu:true);
+            yield return Until(()=>Time.timeScale>0 && GameObject.Find("Grab or throw Star Ball") &&
+                Object.FindFirstObjectByType<GameExitButton>(), "No active HUD or exit",8);
+            yield return new WaitForSeconds(.5f);
+            yield return Photograph("practice-2622");
+            var stick = GameObject.Find("Universal Base Kit").GetComponentInParent<Canvas>().transform.Find("Image");
+            Vector2 start = stick.position;
+            var before = rider.transform.position;
+            Finger(device,1,start,UnityEngine.InputSystem.TouchPhase.Began);
+            yield return null; yield return null;
+            var end = start + Vector2.right*100;
+            Finger(device,1,end,UnityEngine.InputSystem.TouchPhase.Moved);
+            yield return new WaitForSeconds(.6f);
+            Finger(device,1,end,UnityEngine.InputSystem.TouchPhase.Ended);
+            Assert.Greater(Vector3.ProjectOnPlane(rider.transform.position-before,Vector3.up).magnitude,.3f,"Touch stick did not move the owner");
+            var exit = Object.FindFirstObjectByType<GameExitButton>().GetComponent<RectTransform>();
+            yield return Tap(device,exit);
+            yield return Tap(device,exit,GameExitButton.HoldDuration+.2f);
+            yield return Until(()=>SceneManager.GetActiveScene().name=="Menu","Exit did not return to Menu",15);
+            Assert.AreEqual(1f,Time.timeScale);
+        }
+        finally
+        {
+            SafeAreaFitter.SimulatedSafeArea = safe;
+            InputSystem.RemoveDevice(device);
+            settings.editorInputBehaviorInPlayMode = focus;
+            settings.backgroundBehavior = background;
+        }
+    }
+
+    private static void CheckMenuCoverage()
+    {
+        Canvas.ForceUpdateCanvases();
+        var dust = GameObject.Find("EZ Horizon Dust").GetComponent<RectTransform>();
+        foreach (var corner in new[] {Vector2.zero, new Vector2(Screen.width,0), new Vector2(0,Screen.height), new Vector2(Screen.width,Screen.height)})
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(dust,corner,null,out var point);
+            Assert.IsTrue(dust.rect.Contains(point*.9999f), $"Exposed menu edge at {corner} on {Screen.width}x{Screen.height}");
         }
     }
 
@@ -534,7 +621,7 @@ public static partial class ColiseumPlayScenarios
                             Finger(device,1,target,UnityEngine.InputSystem.TouchPhase.Moved);
                             yield return null; yield return null;
                             Assert.AreEqual(Color.cyan,controls[slot].GetComponent<CircleGraphic>().color);
-                            Assert.AreEqual(slot, exits.Count, "Drag activated before release");
+                            Assert.AreEqual(slot+1, exits.Count, "Drag must activate before release");
                             Finger(device,1,target,UnityEngine.InputSystem.TouchPhase.Ended);
                             yield return null; yield return null;
                         }
@@ -580,16 +667,17 @@ public static partial class ColiseumPlayScenarios
                 yield return null; yield return null;
                 float launchHeight=rider.rb.position.y;
                 Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Began);
-                yield return Until(()=>!director.CarryingStar(human) && director.Stars.ball.y>launchHeight+2,
-                    "Pressing Fire missed the upward aim",2);
+                yield return null;
+                Assert.IsTrue(director.CarryingStar(human));
                 Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return Until(()=>!director.CarryingStar(human) && director.Stars.ball.y>launchHeight+2,
+                    "Releasing Fire missed the upward aim",2);
                 yield return null;
                 Assert.IsTrue(dash.GetComponentInParent<CanvasGroup>().blocksRaycasts);
                 var dashPoint = RectTransformUtility.WorldToScreenPoint(null,dash.TransformPoint(dash.rect.center));
                 Finger(device,2,dashPoint,UnityEngine.InputSystem.TouchPhase.Began);
-                yield return null;
+                yield return Until(()=>rider.GetComponent<DashAbility>().IsActive,"Dash did not activate on press",1);
                 Finger(device,2,dashPoint,UnityEngine.InputSystem.TouchPhase.Ended);
-                yield return Until(()=>rider.GetComponent<DashAbility>().IsActive,"Dash did not unlock after the lob",1);
                 yield return new WaitForSeconds(1.05f);
                 ReachBall();
                 yield return Tap(device,action);

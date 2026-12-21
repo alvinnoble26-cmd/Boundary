@@ -6,6 +6,29 @@ using UnityEngine.SceneManagement;
 
 public sealed class ColiseumDeviceTests
 {
+    [TestCase(0.00003f, 0)]
+    [TestCase(0.1f, 3)]
+    public void DecorativeTriangleDriftCannotAbortArenaStartup(float drift, int remainingIndices)
+    {
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic;
+        var type = typeof(ColiseumGeometry).GetNestedType("FaceBuffer", hidden);
+        var buffer = System.Activator.CreateInstance(type, hidden | System.Reflection.BindingFlags.Instance,
+            null, new object[] {true}, null);
+        var a = new Vector3(150, 3, 120);
+        var b = a + Vector3.up;
+        var c = a + Vector3.right;
+        var methods = hidden | System.Reflection.BindingFlags.Instance;
+        type.GetMethod("Add", methods).Invoke(buffer, new object[] {
+            a, b, c, Vector3.zero, false, ColiseumFinish.Slate, null
+        });
+        var omit = type.GetMethod("Omit", methods);
+        omit.Invoke(buffer, new object[] {0, a + Vector3.right * drift, b, c});
+        omit.Invoke(buffer, new object[] {1, a, b, c});
+        var mesh = (Mesh)type.GetMethod("Make", methods).Invoke(buffer, new object[] {"Decoration fixture"});
+        try { Assert.AreEqual(remainingIndices, mesh.triangles.Length); }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
     [TestCase(0f)]
     [TestCase(1.28f)]
     public void BreakingSupportDisablesOnlyTheRailAboveIt(float radialOffset)

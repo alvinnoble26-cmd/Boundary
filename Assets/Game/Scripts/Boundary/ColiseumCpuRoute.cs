@@ -66,8 +66,8 @@ public static class ColiseumCpuRoute
             Extend(threshold, ColiseumHoverBus.DockPoint(i));
         }
 
-        int innerGate = AddStairs(true, rings, 0);
-        int outerGate = AddStairs(false, rings, 2);
+        int innerGate = AddLift(true, rings, 0);
+        int outerGate = AddLift(false, rings, 2);
 
 
         Vector3 station = ColiseumLandmarks.Station;
@@ -160,18 +160,13 @@ public static class ColiseumCpuRoute
         return rings[tier, Mathf.RoundToInt(angle * RingPoints / 360f) % RingPoints];
     }
 
-    private static int AddStairs(bool inner, int[,] rings, int tier)
+    private static int AddLift(bool inner, int[,] rings, int tier)
     {
         int gate = Add(inner ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate);
-        int previous = gate;
-        for (int i = 0; i < ColiseumSkybridge.Flights(inner); i++)
-        {
-            int start = Extend(previous, ColiseumSkybridge.StairPoint(inner, i, false));
-            int lip = Extend(start, ColiseumSkybridge.InclineLip(inner, i, false));
-            int foot = Extend(lip, ColiseumSkybridge.InclineLip(inner, i, true));
-            previous = Extend(foot, ColiseumSkybridge.StairPoint(inner, i, true));
-        }
-        Link(previous, NearestRing(rings, tier, Points[previous]));
+        int top = Extend(gate, ColiseumSkybridge.LiftStop(inner, true));
+        int bottom = Extend(top, ColiseumSkybridge.LiftStop(inner, false));
+        int lobby = Extend(bottom, ColiseumSkybridge.Lobby(inner));
+        Link(lobby, NearestRing(rings, tier, Points[lobby]));
         return gate;
     }
 

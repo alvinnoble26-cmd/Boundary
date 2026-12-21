@@ -39,7 +39,7 @@ public sealed class ColiseumLoadoutMenu : MonoBehaviour
             EZRestyle.SetupAbilityName(title);
             var hint=Label(card,"Action description",new Vector2(0.16f,0),new Vector2(1,0.48f),18);
             baseTitles[i] = title;
-            hint.text=id==AbilityId.Dash ? "Burst on the ground or in the air." : id==AbilityId.Grapple ? "Drag to aim. Release to hook. Jump to let go." : "Slash, or hold for a crescent.";
+            hint.text=id==AbilityId.Dash ? "Burst on the ground or in the air." : id==AbilityId.Grapple ? "Aim, then press to hook. Jump to let go." : "Slash, or hold for a crescent.";
 
         }
         selection = Label(transform,"Tactical selection",new Vector2(0.025f,0.675f),new Vector2(0.98f,0.75f),24);

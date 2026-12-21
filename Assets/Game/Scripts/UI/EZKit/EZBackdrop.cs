@@ -105,7 +105,8 @@ public sealed class EZBackdrop : MonoBehaviour
         horizonDust.raycastTarget = false;
         horizonDust.texture = Resources.Load<Texture2D>("EntropyHorizon");
         var fit = dust.AddComponent<AspectRatioFitter>();
-        fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+        // Cover the full canvas independently of the safe-area controls.
+        fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
         fit.aspectRatio = 16f / 9f;
 
         // Nebulae

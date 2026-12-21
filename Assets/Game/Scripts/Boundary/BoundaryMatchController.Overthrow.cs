@@ -474,13 +474,11 @@ public sealed partial class BoundaryMatchController
             round.carrier = 0;
             lastTouch = side;
             round.ball = who.transform.position + Vector3.up * .5f;
-            float duration = round.chargeStarted > 0 ? (float)(NetworkTime-round.chargeStarted) :
-                who.IsCpu && !soft ? StarMatchState.ChargeSeconds * .5f : 0f;
             bowFlight = true;
             bowBounced = false;
             Vector3 forward = aim.normalized;
             Vector3 motion = who.TryGetComponent<PlayerMovement>(out var movement) ? movement.WorldVelocity : Vector3.zero;
-            ballVelocity = StarMatchState.BowVelocity(forward,duration,motion);
+            ballVelocity = StarMatchState.BowVelocity(forward,0f,motion);
             ClearLaunchOverlap(ref round.ball, ref ballVelocity);
             const float reach = .86f;
             float offset = Vector3.Dot(forward, ballVelocity) <= 0f ? 0f : CastObjectiveSurface(round.ball,StarMatchState.BallRadius,forward,reach,out var surface)

@@ -173,8 +173,8 @@ Shader "Boundary/Coliseum Surface"
                 half alpha = lerp(1.0h, 0.21h + 0.29h * rim + 0.20h * ink, _Glass);
                 // Keep the walkable face readable when viewed straight down.
                 half floorPane = _Glass * smoothstep(0.94h, 0.99h, abs(n.y));
-                tint = lerp(tint, half3(0.08h, 0.34h, 0.82h), _Glass * 0.65h);
-                alpha = lerp(alpha, 0.43h + 0.16h * rim + 0.12h * ink, floorPane);
+                tint = lerp(tint, half3(0.30h, 0.34h, 0.37h), _Glass * 0.72h);
+                alpha = lerp(alpha, 0.38h + 0.16h * rim + 0.12h * ink, floorPane);
                 half underside = smoothstep(0.88h, 0.99h, abs(n.y)) * step(view.y, 0.0h);
                 tint += underside * half3(0.034h, 0.071h, 0.12h) * (1.0h - 0.5h * ink);
                 alpha = lerp(alpha, max(alpha, 0.68h), floorPane * underside);

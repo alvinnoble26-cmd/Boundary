@@ -222,12 +222,12 @@ public partial class PlayerAbilities
                 input.SetCancelZone(cancel);
                 input.Configure(() =>
                 {
-                    if (id == AbilityId.Grapple) { directGrappleAim = false; owner.BasePress(id); }
+                    if (id == AbilityId.Grapple) directGrappleAim = false;
                     if (id == AbilityId.Slice) owner.ReleaseBaseSlice(false);
                 }, () =>
                 {
                     if (id == AbilityId.Grapple) directGrappleAim = true;
-                    else owner.BasePress(id);
+                    owner.BasePress(id);
                 }, () =>
                 {
                     if (id == AbilityId.Grapple) directGrappleAim = false;
@@ -273,6 +273,7 @@ public partial class PlayerAbilities
             foreach (var button in root.GetComponentsInChildren<AbilityReleaseButton>())
                 button.OnCancel(null);
             directGrappleAim = false;
+            if (stickSlide) stickSlide.OnCancel(null);
             if (!mouseSlice) return;
             mouseSlice = false;
             owner.ReleaseBaseSlice(true);
@@ -369,6 +370,7 @@ public sealed class ColiseumStickSlide : MonoBehaviour, IPointerDownHandler, IDr
         armed = hovered;
         normal = buttons[armed].color;
         buttons[armed].color = Color.cyan;
+        trigger?.Invoke(armed);
     }
 
     public void OnPointerUp(PointerEventData e)
@@ -376,10 +378,7 @@ public sealed class ColiseumStickSlide : MonoBehaviour, IPointerDownHandler, IDr
         if (finger != e.pointerId)
             return;
 
-        int target = FindTarget(e);
         OnCancel(null);
-        if (target >= 0)
-            trigger?.Invoke(target);
     }
 
     public void OnCancel(BaseEventData e)

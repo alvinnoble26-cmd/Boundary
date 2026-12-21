@@ -8,17 +8,13 @@ public class StarMatchTests
 {
     [Test] public void StarGrabReachIsNineAndThreeEighthsUnits() => Assert.AreEqual(9.375f,StarMatchState.PickupRadius);
 
-    [Test] public void ThrowPowerIsContinuousAndCapped()
+    [TestCase(0f)]
+    [TestCase(.5f)]
+    [TestCase(10f)]
+    public void ShotFollowsCrosshairAtFixedSpeed(float hold)
     {
-        Assert.AreEqual(35f,StarMatchState.ChargedSpeed(0));
-        float prev=35f;
-        for(int i=1;i<=20;i++)
-        {
-            float speed=StarMatchState.ChargedSpeed(i*StarMatchState.ChargeSeconds/20);
-            Assert.Greater(speed,prev);
-            prev=speed;
-        }
-        Assert.AreEqual(40.25f,StarMatchState.ChargedSpeed(100),.00001f);
+        foreach (var aim in new[] { Vector3.up, Vector3.down, Vector3.forward, new Vector3(3,4,-5), new Vector3(-2,-5,7) })
+            Assert.Less(Vector3.Distance(aim.normalized * 30f, StarMatchState.BowVelocity(aim, hold, Vector3.zero)), .0001f);
     }
 
     [TestCase(0f)]
@@ -31,11 +27,11 @@ public class StarMatchTests
         {
             Vector3 aim = new Vector3(.6f,0,.8f);
             Vector3 velocity = StarMatchState.BowVelocity(aim,duration,motion);
-            float cap = Mathf.Lerp(42f,46.53816f,Mathf.InverseLerp(35f,40.25f,speed));
+            const float cap = 42f;
             Vector3 expected = aim*speed + Vector3.ClampMagnitude(motion,cap)*.2f;
             Assert.Less(Vector3.Distance(velocity,expected),.001f);
         }
-        Assert.AreEqual(Vector3.up*(speed*(15f/35f)),StarMatchState.BowVelocity(Vector3.up,duration,Vector3.zero));
+        Assert.AreEqual(Vector3.up*speed,StarMatchState.BowVelocity(Vector3.up,duration,Vector3.zero));
     }
 
     [Test] public void AnnularButtonRejectsTheCenterAndAdjacentSector()
@@ -319,11 +315,11 @@ public static partial class ColiseumPlayScenarios
         rider.rb.position = rider.transform.position = new Vector3(0,65,144);
         rider.rb.linearVelocity = Vector3.right * 25f;
         Physics.SyncTransforms();
-        Server(rider.GetComponent<PlayerAbilities>(), "StarButton", true, Vector3.forward, false);
+        Server(rider.GetComponent<PlayerAbilities>(), "StarButton", true, new Vector3(0,-.6f,.8f), false);
         Assert.IsFalse(match.CarryingStar(owner));
         var velocity = (Vector3)typeof(BoundaryMatchController).GetField("ballVelocity",PrivateInstance).GetValue(match);
-        Assert.Less(Vector3.Distance(new Vector3(5,0,35), velocity), .001f,
-            "The shot must inherit lateral velocity on the frame Fire is pressed.");
+        Assert.Less(Vector3.Distance(new Vector3(5,-18,24), velocity), .001f,
+            "The shot must inherit lateral velocity on the frame Fire is released.");
         var launch = match.Stars.ball;
         yield return new WaitForFixedUpdate();
         yield return new WaitForFixedUpdate();
@@ -461,8 +457,11 @@ public static partial class ColiseumPlayScenarios
             Assert.IsTrue(match.CarryingStar(state), "Releasing the grab press should keep the ball.");
 
             SetKey(true);
-            yield return Until(() => !match.CarryingStar(state), "Pressing T did not fire", 2);
+            yield return null;
+            yield return null;
+            Assert.IsTrue(match.CarryingStar(state));
             SetKey(false);
+            yield return Until(() => !match.CarryingStar(state), "Releasing T did not fire", 2);
 
         }
         finally
@@ -703,6 +702,11 @@ public static partial class ColiseumPlayScenarios
             Tap(next.transform);
             yield return null;
 
+            var instructions = walkthrough.Find("Tutorial safe area/Alien transmission/Instructions").GetComponent<TMPro.TMP_Text>();
+            StringAssert.Contains("Press Dash", instructions.text);
+            StringAssert.Contains("Release to use Slice", instructions.text);
+            Tap(next.transform);
+            yield return null;
             var card = abilities.Find("EZ Cosmic loadout/Tactical abilities/Cards").GetChild(0);
             Tap(card);
             Assert.AreEqual(1, LoadoutManager.I.GetSelectedAbilities().Length);

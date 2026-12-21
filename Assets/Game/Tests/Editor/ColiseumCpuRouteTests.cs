@@ -77,8 +77,8 @@ public sealed class ColiseumCpuRouteTests
 
     [TestCase("Two terraces")]
     [TestCase("Elevated bridge")]
-    [TestCase("Inner switchbacks")]
-    [TestCase("Outer switchbacks")]
+    [TestCase("Inner threshold")]
+    [TestCase("Outer threshold")]
     [TestCase("Station return")]
     [TestCase("Express maintenance walk")]
     [TestCase("Distant inner monolith")]
@@ -89,8 +89,8 @@ public sealed class ColiseumCpuRouteTests
             "Two terraces" => (ColiseumGeometry.Polar(19, 144, 5), ColiseumGeometry.Polar(18, 101, -3)),
             "Elevated bridge" => (Vector3.Lerp(ColiseumSkybridge.InnerGate, ColiseumSkybridge.OuterGate, 0.12f),
                 Vector3.Lerp(ColiseumSkybridge.InnerGate, ColiseumSkybridge.OuterGate, 0.84f)),
-            "Inner switchbacks" => (ColiseumSkybridge.InnerGate, ColiseumSkybridge.StairPoint(true, 5, true)),
-            "Outer switchbacks" => (ColiseumSkybridge.OuterGate, ColiseumSkybridge.StairPoint(false, 2, true)),
+            "Inner threshold" => (ColiseumSkybridge.InnerGate, ColiseumSkybridge.DeckEnd(true)),
+            "Outer threshold" => (ColiseumSkybridge.OuterGate, ColiseumSkybridge.DeckEnd(false)),
             "Express maintenance walk" => (ColiseumHoverBus.ExpressDock(false), ColiseumHoverBus.ExpressDock(true)),
             "Station return" => (new Vector3(ColiseumLandmarks.Station.x, ColiseumLandmarks.StationFloor, ColiseumLandmarks.Station.z),
                 ColiseumLandmarks.ReturnWalkPoint(ColiseumLandmarks.ReturnWalkCount - 1)),

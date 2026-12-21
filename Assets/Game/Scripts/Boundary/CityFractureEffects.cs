@@ -1,16 +1,16 @@
 using UnityEngine;
 
-// Source finishes share cut meshes and four spatial emitters per city.
+// Source finishes share cut meshes and five spatial emitters per city.
 internal sealed class CityFractureEffects
 {
     internal enum Cue { Shatter, Scatter, Impact, OrbitRelease }
     private readonly ColiseumAudio audio = ColiseumAudio.Bank;
     private AudioClip glassBreak, sliceBreak;
-    private readonly double[] nextSound = new double[3];
-    private double nextBurst;
+    private readonly double[] nextSound = new double[5];
+    private double nextBurst, nextGlassBurst;
     private readonly System.Random random = new();
-    private readonly AudioSource[] speakers=new AudioSource[4];
-    private readonly float[] voiceGain=new float[4];
+    private readonly AudioSource[] speakers=new AudioSource[5];
+    private readonly float[] voiceGain=new float[5];
 
     private readonly MeshRenderer[] shardBursts = new MeshRenderer[8];
     private readonly MaterialPropertyBlock shardProperties = new();
@@ -112,8 +112,9 @@ internal sealed class CityFractureEffects
     {
         if (!Application.isPlaying || !speakers[0]) return;
         Play(cue,position,direction.magnitude,now,glass ? glassBreak : sliced ? sliceBreak : null);
-        if (cue != Cue.Shatter || now < nextBurst || !ColiseumMap.Selected) return;
-        nextBurst = now + .12;
+        if (cue != Cue.Shatter || now < (glass ? nextGlassBurst : nextBurst) || !ColiseumMap.Selected) return;
+        if (glass) nextGlassBurst = now + .06;
+        else nextBurst = now + .12;
         var burst = shardBursts[nextEmitter];
         shardEndTimes[nextEmitter] = Time.time+.75f;
         nextEmitter = (nextEmitter+1)%shardBursts.Length;
@@ -133,14 +134,15 @@ internal sealed class CityFractureEffects
     private void Play(Cue cue,Vector3 point,float speed,double now, AudioClip replacement = null)
     {
         if (!speakers[0] || !audio) return;
-        int channel = cue == Cue.OrbitRelease ? (int)Cue.Scatter : (int)cue;
+        int channel = replacement && replacement == glassBreak ? 4 : cue == Cue.OrbitRelease ? (int)Cue.Scatter : (int)cue;
         if (now < nextSound[channel]) return;
         AudioClip clip = replacement ? replacement : cue == Cue.Shatter ? audio.structureShatter :
             cue == Cue.Impact ? audio.debrisImpact :
             cue == Cue.OrbitRelease && audio.gravityWellRelease ? audio.gravityWellRelease : audio.debrisScatter;
         if (!clip) return;
         // Reserve one voice per cue so a burst of rubble cannot mask the first heavy hit.
-        int voice = speakers[channel].isPlaying ? 3 : channel;
+        int voice = channel != 4 && speakers[channel].isPlaying ? 3 : channel;
+        if (channel == 4) speakers[voice].Stop();
         AudioSource source = speakers[voice];
         if (source.isPlaying) return;
         nextSound[channel] = now + 0.16;

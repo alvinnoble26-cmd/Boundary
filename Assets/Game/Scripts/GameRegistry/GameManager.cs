@@ -658,7 +658,6 @@ private IEnumerator WaitForBothLoadedPlayers()
     int requiredPlayers = RequiredPlayerObjects;
     Debug.Log("[GameManager] Round paused until " + requiredPlayers + " player object(s) are loaded.");
 
-    float cpuDeadline = Time.realtimeSinceStartup + 25f;
     double readyDeadline = Time.realtimeSinceStartupAsDouble + ColiseumMatchSearch.TimeoutSeconds;
     while (SceneManager.GetActiveScene().name == gameSceneName)
     {
@@ -702,19 +701,6 @@ private IEnumerator WaitForBothLoadedPlayers()
             yield break;
         }
 
-        if (IsCpuPractice && Time.realtimeSinceStartup > cpuDeadline)
-        {
-            Time.timeScale = 1f;
-            roundStartGateRoutine = null;
-            if (IsStarTutorial)
-            {
-                Debug.LogWarning("[GameManager] Tutorial fighters did not spawn. Returning to Menu.");
-                yield return DisconnectRoutine();
-            }
-            else
-                EndGameLoss("CPU practice could not start. Please try again.");
-            yield break;
-        }
         yield return new WaitForSecondsRealtime(0.1f);
     }
 
@@ -969,7 +955,35 @@ private bool IsConnectedToServer()
         {
             Debug.LogError("[GameManager] Practice scene failed to load. " + exception.Message);
         }
-        if (sceneLoad == null) RestoreMenuAfterPracticeStartupFailure(stopHost: true);
+        if (sceneLoad == null)
+        {
+            RestoreMenuAfterPracticeStartupFailure(stopHost: true);
+            yield break;
+        }
+        if (!cpu) yield break;
+
+        // Keep an independent recovery path even if a sceneLoaded callback or
+        // the spawn coroutine fails while the simulation clock is paused.
+        yield return sceneLoad;
+        double deadline = Time.realtimeSinceStartupAsDouble + 25;
+        while (IsCpuPractice && SceneManager.GetActiveScene().name == gameSceneName &&
+               (State == GameState.Loading || (State == GameState.Playing && !isBusy)))
+        {
+            var director = BoundaryMatchController.Instance;
+            if (director && director.isSpawned && Time.timeScale > 0f && hasLoadedGameScene &&
+                roundStartGateRoutine == null && FindFirstObjectByType<GameExitButton>())
+                yield break;
+            if (Time.realtimeSinceStartupAsDouble >= deadline)
+            {
+                Debug.LogWarning("[GameManager] CPU arena startup incomplete. Returning to Menu.");
+                if (roundStartGateRoutine != null) StopCoroutine(roundStartGateRoutine);
+                roundStartGateRoutine = null;
+                Time.timeScale = 1f;
+                yield return DisconnectRoutine();
+                yield break;
+            }
+            yield return new WaitForSecondsRealtime(.25f);
+        }
     }
 
     private void RestoreMenuAfterPracticeStartupFailure(bool stopHost = false)

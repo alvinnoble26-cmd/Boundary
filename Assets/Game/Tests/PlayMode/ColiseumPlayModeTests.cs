@@ -73,7 +73,8 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator TouchFieldReactivations() => Run("TouchFieldReactivations");
     [UnityTest] public IEnumerator PhoneFieldFrameTimes() => Run("PhoneFieldFrameTimes");
     [UnityTest] public IEnumerator PlayerClimbsOntoLowRoofLip() => Run("PlayerClimbsOntoLowRoofLip");
-    [UnityTest] public IEnumerator TouchFiresBlasterOnPress() => Run("TouchFiresBlasterOnPress");
+    [UnityTest] public IEnumerator TouchFiresBlasterOnRelease() => Run("TouchFiresBlasterOnRelease");
+    [UnityTest] public IEnumerator PhonePracticeColdStart() => Run("PhonePracticeColdStart");
     [UnityTest] public IEnumerator PhoneTouchAndSafeAreas() => Run("PhoneTouchAndSafeAreas");
     [UnityTest, Timeout(360000)] public IEnumerator MobileBrawlerRound() => Run("MobileBrawlerRound");
     [UnityTest, Timeout(360000)] public IEnumerator MobileZonerRound() => Run("MobileZonerRound");

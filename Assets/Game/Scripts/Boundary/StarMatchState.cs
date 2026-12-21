@@ -23,38 +23,20 @@ public struct StarMatchState : IPackedAuto
     public const float PickupRadius = 9.375f;
     internal const float PickupCooldown = 1f;
     public const float ChargeSeconds = 1.15f;
-    private const float TapSpeed = 35f;
-    private const float FullChargeSpeed = TapSpeed * 1.15f;
-    public static float ChargedSpeed(float duration)
-    {
-        float charge = Mathf.Clamp01(duration/ChargeSeconds);
-        float power = charge*(charge+2f)/3f;
-        return Mathf.Lerp(TapSpeed,FullChargeSpeed,power);
-    }
+    public const float BlasterSpeed = 30f;
+    // Retain the existing entry points for older charge requests and playback.
+    public static float ChargedSpeed(float duration) => BlasterSpeed;
 
-    internal static Vector3 InheritedMotion(Vector3 motion, float speed)
-    {
-        float chargePower = Mathf.InverseLerp(TapSpeed, FullChargeSpeed, speed);
-        float carrierCap = Mathf.Lerp(42f, 46.53816f, chargePower);
-        return Vector3.ClampMagnitude(motion, carrierCap) * .2f;
-    }
+    internal static Vector3 InheritedMotion(Vector3 motion) =>
+        Vector3.ClampMagnitude(motion, 42f) * .2f;
 
-    private const float HorizontalLaunch = 1f;
-    private const float VerticalLaunch = 15f / TapSpeed;
-    internal static Vector3 BlasterImpulse(Vector3 aim,float speed) =>
-        Vector3.Scale(aim.normalized,new Vector3(HorizontalLaunch,VerticalLaunch,HorizontalLaunch))*speed;
+    internal static Vector3 BlasterImpulse(Vector3 aim, float speed) => aim.normalized * speed;
 
-    internal static bool TryBlasterAim(Vector3 delta,float speed,out Vector3 aim,out float flight,bool highArc=false)
-    {
-        Vector3 scaled = new Vector3(delta.x/HorizontalLaunch,delta.y/VerticalLaunch,delta.z/HorizontalLaunch);
-        return TryAim(scaled,BallGravity/VerticalLaunch,speed,out aim,out flight,highArc);
-    }
+    internal static bool TryBlasterAim(Vector3 delta, float speed, out Vector3 aim, out float flight, bool highArc = false) =>
+        TryAim(delta, BallGravity, speed, out aim, out flight, highArc);
 
-    public static Vector3 BowVelocity(Vector3 aim, float seconds, Vector3 carrierVelocity)
-    {
-        float speed = ChargedSpeed(seconds);
-        return BlasterImpulse(aim,speed) + InheritedMotion(carrierVelocity, speed);
-    }
+    public static Vector3 BowVelocity(Vector3 aim, float seconds, Vector3 carrierVelocity) =>
+        BlasterImpulse(aim, BlasterSpeed) + InheritedMotion(carrierVelocity);
 
     public static bool TryAim(Vector3 delta, Vector3 gravity, out Vector3 aim, out float flight, bool highArc = false) =>
         TryAim(delta, gravity, ThrowSpeed, out aim, out flight, highArc);

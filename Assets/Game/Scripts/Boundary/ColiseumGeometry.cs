@@ -156,7 +156,7 @@ public sealed class ColiseumGeometry : IDisposable
 
     private readonly Dictionary<string, ModularCityTile> tilePrefabs = new();
 
-    internal GameObject Tile(string name)
+    internal GameObject Tile(string name, bool direct = false)
     {
         if (!tilePrefabs.TryGetValue(name, out var prefab))
         {
@@ -169,13 +169,16 @@ public sealed class ColiseumGeometry : IDisposable
             var renderer = instance.GetComponent<MeshRenderer>();
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             if (name == "AtriumGlass") renderer.sharedMaterial = Material(ColiseumFinish.Glass);
-            batchTiles.Add(renderer);
+            if (!direct) batchTiles.Add(renderer);
         }
         return instance;
     }
 
     public void Box(Vector3 center, Vector3 size, Quaternion rotation, ColiseumFinish finish, bool solid = false) =>
         BuildBox(center,size,rotation,finish,solid,null);
+
+    internal void FinishedPanel(Vector3 center, Vector3 size, Quaternion rotation, ColiseumFinish finish) =>
+        BuildBox(center, size, rotation, finish, true, null, useFinishMaterial: true);
 
     internal void RampBox(Vector3 center, Vector3 size, Quaternion rotation) =>
         BuildBox(center, size, rotation, ColiseumFinish.Obsidian, true, null, useFinishMaterial: true);
@@ -201,7 +204,7 @@ public sealed class ColiseumGeometry : IDisposable
                         part.y > Mathf.Max(part.x, part.z) * 2 ? "Pillar" :
                         part.y > Mathf.Min(part.x, part.z) ? "WallPanel" :
                         Mathf.Max(part.x, part.z) > Mathf.Min(part.x, part.z) * 3 ? "TrimLedge" : "FloorSlab";
-                    var cell = Tile(tileName ?? model);
+                    var cell = Tile(tileName ?? model, useFinishMaterial);
                     cell.name = "Solid " + finish;
                     cell.layer = GroundLayer;
                     cell.tag = "Wall";
@@ -272,7 +275,7 @@ public sealed class ColiseumGeometry : IDisposable
     // Color32 values are sRGB swatches from Docs/Reference/ConcentricMap_Ref.jpeg.
     private static readonly Color32[] Palette =
     {
-        new(15, 20, 41, 255), new(41, 45, 72, 255), new(8, 7, 25, 255), new(37, 83, 154, 255),
+        new(15, 20, 41, 255), new(41, 45, 72, 255), new(8, 7, 25, 255), new(140, 155, 165, 255),
         new(44, 178, 215, 255), new(253, 137, 76, 255), new(252, 224, 200, 255), new(56, 71, 92, 255),
         new(247, 60, 247, 255), new(85, 19, 108, 255)
     };
@@ -383,7 +386,10 @@ public sealed class ColiseumGeometry : IDisposable
             Vector3 a=Point(); Vector4 u=Uv();
             Vector3 b=Point(); Vector4 v=Uv();
             Vector3 c=Point(); Vector4 w=Uv();
-            if (Visuals) originals[batch].Omit(triangle,a,b,c);
+            // The bake owns collision. Removing a duplicate decorative face must
+            // never stop the map, spawn markers and HUD from being installed.
+            if (Visuals && originals.TryGetValue(batch, out var source))
+                source.Omit(triangle,a,b,c);
             var key=(Vector3Int.FloorToInt((a+b+c)/30f),(ColiseumFinish)Mathf.RoundToInt(u.w));
             Buffer(stationDetail.Contains((a,b,c)) ? stationFaces : fractureFaces,key,true).AddTriangle(a,b,c,u,v,w);
         }
@@ -569,10 +575,14 @@ public sealed class ColiseumGeometry : IDisposable
         private HashSet<int> omitted;
         internal void Omit(int triangle,Vector3 a,Vector3 b,Vector3 c)
         {
-            int at=triangle*3;
-            if(at<0 || at+2>=indices.Count || points[indices[at]]!=a ||
-                points[indices[at+1]]!=b || points[indices[at+2]]!=c)
-                throw new InvalidDataException("Coliseum structure bake no longer matches the source mesh.");
+            // ARM and desktop trigonometry can differ by a few float ULPs at
+            // city scale. Keep the original decoration if the face really changed.
+            const float toleranceSquared = 0.001f * 0.001f;
+            if ((uint)triangle >= (uint)(indices.Count / 3)) return;
+            int at = triangle * 3;
+            if ((points[indices[at]] - a).sqrMagnitude > toleranceSquared ||
+                (points[indices[at+1]] - b).sqrMagnitude > toleranceSquared ||
+                (points[indices[at+2]] - c).sqrMagnitude > toleranceSquared) return;
             (omitted ??= new HashSet<int>()).Add(triangle);
         }
 

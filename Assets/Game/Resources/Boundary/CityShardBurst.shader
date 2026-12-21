@@ -24,7 +24,7 @@ Shader "Boundary/City Shard Burst"
                 o.alpha = saturate(1-t/.75);
                 return o;
             }
-            half4 Frag(Output i):SV_Target { return half4(lerp(half3(.84,.75,.60), half3(.20,.58,.95), _GlassShards),i.alpha); }
+            half4 Frag(Output i):SV_Target { return half4(lerp(half3(.84,.75,.60), half3(.78,.92,1.0), _GlassShards),i.alpha); }
             ENDHLSL
         }
     }

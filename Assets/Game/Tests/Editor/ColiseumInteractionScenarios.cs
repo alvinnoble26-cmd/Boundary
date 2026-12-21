@@ -395,6 +395,9 @@ public static partial class ColiseumPlayScenarios
             floor.transform.localScale=new Vector3(12,0.4f,12);
             Physics.SyncTransforms();
             city.RegisterPanel(0,floor.GetComponent<BoxCollider>(),floor.GetComponent<Renderer>());
+            var upper = Object.Instantiate(floor, center + Vector3.up * 17, Quaternion.identity);
+            upper.transform.SetParent(floor.transform, true);
+            city.RegisterPanel(0, upper.GetComponent<BoxCollider>(), upper.GetComponent<Renderer>());
             Place(enemy,center+Vector3.up*9.23f);
             float hp=foe.CurrentHealth;
             yield return null;
@@ -410,6 +413,7 @@ public static partial class ColiseumPlayScenarios
             yield return Until(()=>!hum,"The targeting hum persisted after the strike",1);
             Assert.Less(foe.CurrentHealth,hp,"Column must damage through the solid floor");
             Assert.IsFalse(floor.GetComponent<Collider>().enabled,"Jet failed to punch through overhead floor");
+            Assert.IsFalse(upper.GetComponent<Collider>().enabled, "Jet stopped at the first storey");
             var match=BoundaryMatchController.Instance;
             var chunks=(SyncDictionary<int,CityChunkState>)typeof(BoundaryMatchController).GetField("CityChunks",PrivateInstance).GetValue(match);
             Assert.IsTrue(chunks.Values.Any(c=>c.origin.y>center.y+7 && c.velocity.y<0));
@@ -805,6 +809,15 @@ public static partial class ColiseumPlayScenarios
             Assert.Greater(match.ServerFracture(CityImpactKind.Slam, slab.transform.position + Vector3.up * box.bounds.extents.y, Vector3.down, 120, source, 0), 0);
             Assert.IsFalse(box.enabled);
             Assert.AreEqual(before, pieces.Count, "Broken floor glass cannot leave a pooled platform");
+            var sound = Resources.Load<AudioClip>("Boundary/GlassBreak");
+            Assert.IsTrue(sound && city.GetComponentsInChildren<AudioSource>().Any(a => a.clip == sound && a.isPlaying));
+            var props = new MaterialPropertyBlock();
+            Assert.IsTrue(city.GetComponentsInChildren<MeshRenderer>().Any(r =>
+            {
+                if (r.name != "City shard burst" || !r.enabled) return false;
+                r.GetPropertyBlock(props);
+                return props.GetFloat("_GlassShards") == 1f;
+            }), "Glass should emit visible shards");
             for (int i = 0; i < 2; i++)
                 pieces[i] = new CityChunkState { origin = origin + Vector3.forward * 8f + Vector3.right * i * 12f,
                     rotation = Quaternion.identity, size = Vector3.one, startedAt = match.NetworkTime, seed = i };

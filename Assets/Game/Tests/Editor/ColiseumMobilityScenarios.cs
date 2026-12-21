@@ -258,21 +258,18 @@ public static partial class ColiseumPlayScenarios
         yield return StartHost();
         foreach (bool inner in new[] { true, false })
         {
-            int flights = ColiseumSkybridge.Flights(inner);
-            Vector3 start = ColiseumSkybridge.StairPoint(inner, flights - 1, true);
-            Place(rider, start);
-            for (int flight = flights - 1; flight >= 0; flight--)
-            {
-                Vector3 low = ColiseumSkybridge.StairPoint(inner, flight, true);
-                Vector3 high = ColiseumSkybridge.StairPoint(inner, flight, false);
-                yield return WalkStair(low, "Cross turning landing");
-                yield return WalkStair(ColiseumSkybridge.InclineLip(inner, flight, true), "Enter the ramp");
-                yield return WalkStair(ColiseumSkybridge.InclineLip(inner, flight, false),
-                    "Climb " + (inner ? "inner" : "outer") + " flight " + flight);
-                yield return WalkStair(high, "Clear the top landing");
-            }
+            Vector3 low = ColiseumSkybridge.LiftStop(inner, false);
+            Vector3 high = ColiseumSkybridge.LiftStop(inner, true);
+            var car = GameObject.Find(inner ? "Inner skybridge lift" : "Outer skybridge lift");
+            Assert.IsNotNull(car);
+            var deck = GameObject.Find("Solid Amber").GetComponent<MeshRenderer>();
+            Assert.IsTrue(deck.enabled && !deck.forceRenderingOff && deck.sharedMaterial.renderQueue < 3000);
+            Place(rider, ColiseumSkybridge.Lobby(inner));
+            yield return Until(() => car.transform.position.y <= low.y - .24f, "Lift never docked", 25);
+            Place(rider, low);
+            yield return Until(() => Feet.y >= high.y - .15f, "Lift failed to carry player", 13);
+            yield return WalkStair(inner ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate, "Exit lift");
         }
-        yield return WalkStair(ColiseumSkybridge.OuterGate, "Step from outer stair to orange bridge");
         yield return WalkTo(() => ColiseumSkybridge.InnerGate, 0.75f, 35f, "Sprint across the high orange skybridge");
         Assert.That(Feet.y, Is.EqualTo(ColiseumSkybridge.InnerGate.y).Within(0.32f), "Reached the opposite upper landing");
         AssertEyeClear();

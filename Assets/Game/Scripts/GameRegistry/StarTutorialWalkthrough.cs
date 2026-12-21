@@ -191,9 +191,15 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
             {
                 target = baseKit;
                 showNext = true;
-                message = "You always have Dash (burst forward), Grapple (aim and release to pull yourself or the Star Ball), and Slice (close-range slash; hold to charge a crescent).";
+                message = "You always have Dash (burst forward), Grapple (aim and press to pull yourself or the Star Ball), and Slice (close-range slash; hold to charge a crescent).";
             }
             else if (loadoutStep == 1)
+            {
+                target = baseKit;
+                showNext = true;
+                message = "Press Dash, Grapple or Echo to activate. You can also slide from Move onto Dash or Grapple. Release to use Slice, Fire or other tactics. Release Gravity Well to place it, then press again to launch.";
+            }
+            else if (loadoutStep == 2)
             {
                 target = loadout;
                 choosingTactics = true;
@@ -208,9 +214,9 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         }
         else if (start && start.gameObject.activeInHierarchy)
         {
-            var button = loadoutStep >= 2 ? openMultiplayer : openAbilities;
+            var button = loadoutStep >= 3 ? openMultiplayer : openAbilities;
             if (button) target = (RectTransform)button.transform;
-            message = loadoutStep >= 2
+            message = loadoutStep >= 3
                 ? "Open Servers, then Practice, to launch the guided round."
                 : "Star Ball is a two-player match. Get the ball into the Dyson Sphere twice to win. Open Abilities to learn your controls and loadout.";
         }

@@ -73,6 +73,7 @@ public static class CityFractureRules
         switch(kind)
         {
             case CityImpactKind.Bullseye: return 2;
+            case CityImpactKind.Jet: return 64;
             case CityImpactKind.Hollow: return 144;
             case CityImpactKind.Slice: return 48;
             case CityImpactKind.Charge: return 44;

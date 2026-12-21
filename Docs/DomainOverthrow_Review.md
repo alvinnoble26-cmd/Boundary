@@ -63,7 +63,7 @@ The Coliseum Star Match payload includes the containment state and the start tim
 
 White Dwarf Collapse has been retired. Charge is still available. Ability ID 23 stays reserved, and the server rejects new Collapse casts. The client filters the retired ID out of active loadouts without rewriting saved selections.
 
-On mobile, slide a finger from Move onto Dash or Grapple and lift it over the target to cast. Moving away before release cancels the selection. The round HUD places the circular Grab / Throw control above tactical slot one. Dash, Grapple and Slice use circular touch targets, and the default gameplay controls are larger.
+On mobile, Dash and Grapple cast on press or on entering their circle from Move. Holding inside the circle and lifting do not repeat the cast. The round HUD places the circular Grab / Throw control above tactical slot one. Dash, Grapple and Slice use circular touch targets, and the default gameplay controls are larger.
 
 
 Wormhole travels along the crosshair with its existing 50-unit range. Solid geometry limits travel of the entire fighter, including during wind-up. Holding Wormhole no longer creates an anchor.
@@ -108,11 +108,17 @@ updated server for the full timing. An older Star Match server can reset the
 point before the absorption finishes.
 
 
+### Skybridge lifts and structural damage
+
+The starting span uses opaque alloy panels. Both ends have open ground-floor lobbies, breakable glass and alloy towers, and eight-unit lifts. The moving cars remain operational after wall breaches. Each lift waits 2.5 seconds at each stop and follows synchronized match time. Clients and the dedicated server must use the same layout because panel IDs follow build order.
+
+Accretion Jet breaches multiple storeys within its column. Hollow Purple carves along its beam. Both eject physical debris 45% faster and continue removing panels when the debris pool fills. Glass uses a separate shatter voice and bright falling shards.
+
 ### Solar blaster
 
 The existing possession and charge state drives the blaster on both clients. A catch seats the actual star in the open receiver. The accepted fire event discharges the chamber, lights the barrel and moves the same visual star through the muzzle into its server-owned flight. One rigid block arm holds the blaster. The second taps the side switch on discharge. Both use the equipped skin. Beard uses steel armor, Turtle has overlapping jade plates, Sun Ducker has swept ember fins, and Stripes has violet and white ceramic bands. Every receiver uses warm solar light.
 
-Players can grab an unobstructed star within 9.375 units. Loose and fired stars accelerate downward at 10 units per second squared. A level tap launches the star at 35 units per second. A straight upward tap launches it at 15 units per second. Full charge scales the tap launch velocity by 1.15 at every aim angle. The shot then inherits 20% of the capped carrier velocity. The owner sees and hears the discharge on press while the server validates possession. Damage dislodges a held star at 10 units per second along the incoming hit direction. Horizontal momentum carries through open air until a collision or arena recovery. The first playable floor bounce and the shooter's 120 ms re-catch lock use the existing possession rules. The CPU plans against the same gravity, charge curve and range. Competitive matches end after two Dyson goals. In Playground, each goal respawns the objectives and practice continues.
+Players can grab an unobstructed star within 9.375 units. Loose and fired stars accelerate downward at 10 units per second squared. Hold Fire and drag to aim, then release to launch along the crosshair at 30 units per second at every angle and hold duration. The shot adds 20% of carrier velocity capped at 42 before scaling. The owner predicts the discharge on release while the server validates possession. Damage dislodges a held star at 10 units per second along the incoming hit direction. Horizontal momentum carries through open air until a collision or arena recovery. The first playable floor bounce and the shooter's 120 ms re-catch lock use the existing possession rules. The CPU plans against the same gravity, fixed speed and range. Competitive matches end after two Dyson goals. In Playground, each goal respawns the objectives and practice continues.
 
 When the CPU cannot find a clear direct shot, it can fire and immediately use the permanent Slice to volley the loose ball toward the sphere. It checks the path for cover and uses the same server possession, range, cooldown and collision rules as the player.
 

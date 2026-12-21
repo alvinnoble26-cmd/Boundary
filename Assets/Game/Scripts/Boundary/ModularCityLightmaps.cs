@@ -20,13 +20,10 @@ public sealed class ModularCityLightmaps : ScriptableObject
     public void Apply(Transform root)
     {
         var modules = root.GetComponentsInChildren<ModularCityTile>(true);
-        if (modules.Length != tiles.Length) return;
-        for (int i = 0; i < modules.Length; i++)
-        {
-            var pose = root.worldToLocalMatrix * modules[i].transform.localToWorldMatrix;
-            if (pose != tiles[i].localPose || modules[i].GetComponent<MeshFilter>().sharedMesh != tiles[i].mesh)
-                return;
-        }
+        // A changed building must not discard the atlas for the rest of the city.
+        var baked = new Dictionary<(Mesh, Matrix4x4), Tile>(tiles.Length);
+        foreach (var tile in tiles) baked[(tile.mesh, tile.localPose)] = tile;
+        var inverse = root.worldToLocalMatrix;
 
         var maps = new List<LightmapData>(LightmapSettings.lightmaps);
         if (maps.Count == 0) LightmapSettings.lightmapsMode = LightmapsMode.NonDirectional;
@@ -44,9 +41,12 @@ public sealed class ModularCityLightmaps : ScriptableObject
         LightmapSettings.lightmaps = maps.ToArray();
         for (int i = 0; i < modules.Length; i++)
         {
+            var mesh = modules[i].GetComponent<MeshFilter>().sharedMesh;
+            var pose = inverse * modules[i].transform.localToWorldMatrix;
+            if (!baked.TryGetValue((mesh, pose), out var tile)) continue;
             var renderer = modules[i].GetComponent<MeshRenderer>();
-            renderer.lightmapIndex = indices[tiles[i].map];
-            renderer.lightmapScaleOffset = tiles[i].atlas;
+            renderer.lightmapIndex = indices[tile.map];
+            renderer.lightmapScaleOffset = tile.atlas;
         }
     }
 }

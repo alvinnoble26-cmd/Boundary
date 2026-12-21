@@ -295,7 +295,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                 {
                     nextStarShotAt = Time.time + .2f;
                     Vector3 origin = position + Vector3.up * .5f;
-                    float speed = CpuThrowSpeed(match);
+                    float speed = CpuThrowSpeed;
                     Vector3 intercept = goal;
                     for (int lead = 0; lead < 3; lead++)
                     {
@@ -316,8 +316,6 @@ public sealed class BoundaryCpuController : MonoBehaviour
                         abilities.CpuVolleySlice(swing);
                         watchShotUntil = Time.time + flight + .15f;
                     }
-                    else if (!clear && stars.chargeStarted <= 0)
-                        match.StartStarCharge(state);
 #endif
                 }
                 if (stars.active)
@@ -670,8 +668,8 @@ public sealed class BoundaryCpuController : MonoBehaviour
         if (flat.sqrMagnitude < 16f || flat.sqrMagnitude > 205f * 205f) return false;
         var toward = flat.normalized;
         var gravity = StarMatchState.BallGravity;
-        float speed = CpuThrowSpeed(match);
-        var inherited = StarMatchState.InheritedMotion(movement.WorldVelocity, speed);
+        float speed = CpuThrowSpeed;
+        var inherited = StarMatchState.InheritedMotion(movement.WorldVelocity);
         float contact = CityCombatKit.ClashWindow;
         Vector3 launch = default, strike = default, velocity = default;
         float low = -0.45f, high = 1.55f;
@@ -709,8 +707,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
     }
 
 #endif
-    private static float CpuThrowSpeed(BoundaryMatchController match) => match.Stars.chargeStarted > 0
-        ? StarMatchState.ChargedSpeed((float)(match.NetworkTime-match.Stars.chargeStarted)) : StarMatchState.ChargedSpeed(StarMatchState.ChargeSeconds*.5f);
+    private const float CpuThrowSpeed = StarMatchState.BlasterSpeed;
 
     private bool TryClearStarThrow(Vector3 origin, Vector3 goal, out Vector3 aim, out float flight)
     {
@@ -721,9 +718,9 @@ public sealed class BoundaryCpuController : MonoBehaviour
     private bool TryStarArc(Vector3 origin, Vector3 goal, bool high, out Vector3 aim, out float flight)
     {
         var match = BoundaryMatchController.Instance;
-        float speed = CpuThrowSpeed(match);
+        float speed = CpuThrowSpeed;
         if (!StarMatchState.TryBlasterAim(goal-origin,speed,out aim,out flight,high)) return false;
-        Vector3 motion = StarMatchState.InheritedMotion(movement.WorldVelocity, speed);
+        Vector3 motion = StarMatchState.InheritedMotion(movement.WorldVelocity);
         // Solve in the carrier frame, then check the resulting arc in the arena frame.
         for (int i = 0; i < 4 && motion.sqrMagnitude > .01f; i++)
         {

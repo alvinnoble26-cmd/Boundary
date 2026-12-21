@@ -120,7 +120,10 @@ public sealed partial class BoundaryHUD
     private void UpdateOverthrowHeader()
     {
         if (!objectiveCamera || !objectiveCamera.isActiveAndEnabled)
-            objectiveCamera = localState.GetComponentInChildren<Cam>(true)?.GameplayCamera;
+        {
+            starCamera = localState.GetComponentInChildren<Cam>(true);
+            objectiveCamera = starCamera?.GameplayCamera;
+        }
         if (!starKit) starKit = localState.GetComponent<PlayerAbilities>();
         if (!actionLabel)
         {
@@ -132,7 +135,10 @@ public sealed partial class BoundaryHUD
             Stretch(actionLabel.rectTransform);
             actionLabel.raycastTarget = false;
             if (!canvas.GetComponent<GraphicRaycaster>()) canvas.gameObject.AddComponent<GraphicRaycaster>();
-            face.gameObject.AddComponent<StarActionTouch>().press = StarAction;
+            starTouch = face.gameObject.AddComponent<StarActionTouch>();
+            starTouch.press = PressStar;
+            starTouch.release = ReleaseStar;
+            starTouch.drag = DragStar;
         }
         PositionStarButton();
         var stars = match.Stars;
@@ -140,12 +146,19 @@ public sealed partial class BoundaryHUD
         if (carry != heldPose)
         {
             if (!carry) grabReadyAt = match.NetworkTime + StarMatchState.PickupCooldown;
+            keyboardFire = false;
+            starTouch.Cancel();
             heldPose = carry;
             starKit?.SetStarPose(carry);
         }
         var keyboard = Keyboard.current;
         if (!starKit.VoidShotActive && keyboard != null && keyboard.tKey.wasPressedThisFrame)
-            StarAction();
+            keyboardFire = PressStar();
+        if (keyboardFire && keyboard != null && keyboard.tKey.wasReleasedThisFrame)
+        {
+            keyboardFire = false;
+            ReleaseStar();
+        }
         string action = carry ? "Fire" : "Grab";
         if(actionLabel.text!=action) actionLabel.text=action;
         if (stars.bubble) grabReadyAt = 0;
@@ -251,13 +264,13 @@ public sealed partial class BoundaryHUD
         {
             case BoundaryMatchController.StarLesson.Grapple:
                 heading = "05 / 08   •   GRAPPLE";
-                message = "Aim directly at the Star Ball. Hold Grapple to see the target outline, then release to pull it toward you.";
+                message = "Aim at the Star Ball, then press Grapple or slide onto it from Move to pull the ball toward you.";
                 target = TutorialBaseTarget(AbilityId.Grapple);
                 break;
             case BoundaryMatchController.StarLesson.ChargeThrow:
                 heading = "06 / 08   •   GRAB AND THROW";
                 message = carry
-                    ? "Aim with the crosshair and tap Fire to launch the star."
+                    ? "Hold Fire and drag to aim. Release to launch the star."
                     : "Get within 7.5 units of the loose Star Ball. When Grab lights up, tap it.";
                 break;
             case BoundaryMatchController.StarLesson.Fumble:
@@ -270,7 +283,7 @@ public sealed partial class BoundaryHUD
             case BoundaryMatchController.StarLesson.Score:
                 heading = "08 / 08   •   IGNITE THE DYSON";
                 message = carry
-                    ? "Aim at the Dyson Sphere, then tap Fire. One ignition completes the tutorial. The first to two wins a full match."
+                    ? "Aim at the Dyson Sphere, then release Fire. One ignition completes the tutorial. The first to two wins a full match."
                     : "Recover the loose Star Ball with Grab. Then aim at the Dyson Sphere and throw it in.";
                 break;
             default:
@@ -421,31 +434,57 @@ public sealed partial class BoundaryHUD
         }
     }
 
-    private void StarAction()
+    private Cam starCamera;
+    private StarActionTouch starTouch;
+    private bool keyboardFire;
+
+    private bool PressStar()
     {
-        if (!objectiveCamera || !starKit || starKit.VoidShotActive || !localState || localState.Respawning) return;
-        starKit.StarButton(match.CarryingStar(localState),objectiveCamera.transform.forward, false);
+        if (!starCamera || !starKit || starKit.VoidShotActive || !localState || localState.Respawning) return false;
+        if (match.CarryingStar(localState)) return true;
+        starKit.StarButton(false, starCamera.CrosshairRay().direction, false);
+        return false;
+    }
+
+    private void DragStar(Vector2 delta)
+    {
+        if (starCamera && starCamera.swipe) starCamera.swipe.SubmitLookDelta(delta);
+    }
+
+    private void ReleaseStar()
+    {
+        if (starCamera && starKit && !starKit.VoidShotActive && localState && !localState.Respawning &&
+            match && match.CarryingStar(localState))
+            starKit.StarButton(true, starCamera.CrosshairRay().direction, false);
     }
 }
 
-public sealed class StarActionTouch : MonoBehaviour, IPointerDownHandler, IPointerUpHandler
+public sealed class StarActionTouch : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IDragHandler
 {
-    internal System.Action press;
+    internal System.Func<bool> press;
+    internal System.Action release;
+    internal System.Action<Vector2> drag;
     private int? finger;
 
     public void OnPointerDown(PointerEventData e)
     {
-        if (finger.HasValue) return;
-        finger = e.pointerId;
-        press?.Invoke();
+        if (!finger.HasValue && press()) finger = e.pointerId;
+    }
+
+    public void OnDrag(PointerEventData e)
+    {
+        if (finger == e.pointerId) drag(e.delta);
     }
 
     public void OnPointerUp(PointerEventData e)
     {
-        if (finger == e.pointerId) finger = null;
+        if (finger != e.pointerId) return;
+        Cancel();
+        release();
     }
 
-    private void OnDisable() => finger = null;
+    internal void Cancel() => finger = null;
+    private void OnDisable() => Cancel();
 }
 
 public sealed class StarObjectiveGlyph : MaskableGraphic

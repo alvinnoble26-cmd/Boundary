@@ -31,6 +31,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         internal Bounds localBounds;
         internal int palette;
         internal bool glassFloor;
+        internal bool IsGlass => palette == (int)ColiseumFinish.Glass || box.name == "Atrium glass cell" || box.name == "Solid Glass";
         internal Vector3[] vertices;
         internal int[] triangles;
         internal List<Vector4> faceUV;
@@ -529,7 +530,7 @@ public sealed class CityFractureWorld : MonoBehaviour
     {
         if ((uint)impact.ModuleID >= panels.Count) return;
         effects?.Burst(impact.ImpactPoint, impact.ForceVector, now,
-            CityFractureEffects.Cue.Shatter, impact.BurstRotation, glass: panels[impact.ModuleID].glassFloor || panels[impact.ModuleID].box.name == "Atrium glass cell");
+            CityFractureEffects.Cue.Shatter, impact.BurstRotation, glass: panels[impact.ModuleID].IsGlass);
     }
 #endif
 
@@ -577,7 +578,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         if (flash && state.broken && p.glassFloor) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),
             state.impulse, now, CityFractureEffects.Cue.Shatter, glass: true);
 #else
-        if (flash && state.broken) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),state.impulse,now,CityFractureEffects.Cue.Shatter, glass: p.glassFloor || p.box.name == "Atrium glass cell");
+        if (flash && state.broken) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),state.impulse,now,CityFractureEffects.Cue.Shatter, glass: p.IsGlass);
 #endif
         if (p.skin==null) return;
         p.skin.enabled=p.visibleAtRest && (!state.broken || flash);
@@ -871,6 +872,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         RaycastHit impact = default;
         bool fieldPulse = kind==CityImpactKind.Attract || kind==CityImpactKind.Repel || kind==CityImpactKind.Dwarf;
         var physics = gameObject.scene.GetPhysicsScene();
+        bool demolition = fallingRubble && (kind == CityImpactKind.Jet || kind == CityImpactKind.Hollow);
         if (fallingRubble && !fieldPulse)
         {
             // Projectile and melee callers may already supply the contact point.
@@ -882,7 +884,13 @@ public sealed class CityFractureWorld : MonoBehaviour
             if (physics.Raycast(origin-rayDirection*margin,rayDirection,out impact,
                 rayLength+2*margin,1<<3,QueryTriggerInteraction.Ignore))
                 struck = impact.collider;
-            if (!struck) return 0;
+            if (demolition)
+            {
+                // Keep the flagship's separate armor and deflection rules.
+                if (struck && Flagship && Flagship.Hit(match, struck, impact.point, force)) return 1;
+                struck = null;
+            }
+            else if (!struck) return 0;
         }
         if (struck != null)
         {
@@ -907,7 +915,14 @@ public sealed class CityFractureWorld : MonoBehaviour
                 float along=Mathf.Clamp(Vector3.Dot(bounds.center-origin,direction),0,travel);
                 Vector3 probe=origin+direction*along;
                 Vector3 sample;
-                if (fallingRubble && fieldPulse)
+                if (demolition && kind == CityImpactKind.Jet)
+                {
+                    along = Mathf.Clamp(bounds.center.y - origin.y, 0f, CityFractureRules.JetColumnHeight);
+                    sample = p.Contact(origin + Vector3.up * along);
+                    if (sample.y < origin.y - .1f || sample.y > origin.y + CityFractureRules.JetColumnHeight ||
+                        !CityFractureRules.IsInsideJetRadius(sample - origin)) continue;
+                }
+                else if (fallingRubble && fieldPulse)
                 {
                     Vector3 delta = p.Contact(origin)-origin;
                     float distance = delta.magnitude;
@@ -933,6 +948,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             Candidate hit=hits[i];
             Panel p=panels[hit.panel];
             float damage=CityFractureRules.Damage(force/Mathf.Max(0.01f,tuning.hullResistance),hit.proximity);
+            if (demolition && hit.proximity >= .18f) damage = Mathf.Max(1f, damage);
             float strain=p.state.strain+damage;
 
             bool keepMoltenRim=kind==CityImpactKind.Hollow && hit.proximity<0.18f;
@@ -946,18 +962,31 @@ public sealed class CityFractureWorld : MonoBehaviour
                 broken++;
                 continue;
             }
+            bool emitChunks = breaks;
             if (breaks && fallingRubble && p.tile)
             {
                 int free = 0;
                 int cap = Mathf.Clamp(tuning.activePlatforms,1,CityFractureRules.ChunkCap);
                 for (int j=0; j<cap; j++) if (!chunks[j].enabled) free++;
-                breaks = free >= p.tile.fragments.Length + reserve;
+                emitChunks = free >= p.tile.fragments.Length + reserve;
             }
-            int slot = breaks ? NextSlot(now, reserve) : -1;
-            breaks &= slot >= 0;
+            int slot = emitChunks ? NextSlot(now, reserve) : -1;
+            // Once the physical debris pool fills, keep carving with visual shards only.
+            breaks &= demolition || slot >= 0;
             match.CityPanels[hit.panel]=new CityPanelState {strain=Mathf.Min(strain,breaks ? 1f : .95f),changedAt=now,broken=breaks,impulse=direction*force};
             if (!breaks) continue;
             broken++;
+            if (slot < 0)
+            {
+#if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
+                match.PublishFractureImpact(new CityFractureEvent
+                {
+                    ModuleID = hit.panel, ImpactPoint = hit.contact, ForceVector = direction * force,
+                    RandomSeed = hit.panel
+                });
+#endif
+                continue;
+            }
             if (force>=28 && kind!=CityImpactKind.Bullseye && (broken>=2 || kind==CityImpactKind.SoulBreak || kind==CityImpactKind.Hollow))
             {
                 float minimum=Mathf.Min(tuning.shortestBlackout,tuning.longestBlackout);
@@ -1008,6 +1037,7 @@ public sealed class CityFractureWorld : MonoBehaviour
                 // Keep hero fragments close enough to become part of the broken structure.
                 float bulk=state.size.x*state.size.y*state.size.z;
                 state.velocity*=Mathf.Lerp(.68f,.23f,Mathf.Clamp01(bulk/7f));
+                if (demolition) state.velocity *= 1.45f;
                 if (kind != CityImpactKind.Attract && !(kind == CityImpactKind.Jet && away.y > 3))
                     state.velocity += Vector3.up * Mathf.Lerp(4,9,hit.proximity);
             }
@@ -1027,7 +1057,9 @@ public sealed class CityFractureWorld : MonoBehaviour
                     state.size = Vector3.Scale(scale,p.tile.spans[piece]);
                     state.origin = t.TransformPoint(p.tile.centers[piece]);
                     Vector3 scatter = (state.origin-hit.contact).normalized;
-                    state.velocity = (eject + scatter*.35f + Vector3.up*.2f) * Mathf.Clamp(force*.23f,2,18);
+                    float speed = Mathf.Clamp(force * .23f, 2, 18);
+                    if (demolition) speed *= 1.45f;
+                    state.velocity = (eject + scatter*.35f + Vector3.up*.2f) * speed;
                     if (j>0 && capture) { state.motion=CityChunkMotion.Stasis; state.fighter=null; state.fighterId=default; }
                     match.CityChunks[pieceSlot] = state;
                 }

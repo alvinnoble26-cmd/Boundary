@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // The upper crossing is a straight pedestrian thoroughfare. Players can approach either
-// end from a public terrace using the alternating ramps or drop to the transit line below.
+// end from a public terrace using the lift towers or drop to the transit line below.
 public static class ColiseumSkybridge
 {
     public static readonly Vector3 InnerGate = new Vector3(-89f, 43.2f, -59.6f);
@@ -23,8 +23,8 @@ public static class ColiseumSkybridge
     {
         Road(g, DeckEnd(true), DeckEnd(false));
         // Crossings land on the promenade at R~209 and the lower tier at R~105.
-        StairTower(g, true);
-        StairTower(g, false);
+        LiftTower(g, true);
+        LiftTower(g, false);
     }
 
     private static void Road(ColiseumGeometry g, Vector3 a, Vector3 b)
@@ -44,7 +44,7 @@ public static class ColiseumSkybridge
         }
         for (int i=0;i<bays;i++)
         {
-            var cell = g.Tile("FloorSlab");
+            var cell = g.Tile("FloorSlab", direct: true);
             cell.name="Solid Amber";
             cell.tag="Wall";
             cell.layer=3;
@@ -54,7 +54,7 @@ public static class ColiseumSkybridge
             var skin=cell.GetComponent<Renderer>();
             if (g.Visuals && skin)
             {
-                skin.sharedMaterial = g.Material(ColiseumFinish.Obsidian);
+                skin.sharedMaterial = g.Material(ColiseumFinish.Metal);
                 for (int layer = 0; layer < channels.Length; layer++)
                 {
                     var inset = new GameObject(channels[layer].name, typeof(MeshFilter), typeof(MeshRenderer));
@@ -114,49 +114,33 @@ public static class ColiseumSkybridge
         }
     }
 
-    private const float BayLength = 22f;
-    private const float BayWidth = 4f;
-    private const float BaySpacing = 4.65f;
-    public static int Flights(bool inner) => inner ? 6 : 3;
-
-    private static readonly Vector3 OuterStairForward =
+    private const float BayWidth = 9f;
+    private static Vector3 Forward(bool inner) => inner ? Vector3.forward :
         Vector3.Cross(OuterGate - InnerGate, Vector3.up).normalized;
-    private static Vector3 StairForward(bool inner) => inner ? Vector3.forward : OuterStairForward;
-    private static Vector3 StairSide(bool inner) => (inner ? -1f : 1f) * Vector3.Cross(Vector3.up, StairForward(inner));
 
-    // Closest-to-gate landing is index zero. Odd flights descend in the other bay.
-    public static Vector3 StairPoint(bool inner, int flight, bool bottom)
+    public static Vector3 LiftStop(bool inner, bool upper)
     {
-        Vector3 top = inner ? InnerGate : OuterGate;
-        Vector3 side = StairSide(inner);
-        // Keep the bottom landing clear of the terrace surface and its inlays.
-        float rise = (top.y - (inner ? -2.88f : 12.12f)) / Flights(inner);
-        bool outbound = flight % 2 == 0;
-        Vector3 start = top + StairForward(inner) * (3.05f + (outbound ? 0 : BayLength))
-            + side * (outbound ? 0 : BaySpacing) - Vector3.up * (flight * rise);
-        return bottom ? start + StairForward(inner) * (outbound ? BayLength : -BayLength) - Vector3.up * rise : start;
+        Vector3 point = (inner ? InnerGate : OuterGate) + Forward(inner) * (inner ? 11f : 13f);
+        if (!upper) point.y = inner ? -2.88f : 12.12f;
+        return point;
     }
 
-    public static Vector3 InclineLip(bool inner, int flight, bool bottom)
-    {
-        Vector3 towardEnd = StairForward(inner) * (flight % 2 == 0 ? 1f : -1f);
-        return StairPoint(inner, flight, bottom) + towardEnd * (bottom ? -LandingHalfDepth : LandingHalfDepth);
-    }
+    public static Vector3 Lobby(bool inner) => LiftStop(inner, false) + Forward(inner) * 7f;
 
     private static void Entrance(ColiseumGeometry g, bool inner, Vector3 landing, Vector3 side)
     {
         Vector3 bridgeEdge = Vector3.Cross(Vector3.up, OuterGate - InnerGate).normalized * (DeckWidth * .5f);
         Vector3 end = DeckEnd(inner);
         Vector3 gate = inner ? InnerGate : OuterGate;
-        Vector3 forwardEdge = StairForward(inner) * LandingHalfDepth;
-        Vector3 sideEdge = side * ((BayWidth + BaySpacing) * .5f);
+        Vector3 forwardEdge = Forward(inner) * LandingHalfDepth;
+        Vector3 sideEdge = side * (BayWidth * .5f);
         var points = new[]
         {
             landing - sideEdge - forwardEdge, landing + sideEdge - forwardEdge,
             landing - sideEdge + forwardEdge, landing + sideEdge + forwardEdge,
             gate - bridgeEdge, gate + bridgeEdge, end - bridgeEdge, end + bridgeEdge
         };
-        // A single convex landing joins the switchback lip and the full-width deck edge.
+        // A single convex landing joins the lift threshold and the full-width deck edge.
         Array.Sort(points, (a, b) => a.x == b.x ? a.z.CompareTo(b.z) : a.x.CompareTo(b.x));
         var hull = new List<Vector3>(points.Length * 2);
         for (int i = 0; i < points.Length; i++) Append(points[i], 0);
@@ -184,35 +168,79 @@ public static class ColiseumSkybridge
         }
     }
 
-    private static void StairTower(ColiseumGeometry g, bool inner)
+    private static void LiftTower(ColiseumGeometry g, bool inner)
     {
-        int flights = Flights(inner);
-        Vector3 side = StairSide(inner);
-        for (int i = 0; i <= flights; i++)
+        Vector3 top = LiftStop(inner, true), bottom = LiftStop(inner, false);
+        Vector3 forward = Forward(inner), side = Vector3.Cross(Vector3.up, forward);
+        Quaternion yaw = Quaternion.LookRotation(forward);
+        float height = top.y - bottom.y;
+        Entrance(g, inner, top - forward * (4f + LandingHalfDepth), side);
+        g.RampBox(Lobby(inner) - Vector3.up * .25f, new Vector3(14, .5f, 6), yaw);
+        // Open portals at both stops, with recessed glass between alloy ribs.
+        int levels = Mathf.CeilToInt(height / 6f);
+        float step = height / levels;
+        for (int sign = -1; sign <= 1; sign += 2)
         {
-            Vector3 start = StairPoint(inner, i, false);
-            Vector3 landing = start + side * (i % 2 == 0 ? BaySpacing * 0.5f : -BaySpacing * 0.5f);
-            if (i == 0)
-                Entrance(g, inner, landing, side);
-            else
-                g.RampBox(landing - Vector3.up * 0.22f,
-                    new Vector3(BayWidth + BaySpacing, 0.44f, LandingHalfDepth * 2f),
-                    Quaternion.LookRotation(StairForward(inner)));
-            if (g.Visuals)
-                g.Box(landing + Vector3.up * 0.018f,
-                    new Vector3(BayWidth + BaySpacing, 0.035f, 0.17f),
-                    Quaternion.LookRotation(StairForward(inner)), ColiseumFinish.Cyan);
-            if (i == flights) break;
-            // Collision and CPU routing meet the flat landing at the same lip.
-            start = InclineLip(inner, i, false);
-            Vector3 end = InclineLip(inner, i, true);
-            Vector3 rampDirection = end - start;
-            Quaternion slope = Quaternion.LookRotation(rampDirection.normalized);
-            Vector3 normal = slope * Vector3.up;
-            g.RampBox((start + end) * 0.5f - normal * 0.45f,
-                new Vector3(BayWidth, 0.9f, rampDirection.magnitude), slope);
-            if (g.Visuals)
-                g.Beam(start + side * 1.89f, end + side * 1.89f, 0.105f, ColiseumFinish.Cyan);
+            Vector3 wing = bottom + side * (sign * 5.5f);
+            g.RampBox(wing - Vector3.up * .25f, new Vector3(3, .5f, 8), yaw);
+            g.RampBox(wing + Vector3.up * (height - .25f), new Vector3(3, .5f, 8), yaw);
+            // Leave the ground storey open across the public promenade.
+            for (int level = 1; level <= levels; level++)
+            {
+                Vector3 center = wing + Vector3.up * ((level + .5f) * step);
+                g.FinishedPanel(center + side * (sign * 1.25f), new Vector3(.4f, step, 11), yaw, ColiseumFinish.Glass);
+                for (int end = -1; end <= 1; end += 2)
+                {
+                    Vector3 rib = center + forward * (end * 5.7f);
+                    g.Box(rib, new Vector3(2, step, 1), yaw, ColiseumFinish.Metal, true);
+                    g.FinishedPanel(rib + forward * (end * .57f), new Vector3(.32f, step * .85f, .14f),
+                        yaw, inner ? ColiseumFinish.Cyan : ColiseumFinish.Amber);
+                }
+                g.FinishedPanel(center + side * (sign * 1.5f) + Vector3.up * (step * .5f),
+                    new Vector3(.65f, .42f, 13), yaw, ColiseumFinish.Slate);
+            }
         }
+        g.FinishedPanel(top + Vector3.up * step, new Vector3(15, .65f, 14), yaw, ColiseumFinish.Metal);
+        var car = g.Visuals ? GameObject.CreatePrimitive(PrimitiveType.Cube) : new GameObject("Lift", typeof(BoxCollider));
+        car.name = inner ? "Inner skybridge lift" : "Outer skybridge lift";
+        car.layer = 3;
+        car.tag = "Wall";
+        car.transform.SetParent(g.Root, false);
+        car.transform.SetLocalPositionAndRotation(bottom - Vector3.up * .25f, yaw);
+        car.transform.localScale = new Vector3(7.98f, .5f, 7.98f);
+        if (g.Visuals) car.GetComponent<Renderer>().sharedMaterial = g.Material(ColiseumFinish.Gold);
+        var body = car.AddComponent<Rigidbody>();
+        body.isKinematic = true;
+        body.interpolation = RigidbodyInterpolation.Interpolate;
+        car.AddComponent<SkybridgeLift>().Configure(body, height);
     }
+}
+
+internal sealed class SkybridgeLift : MonoBehaviour
+{
+    private Rigidbody platform;
+    private Vector3 origin;
+    private float rise;
+
+    internal void Configure(Rigidbody body, float height)
+    {
+        platform = body;
+        origin = body.position;
+        rise = height;
+        platform.position = Position();
+    }
+
+    private Vector3 Position()
+    {
+        var match = BoundaryMatchController.Instance;
+        double clock = match ? match.NetworkTime : 0;
+        const float dwell = 2.5f;
+        float travel = rise / 6f;
+        float leg = dwell + travel;
+        float phase = (float)(clock % (2 * leg));
+        float t = Mathf.Clamp01((phase % leg - dwell) / travel);
+        return origin + Vector3.up * Mathf.SmoothStep(0, rise, phase < leg ? t : 1f - t);
+    }
+
+    private void FixedUpdate() => platform.MovePosition(Position());
 }

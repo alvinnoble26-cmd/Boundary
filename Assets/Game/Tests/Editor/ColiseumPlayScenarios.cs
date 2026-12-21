@@ -150,22 +150,10 @@ public static partial class ColiseumPlayScenarios
                 Support(Vector3.Lerp(gate, deck, i / 20f) + bridgeSide * (lane * 4.55f),
                     "Skybridge entrance seam", 20);
         }
-        Support(Vector3.Lerp(inner, ColiseumSkybridge.StairPoint(true, 0, false), 0.5f), "Lower tower to skybridge seam", 20);
-        Support(Vector3.Lerp(outer, ColiseumSkybridge.StairPoint(false, 0, false), 0.5f), "Upper tower to skybridge seam", 20);
-        foreach (bool innerStair in new[] { true, false })
-        for (int flight = 0; flight < ColiseumSkybridge.Flights(innerStair); flight++)
+        foreach (bool inside in new[] { true, false })
         {
-            Vector3 high = ColiseumSkybridge.StairPoint(innerStair, flight, false);
-            Vector3 low = ColiseumSkybridge.StairPoint(innerStair, flight, true);
-            Vector3 highLip = ColiseumSkybridge.InclineLip(innerStair, flight, false);
-            Vector3 lowLip = ColiseumSkybridge.InclineLip(innerStair, flight, true);
-            for (int i = 0; i <= 96; i++)
-                Support(Vector3.Lerp(highLip, lowLip, i / 96f), "Switchback ramp " + flight, 35);
-            for (int i = 0; i <= 12; i++)
-            {
-                Support(Vector3.Lerp(high, highLip, i / 12f), "High turning landing", 35);
-                Support(Vector3.Lerp(low, lowLip, i / 12f), "Low turning landing", 35);
-            }
+            Support(ColiseumSkybridge.Lobby(inside), "Lift lobby", 5);
+            Support(inside ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate, "Lift threshold", 5);
         }
         Vector3 hub = new Vector3(32, ColiseumLandmarks.StationFloor, -105);
         for (int distance = -30; distance <= 30; distance++)
@@ -401,7 +389,9 @@ public static partial class ColiseumPlayScenarios
         Canvas.willRenderCanvases += ObserveMenu;
         try
         {
-            yield return SceneManager.LoadSceneAsync("Boot");
+            // A prior practice test can leave the persistent manager alive.
+            // Reload the menu directly in that case, since Boot.Start only runs once.
+            yield return SceneManager.LoadSceneAsync(GameManager.I ? "Menu" : "Boot");
             yield return Until(() => sawStyledMenu, "Styled menu never became visible", 30);
             Assert.IsFalse(sawLegacyMenu, "The legacy menu rendered before the styled menu.");
         }
@@ -447,6 +437,8 @@ public static partial class ColiseumPlayScenarios
             yield return Until(() => GuideButton("StartMenu/AbilitiesButton"), "Tutorial did not open Play", 4);
             GuideButton("StartMenu/AbilitiesButton").onClick.Invoke();
             yield return Until(() => GuideButton(continueGuide), "Missing base kit instruction", 4);
+            GuideButton(continueGuide).onClick.Invoke();
+            yield return null;
             GuideButton(continueGuide).onClick.Invoke();
             yield return null;
             var loadout = GameObject.Find("AbilitiesMenu/EZ Cosmic loadout");
