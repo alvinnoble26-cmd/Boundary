@@ -265,9 +265,15 @@ public static partial class ColiseumPlayScenarios
             var deck = GameObject.Find("Solid Amber").GetComponent<MeshRenderer>();
             Assert.IsTrue(deck.enabled && !deck.forceRenderingOff && deck.sharedMaterial.renderQueue < 3000);
             Place(rider, ColiseumSkybridge.Lobby(inner));
-            yield return Until(() => car.transform.position.y <= low.y - .24f, "Lift never docked", 25);
-            Place(rider, low);
+            var floor = car.GetComponent<BoxCollider>();
+            Assert.AreEqual(inner ? -3f : 12f, low.y);
+            yield return Until(() => floor.bounds.max.y > low.y + 1, "Lift never departed", 6);
+            yield return Until(() => Mathf.Abs(floor.bounds.max.y - low.y) < .005f, "Lift never docked", 26);
+            yield return WalkStair(low, "Walk aboard from terrace");
             yield return Until(() => Feet.y >= high.y - .15f, "Lift failed to carry player", 13);
+            yield return Until(() => Mathf.Abs(floor.bounds.max.y - high.y) < .005f, "Upper stop", 2);
+            yield return Until(() => Feet.y <= low.y + .1f, "Return ride", 14);
+            yield return Until(() => Feet.y >= high.y - .15f, "Second ascent", 14);
             yield return WalkStair(inner ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate, "Exit lift");
         }
         yield return WalkTo(() => ColiseumSkybridge.InnerGate, 0.75f, 35f, "Sprint across the high orange skybridge");

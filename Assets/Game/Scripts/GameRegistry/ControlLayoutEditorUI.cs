@@ -20,8 +20,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
     private GameObject editorPanel;
     private RectTransform workspace;
     private Slider sensitivitySlider;
-    private readonly RectTransform[] basePreview = new RectTransform[3];
-    private RectTransform starPreview;
+    private static readonly string[] baseIds = { "Dash", "Grapple", "Slice" };
     private bool coliseum;
     private Text sensitivityValue;
     private Slider fieldOfViewSlider;
@@ -48,7 +47,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
         UITheme theme = UITheme.Current;
         editorPanel = CreateImage(canvas.transform, "ControlLayoutEditor", theme != null ? theme.background : Navy).gameObject;
         StretchToParent((RectTransform)editorPanel.transform);
-        editorPanel.AddComponent<SafeAreaFitter>();
+
         editorPanel.transform.SetAsLastSibling();
 
         workspace = (RectTransform)CreateImage(editorPanel.transform, "ControlWorkspace", theme != null ? theme.background : new Color(0.018f, 0.055f, 0.13f, 1f)).transform;
@@ -60,6 +59,22 @@ public class ControlLayoutEditorUI : MonoBehaviour
         topBar.pivot = new Vector2(0.5f, 1f);
         topBar.anchoredPosition = Vector2.zero;
 
+        // Let the toolbar move away from controls placed along the top edge.
+        bool atTop = true;
+        void PositionToolbar()
+        {
+            Vector2 lower = ControlLayoutSettings.SafeScreenAnchor(Vector2.zero);
+            Vector2 upper = ControlLayoutSettings.SafeScreenAnchor(Vector2.one);
+            float y = atTop ? upper.y : lower.y;
+            topBar.anchorMin = new Vector2(lower.x, y);
+            topBar.anchorMax = new Vector2(upper.x, y);
+            topBar.pivot = new Vector2(.5f, atTop ? 1f : 0f);
+            topBar.anchoredPosition = Vector2.zero;
+        }
+        PositionToolbar();
+        CreateButton(topBar, "Move bar", new Vector2(0, 1), new Vector2(90, -158),
+            new Vector2(150, 58), DeepNavy, () => { atTop = !atTop; PositionToolbar(); });
+
         // Every offset below is derived from the panel's actual width and from a running
         // vertical cursor instead of hard-coded pixel positions. The old fixed offsets left
         // as little as 7px between a header and the slider under it (and let the centered
@@ -67,7 +82,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
         // which is what read as "CAMERA SENSITIVITY" and "FIELD OF VIEW" overlapping their
         // sliders and values in-game. Deriving everything from canvasWidth and a cursor keeps
         // a guaranteed gap regardless of screen size.
-        float canvasWidth = ((RectTransform)canvas.transform).rect.width;
+        float canvasWidth = topBar.rect.width;
         if (canvasWidth < 100f) canvasWidth = 1920f;
         const float buttonWidth = 140f;
         const float buttonZone = buttonWidth + 40f;
@@ -76,7 +91,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
         float desiredReach = 470f * 0.5f + valueGap + valueWidth;
         float reach = Mathf.Min(desiredReach, availableHalfWidth);
         float sliderWidth = Mathf.Clamp((reach - valueGap - valueWidth) * 2f, 220f, 470f);
-        float valueOffsetX = sliderWidth * 0.5f + valueGap;
+        float valueOffsetX = sliderWidth * 0.5f + valueGap + valueWidth * .5f;
         float labelWidth = Mathf.Clamp(sliderWidth + 60f, 300f, 420f);
         float hintWidth = Mathf.Clamp(canvasWidth * 0.8f, 380f, 620f);
 
@@ -130,10 +145,8 @@ public class ControlLayoutEditorUI : MonoBehaviour
         CreateCrosshairWidget();
         if (coliseum)
         {
-            basePreview[0] = CreatePreviewButton("Dash");
-            basePreview[1] = CreatePreviewButton("Grapple");
-            basePreview[2] = CreatePreviewButton("Slice");
-            starPreview = CreatePreviewButton("Grab / Throw");
+            foreach (string id in baseIds) CreateControlWidget(id, 145f, ColiseumTouchArc.DefaultColor);
+            CreateControlWidget("Grab / Throw", 170f, ColiseumTouchArc.DefaultColor);
         }
 
         editorPanel.SetActive(false);
@@ -194,7 +207,8 @@ public class ControlLayoutEditorUI : MonoBehaviour
         };
 
         foreach (EditableControlWidget widget in widgets.Values)
-            data.controls.Add(widget.Capture());
+            data.controls.Add(coliseum && widget.ControlId != ControlLayoutSettings.CrosshairControlId
+                ? widget.ScreenPosition() : widget.Capture());
 
         ControlLayoutSettings.Save(data);
         CloseEditor();
@@ -225,8 +239,56 @@ public class ControlLayoutEditorUI : MonoBehaviour
         fieldOfViewSlider.SetValueWithoutNotify(data.cameraFieldOfView);
         UpdateFieldOfViewLabel(data.cameraFieldOfView);
 
-        foreach (KeyValuePair<string, EditableControlWidget> pair in widgets)
-            pair.Value.Apply(data.Find(pair.Key));
+        if (!coliseum)
+        {
+            foreach (var pair in widgets) pair.Value.Apply(data.Find(pair.Key));
+            return;
+        }
+
+        var size = workspace.rect.size;
+        float unit = ControlLayoutSettings.SafeHeight(size.y) * .1f;
+        bool legacy = !data.UsesScreenPositions;
+        var move = data.Find("Move");
+        var moveAnchor = ControlLayoutSettings.SafeScreenAnchor(new Vector2(move.x, move.y));
+        foreach (var pair in widgets)
+        {
+            string id = pair.Key;
+            if (id == ControlLayoutSettings.CrosshairControlId)
+            {
+                pair.Value.Apply(data.Find(id));
+                continue;
+            }
+            if (!legacy)
+            {
+                pair.Value.ApplyScreenPosition(data.Find(id));
+                continue;
+            }
+            if (id == "Grab / Throw") continue;
+            var entry = data.Find(id) ?? new ControlLayoutSettings.ControlEntry(id, 0, 0);
+            Vector2 center = ControlLayoutSettings.SafeScreenAnchor(new Vector2(entry.x, entry.y));
+            int index = System.Array.IndexOf(baseIds, id);
+            if (index >= 0)
+            {
+                center = index < 2 ? moveAnchor : ControlLayoutSettings.SafeScreenAnchor(Vector2.right);
+                center += ControlLayoutSettings.BaseControlOffset(index, unit, move.scale * 87.5f) / size;
+            }
+            else if (id == "Jump" || id == "A1" || id == "A2" || id == "A3")
+            {
+                int slot = id == "Jump" ? -1 : id[1] - '1';
+                var defaults = ControlLayoutSettings.DefaultFanEntry(slot);
+                center = ControlLayoutSettings.SafeScreenAnchor(new Vector2(1 + entry.x - defaults.x, entry.y - defaults.y));
+                center += ControlLayoutSettings.FanCenter(slot, ControlLayoutSettings.FanUnit(unit * 10)) / size;
+            }
+            pair.Value.ApplyScreenCenter(center, entry.scale);
+        }
+        if (!legacy) return;
+        var sector = widgets["A1"].GetComponentInChildren<ColiseumTouchArc>();
+        Vector2 top = workspace.InverseTransformPoint(sector.rectTransform.TransformPoint(Vector3.up * sector.outer));
+        var safe = Rect.MinMaxRect(0, 0, 1, 1);
+        safe.min = Rect.NormalizedToPoint(workspace.rect, ControlLayoutSettings.SafeScreenAnchor(Vector2.zero));
+        safe.max = Rect.NormalizedToPoint(workspace.rect, ControlLayoutSettings.SafeScreenAnchor(Vector2.one));
+        var bounds = ControlLayoutSettings.StarButtonRect(safe, top, GetComponent<Canvas>().scaleFactor);
+        widgets["Grab / Throw"].ApplyScreenCenter(Rect.PointToNormalized(workspace.rect, bounds.center), bounds.width / (1.55f * unit));
     }
 
     private void UpdateSensitivityLabel(float value)
@@ -254,9 +316,12 @@ public class ControlLayoutEditorUI : MonoBehaviour
             circle.enabled = false;
         }
 
-        CreateText(rect, id, id == ControlLayoutSettings.CancelControlId ? 20 : id == "Jump" ? 32 : 38, TextAnchor.MiddleCenter, Color.white,
+        var label = CreateText(rect, id, id == ControlLayoutSettings.CancelControlId ? 20 : id == "Jump" ? 32 : 38, TextAnchor.MiddleCenter, Color.white,
             new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, true);
 
+        label.resizeTextForBestFit = true;
+        label.resizeTextMinSize = 9;
+        label.resizeTextMaxSize = id.Length > 4 ? 22 : label.fontSize;
         CircleGraphic handleGraphic = CreateCircle(rect, "ResizeHandle", new Color(0.78f, 0.90f, 1f, 1f));
         RectTransform handle = handleGraphic.rectTransform;
         handle.anchorMin = new Vector2(1f, 0f);
@@ -271,43 +336,10 @@ public class ControlLayoutEditorUI : MonoBehaviour
         widgets[id] = widget;
     }
 
-    private RectTransform CreatePreviewButton(string label)
-    {
-        var face = CreateCircle(workspace, label, ColiseumTouchArc.DefaultColor);
-        face.raycastTarget = false;
-        var caption = CreateText(face.rectTransform, label, 20, TextAnchor.MiddleCenter, Color.white,
-            Vector2.one * .5f, Vector2.zero, Vector2.zero, true);
-        caption.resizeTextForBestFit = true;
-        caption.resizeTextMinSize = 9;
-        caption.resizeTextMaxSize = 20;
-        face.transform.SetAsFirstSibling();
-        return face.rectTransform;
-    }
-
     private void LateUpdate()
     {
-        if (!coliseum || editorPanel == null || !editorPanel.activeSelf) return;
-
+        if (!coliseum || !editorPanel || !editorPanel.activeSelf) return;
         foreach (var widget in widgets.Values) widget.RefreshFanViewport();
-
-        var move = (RectTransform)widgets["Move"].transform;
-        float unit = workspace.rect.height * .1f;
-        for (int i = 0; i < basePreview.Length; i++)
-        {
-            var button = basePreview[i];
-            button.anchorMin = button.anchorMax = i < 2 ? move.anchorMin : new Vector2(1f, 0f);
-            button.anchoredPosition = ControlLayoutSettings.BaseControlOffset(i, unit, move.rect.height * .5f);
-            button.sizeDelta = Vector2.one * ControlLayoutSettings.BaseControlDiameter(i, unit);
-        }
-
-        var ability = (RectTransform)widgets["A1"].transform;
-        var sector = ability.GetComponentInChildren<ColiseumTouchArc>();
-        var bounds = ControlLayoutSettings.StarButtonRect(workspace.rect,
-            (Vector2)ability.localPosition + Vector2.up * (sector.outer + sector.rectTransform.anchoredPosition.y),
-            GetComponent<Canvas>().scaleFactor);
-        starPreview.anchorMin = starPreview.anchorMax = Vector2.one * .5f;
-        starPreview.anchoredPosition = bounds.center - workspace.rect.center;
-        starPreview.sizeDelta = bounds.size;
     }
 
     private void CreateCrosshairWidget()
@@ -471,22 +503,23 @@ public class ControlLayoutEditorUI : MonoBehaviour
 
         UITheme theme = UITheme.Current;
         Image background = CreateImage(root.transform, "Background", theme != null ? theme.raisedPanel : new Color(0.012f, 0.03f, 0.075f, 1f));
-        background.rectTransform.anchorMin = background.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
-        background.rectTransform.sizeDelta = new Vector2(width, 8f);
+        background.rectTransform.anchorMin = new Vector2(0f, .5f);
+        background.rectTransform.anchorMax = new Vector2(1f, .5f);
+        background.rectTransform.sizeDelta = new Vector2(0f, 14f);
 
         Image fill = CreateImage(root.transform, "Fill", theme != null ? theme.accent : AccentBlue);
         RectTransform fillRect = fill.rectTransform;
         fillRect.anchorMin = Vector2.zero;
         fillRect.anchorMax = Vector2.one;
-        fillRect.offsetMin = new Vector2(0f, 16f);
-        fillRect.offsetMax = new Vector2(0f, -16f);
+        fillRect.offsetMin = new Vector2(0f, 13f);
+        fillRect.offsetMax = new Vector2(0f, -13f);
 
         Image handleImage = CreateImage(root.transform, "Handle", Color.white);
         RectTransform handleRect = handleImage.rectTransform;
         handleRect.anchorMin = Vector2.one * 0.5f;
         handleRect.anchorMax = Vector2.one * 0.5f;
         handleRect.pivot = Vector2.one * 0.5f;
-        handleRect.sizeDelta = new Vector2(28f, 28f);
+        handleRect.sizeDelta = new Vector2(28f, -12f);
         if (theme != null)
         {
             background.sprite = theme.roundedFill;

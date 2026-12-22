@@ -57,6 +57,9 @@ public static class ControlLayoutSettings
         public float cameraFieldOfView = DefaultCameraFieldOfView;
         public List<ControlEntry> controls = new List<ControlEntry>();
 
+        // Earlier layouts only stored joystick-relative previews for the base kit.
+        internal bool UsesScreenPositions => Find("Dash") != null;
+
         public ControlEntry Find(string id)
         {
             return controls.Find(entry => entry.id == id);
@@ -209,6 +212,15 @@ public static class ControlLayoutSettings
         ApplyCrosshair(canvas, layout.Find(CrosshairControlId));
         if(ColiseumMap.Selected)
         {
+            bool custom = layout.UsesScreenPositions;
+            var viewport = ((RectTransform)canvas.transform).rect.size;
+            if (custom)
+            {
+                var move = canvas.transform.Find("Image") as RectTransform;
+                var cancel = canvas.transform.Find("AbilityCancelZone") as RectTransform;
+                if (move) PlaceInViewport(move, layout.Find("Move"), viewport);
+                if (cancel) PlaceInViewport(cancel, layout.Find(CancelControlId), viewport);
+            }
             var safe=SafeAreaFitter.SimulatedSafeArea ?? Screen.safeArea;
             float unit = FanUnit(((RectTransform)canvas.transform).rect.height * safe.height / Mathf.Max(1, Screen.height));
             for(int slot=-1;slot<3;slot++)
@@ -220,6 +232,7 @@ public static class ControlLayoutSettings
                 var displacement = new Vector2(entry.x - defaults.x, entry.y - defaults.y);
                 control.anchorMin = control.anchorMax = SafeScreenAnchor(new Vector2(1f, 0f) + displacement);
                 ConfigureFanControl(control, slot, unit, entry.scale / defaults.scale);
+                if (custom) PlaceInViewport(control, entry, viewport);
                 if (control.GetComponent<Button>()?.targetGraphic is Image plate)
                     plate.enabled = false;
                 var arc = control.GetComponentInChildren<ColiseumTouchArc>(true);
@@ -268,6 +281,54 @@ public static class ControlLayoutSettings
         arc.SetVerticesDirty();
     }
 
+    internal static float SafeHeight(float height) =>
+        height * (SafeAreaFitter.SimulatedSafeArea ?? Screen.safeArea).height / Mathf.Max(1, Screen.height);
+
+    internal static float ControlDiameter(string id, float height, float fallback)
+    {
+        float unit = SafeHeight(height) * .1f;
+        return id switch
+        {
+            "Dash" or "Grapple" => BaseControlDiameter(0, unit),
+            "Slice" => BaseControlDiameter(2, unit),
+            "Grab / Throw" => 1.55f * unit,
+            _ => fallback
+        };
+    }
+
+    internal static void PlaceInViewport(RectTransform control, ControlEntry entry, Vector2 viewport)
+    {
+        var travel = Travel(control, viewport);
+        var anchor = Rect.NormalizedToPoint(travel, new Vector2(entry.x, entry.y));
+        control.anchorMin = control.anchorMax = anchor;
+        control.anchoredPosition = Vector2.zero;
+    }
+
+    // The visible fan sector occupies only part of its large raycast rectangle.
+    internal static Rect Travel(RectTransform control, Vector2 viewport)
+    {
+        Vector2 max = control.rect.size * .5f;
+        Vector2 min = -max;
+        var arc = control.GetComponentInChildren<ColiseumTouchArc>(true);
+        if (arc)
+        {
+            min = Vector2.one * float.PositiveInfinity;
+            max = Vector2.one * float.NegativeInfinity;
+            for (int i = 0; i <= 48; i++)
+            {
+                float angle = (arc.angle + arc.span * (i / 48f - .5f)) * Mathf.Deg2Rad;
+                Vector2 dir = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                min = Vector2.Min(min, Vector2.Min(dir * arc.inner, dir * arc.outer));
+                max = Vector2.Max(max, Vector2.Max(dir * arc.inner, dir * arc.outer));
+            }
+            min += arc.rectTransform.anchoredPosition;
+            max += arc.rectTransform.anchoredPosition;
+        }
+        Vector2 lower = -min / viewport;
+        Vector2 upper = Vector2.Max(lower, Vector2.one - max / viewport);
+        return Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y);
+    }
+
     internal static Rect StarButtonRect(Rect safe, Vector2 abilityTop, float canvasScale)
     {
         float unit = safe.height * .1f;
@@ -292,7 +353,7 @@ public static class ControlLayoutSettings
 
     internal static void AdaptLegacyFanLayout(LayoutData layout)
     {
-        if (ColiseumMap.Selected)
+        if (ColiseumMap.Selected && !layout.UsesScreenPositions)
         {
             // Older installs saved these four default positions even if the player
             // only changed camera sensitivity. Adapt those positions in memory.

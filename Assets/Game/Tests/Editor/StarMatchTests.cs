@@ -14,7 +14,7 @@ public class StarMatchTests
     public void ShotFollowsCrosshairAtFixedSpeed(float hold)
     {
         foreach (var aim in new[] { Vector3.up, Vector3.down, Vector3.forward, new Vector3(3,4,-5), new Vector3(-2,-5,7) })
-            Assert.Less(Vector3.Distance(aim.normalized * 30f, StarMatchState.BowVelocity(aim, hold, Vector3.zero)), .0001f);
+            Assert.Less(Vector3.Distance(aim.normalized * 20f, StarMatchState.BowVelocity(aim, hold, Vector3.zero)), .0001f);
     }
 
     [TestCase(0f)]
@@ -318,7 +318,7 @@ public static partial class ColiseumPlayScenarios
         Server(rider.GetComponent<PlayerAbilities>(), "StarButton", true, new Vector3(0,-.6f,.8f), false);
         Assert.IsFalse(match.CarryingStar(owner));
         var velocity = (Vector3)typeof(BoundaryMatchController).GetField("ballVelocity",PrivateInstance).GetValue(match);
-        Assert.Less(Vector3.Distance(new Vector3(5,-18,24), velocity), .001f,
+        Assert.Less(Vector3.Distance(new Vector3(5,-12,16), velocity), .001f,
             "The shot must inherit lateral velocity on the frame Fire is released.");
         var launch = match.Stars.ball;
         yield return new WaitForFixedUpdate();

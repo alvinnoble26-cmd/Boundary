@@ -317,7 +317,8 @@ public static class EZRestyle
                 {
                     i.sprite = EZSprites.Disc; i.type = Image.Type.Simple; i.material = null; i.color = EZTheme.Ink;
                 }
-                s.handleRect.sizeDelta = new Vector2(44f, 44f);
+                if (s.name != "SensitivitySlider" && s.name != "FieldOfViewSlider")
+                    s.handleRect.sizeDelta = new Vector2(44f, 44f);
             }
             s.transition = Selectable.Transition.None;
         }

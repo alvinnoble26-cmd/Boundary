@@ -14,6 +14,33 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
     private int fanSlot;
     private Vector2 fanAnchorOffset;
     private Vector2 fanWorkspaceSize;
+    private bool fullScreen;
+
+    internal void ApplyScreenCenter(Vector2 center, float scale)
+    {
+        fullScreen = true;
+        Scale = scale;
+        fanWorkspaceSize = workspace.rect.size;
+        UpdateSize();
+        SetAnchor(center);
+    }
+
+    internal void ApplyScreenPosition(ControlLayoutSettings.ControlEntry entry)
+    {
+        fullScreen = true;
+        Scale = Mathf.Clamp(entry.scale, .55f, 1.8f);
+        fanWorkspaceSize = workspace.rect.size;
+        UpdateSize();
+        ControlLayoutSettings.PlaceInViewport(rect, entry, fanWorkspaceSize);
+        SetAnchor(rect.anchorMin);
+    }
+
+    internal ControlLayoutSettings.ControlEntry ScreenPosition()
+    {
+        var travel = ControlLayoutSettings.Travel(rect, fanWorkspaceSize);
+        Vector2 position = Rect.PointToNormalized(travel, rect.anchorMin);
+        return new ControlLayoutSettings.ControlEntry(ControlId, position.x, position.y, Scale);
+    }
     private ControlLayoutSettings.ControlEntry fanDefault;
 
     internal void UseFanSlot(int slot)
@@ -24,8 +51,9 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
 
     internal void RefreshFanViewport()
     {
-        if (fanDefault == null || workspace.rect.size == fanWorkspaceSize) return;
-        Apply(Capture());
+        if (workspace.rect.size == fanWorkspaceSize) return;
+        if (fullScreen) ApplyScreenPosition(ScreenPosition());
+        else if (fanDefault != null) Apply(Capture());
     }
 
     public void Initialize(string controlId, float baseSize, RectTransform parentWorkspace, bool allowMovement = true)
@@ -42,6 +70,7 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
         if (entry == null)
             return;
 
+        fullScreen = false;
         Scale = Mathf.Clamp(entry.scale, 0.55f, 1.8f);
         Vector2 anchor = canMove
             ? new Vector2(Mathf.Clamp01(entry.x), Mathf.Clamp01(entry.y))
@@ -59,6 +88,7 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
         rect.pivot = new Vector2(0.5f, 0.5f);
         rect.anchoredPosition = Vector2.zero;
         UpdateSize();
+        SetAnchor(rect.anchorMin);
     }
 
     public ControlLayoutSettings.ControlEntry Capture()
@@ -75,7 +105,7 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
 
         RectTransformUtility.ScreenPointToLocalPointInRectangle(
             workspace,
-            eventData.position,
+            eventData.pressPosition,
             eventData.pressEventCamera,
             out Vector2 pointerPosition);
         dragOffset = (Vector2)rect.localPosition - pointerPosition;
@@ -97,24 +127,32 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
             (localPosition.x - workspace.rect.xMin) / workspace.rect.width,
             (localPosition.y - workspace.rect.yMin) / workspace.rect.height);
 
-        Vector2 halfNormalizedSize = new Vector2(
-            rect.rect.width * 0.5f / workspace.rect.width,
-            rect.rect.height * 0.5f / workspace.rect.height);
-        normalized.x = Mathf.Clamp(normalized.x, halfNormalizedSize.x, 1f - halfNormalizedSize.x);
-        normalized.y = Mathf.Clamp(normalized.y, halfNormalizedSize.y, 1f - halfNormalizedSize.y);
+        SetAnchor(normalized);
+    }
 
-        rect.anchorMin = normalized;
-        rect.anchorMax = normalized;
+    private void SetAnchor(Vector2 anchor)
+    {
+        if (!canMove || workspace == rect || workspace.rect.width <= 0 || workspace.rect.height <= 0) return;
+        Rect travel = ControlLayoutSettings.Travel(rect, workspace.rect.size);
+        rect.anchorMin = rect.anchorMax = Vector2.Max(travel.min, Vector2.Min(travel.max, anchor));
         rect.anchoredPosition = Vector2.zero;
+        var handle = rect.Find("ResizeHandle") as RectTransform;
+        if (handle)
+        {
+            Vector2 half = handle.rect.size * .5f;
+            Vector2 corner = rect.anchorMin * workspace.rect.size + new Vector2(rect.rect.xMax, rect.rect.yMin);
+            handle.anchoredPosition = Vector2.Max(half, Vector2.Min(workspace.rect.size - half, corner)) - corner;
+        }
     }
 
     public void ResizeFromPointerDelta(Vector2 pointerDelta)
     {
         float referenceDelta = Mathf.Abs(pointerDelta.x) >= Mathf.Abs(pointerDelta.y)
             ? pointerDelta.x
-            : pointerDelta.y;
+            : -pointerDelta.y;
         Scale = Mathf.Clamp(Scale + referenceDelta / Mathf.Max(80f, BaseSize), 0.55f, 1.8f);
         UpdateSize();
+        SetAnchor(rect.anchorMin);
     }
 
     private void UpdateSize()
@@ -122,12 +160,12 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
         if (fanDefault != null)
         {
             ControlLayoutSettings.ConfigureFanControl(rect, fanSlot,
-                ControlLayoutSettings.FanUnit(workspace.rect.height), Scale / fanDefault.scale);
+                ControlLayoutSettings.FanUnit(fullScreen ? ControlLayoutSettings.SafeHeight(workspace.rect.height) : workspace.rect.height), Scale / fanDefault.scale);
             rect.anchoredPosition = Vector2.zero;
             return;
         }
 
-        float size = BaseSize * Scale;
+        float size = (fullScreen ? ControlLayoutSettings.ControlDiameter(ControlId, workspace.rect.height, BaseSize) : BaseSize) * Scale;
         rect.sizeDelta = new Vector2(size, ControlId == ControlLayoutSettings.CancelControlId
             ? size * ControlLayoutSettings.CancelHeightRatio : size);
     }

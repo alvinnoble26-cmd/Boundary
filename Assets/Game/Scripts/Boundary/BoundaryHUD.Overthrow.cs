@@ -8,6 +8,8 @@ public sealed partial class BoundaryHUD
     private Camera objectiveCamera;
     private Text actionLabel, respawnLabel, tutorialPrompt, tutorialTelemetry;
     private CircleGraphic starActionFace;
+    private ControlLayoutSettings.ControlEntry starLayout;
+    private Vector2 starViewport;
     private enum TutorialMovement { Look, Move, Jump, Dash, Learned }
     private TutorialMovement tutorialMovement;
     private RectTransform tutorialOverlay, tutorialMoveControl, tutorialJumpControl, tutorialExitControl;
@@ -135,6 +137,8 @@ public sealed partial class BoundaryHUD
             Stretch(actionLabel.rectTransform);
             actionLabel.raycastTarget = false;
             if (!canvas.GetComponent<GraphicRaycaster>()) canvas.gameObject.AddComponent<GraphicRaycaster>();
+            starLayout = ControlLayoutSettings.Load().Find("Grab / Throw");
+            starViewport = Vector2.zero;
             starTouch = face.gameObject.AddComponent<StarActionTouch>();
             starTouch.press = PressStar;
             starTouch.release = ReleaseStar;
@@ -403,6 +407,18 @@ public sealed partial class BoundaryHUD
     {
         var safe = (RectTransform)safeAreaRoot;
         var button = (RectTransform)actionLabel.transform.parent;
+        if (starLayout != null)
+        {
+            Vector2 viewport = ((RectTransform)canvas.transform).rect.size;
+            if (viewport != starViewport)
+            {
+                starViewport = viewport;
+                button.SetParent(canvas.transform, false);
+                button.sizeDelta = Vector2.one * ControlLayoutSettings.ControlDiameter("Grab / Throw", viewport.y, 170) * starLayout.scale;
+                ControlLayoutSettings.PlaceInViewport(button, starLayout, viewport);
+            }
+            return;
+        }
         float unit = safe.rect.height * .1f;
         Vector2 topInSafe = new Vector2(safe.rect.xMax - 1.43f * unit, safe.rect.yMin + 4.8f * unit);
         var firstAbility = starKit ? starKit.FirstAbilityControl : null;

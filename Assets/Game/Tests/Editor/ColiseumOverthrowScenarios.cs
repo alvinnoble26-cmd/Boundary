@@ -409,7 +409,7 @@ public static partial class ColiseumPlayScenarios
             yield return Until(() => Vector3.Angle(before, camera.transform.forward) > 1f, "Fire drag did not aim", 2);
             Assert.IsTrue(match.CarryingStar(owner), "Fired before release");
             Vector3 aim = camera.ViewportPointToRay(new Vector3(.5f, .5f, 0f)).direction;
-            Vector3 expected = aim * 30f + Vector3.ClampMagnitude(rider.WorldVelocity, 42f) * .2f;
+            Vector3 expected = aim * 20f + Vector3.ClampMagnitude(rider.WorldVelocity, 42f) * .2f;
             Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Ended);
             yield return Until(() => !match.CarryingStar(owner),"Touch did not fire on release",2);
             var velocity = (Vector3)typeof(BoundaryMatchController).GetField("ballVelocity", PrivateInstance).GetValue(match);
@@ -497,6 +497,87 @@ public static partial class ColiseumPlayScenarios
             RectTransformUtility.ScreenPointToLocalPointInRectangle(dust,corner,null,out var point);
             Assert.IsTrue(dust.rect.Contains(point*.9999f), $"Exposed menu edge at {corner} on {Screen.width}x{Screen.height}");
         }
+    }
+
+    public static IEnumerator CustomJoystickSlide()
+    {
+        const string key = "settings.mobileControlLayout.v1";
+        string previous = PlayerPrefs.GetString(key, "");
+        try { yield return ExerciseCustomControls(); }
+        finally
+        {
+            if (previous.Length == 0) PlayerPrefs.DeleteKey(key);
+            else PlayerPrefs.SetString(key, previous);
+            PlayerPrefs.Save();
+        }
+    }
+
+    private static IEnumerator ExerciseCustomControls()
+    {
+        using var view = new PhoneViewport(1950, 900);
+        yield return Until(() => Screen.width == 1950, "Phone viewport", 5);
+        yield return EnterPracticeMenu();
+        yield return Until(() => Object.FindFirstObjectByType<ControlLayoutEditorUI>(), "Editor unavailable", 6);
+        yield return new WaitForSecondsRealtime(1f);
+        var editor = Object.FindFirstObjectByType<ControlLayoutEditorUI>();
+        Assert.NotNull(editor);
+        yield return Until(() => GameObject.Find("PlayButton"), "Menu unavailable", 10);
+        yield return new WaitForSecondsRealtime(1.4f);
+        Server(editor, "OpenEditor");
+        yield return null;
+        var workspace = editor.transform.Find("ControlLayoutEditor/ControlWorkspace");
+        var dash = workspace.Find("Dash").GetComponent<EditableControlWidget>();
+        var grapple = workspace.Find("Grapple").GetComponent<EditableControlWidget>();
+        void Move(EditableControlWidget widget, Vector2 target)
+        {
+            var pointer = new PointerEventData(EventSystem.current)
+            {
+                pressPosition = RectTransformUtility.WorldToScreenPoint(null, widget.transform.position),
+                position = target
+            };
+            widget.OnBeginDrag(pointer);
+            widget.OnDrag(pointer);
+        }
+        Move(dash, new Vector2(620, 290));
+        Move(grapple, new Vector2(410, 590));
+        dash.ResizeFromPointerDelta(Vector2.right * 40);
+        grapple.ResizeFromPointerDelta(Vector2.left * 20);
+        yield return new WaitForSecondsRealtime(.6f);
+        yield return CaptureDomainView("custom-controls");
+        Server(editor, "Save");
+        Server(editor, "OpenEditor");
+        yield return null;
+        Assert.Less(Vector2.Distance(dash.transform.position, new Vector2(620,290)), 2f);
+        Assert.Less(Vector2.Distance(grapple.transform.position, new Vector2(410,590)), 2f);
+        Server(editor, "Cancel");
+        yield return StartHost(liveCombat:true);
+        var row = GameObject.Find("Universal Base Kit").transform;
+        var slide = Object.FindFirstObjectByType<ColiseumStickSlide>();
+        Assert.NotNull(slide);
+        var field = typeof(ColiseumStickSlide).GetField("trigger", PrivateInstance);
+        var original = (System.Action<int>)field.GetValue(slide);
+        var calls = new System.Collections.Generic.List<int>();
+        field.SetValue(slide, new System.Action<int>(slot => { calls.Add(slot); original(slot); }));
+        try
+        {
+            var finger = new PointerEventData(EventSystem.current) { pointerId = 17 };
+            foreach (var target in new[] { new Vector2(620,290), new Vector2(410,590) })
+            {
+                var button = (RectTransform)row.GetChild(calls.Count);
+                var entry = ControlLayoutSettings.Load().Find(button.name);
+                Assert.Less(Vector2.Distance(target, button.position), 2f, $"{button.name} {button.position} screen {Screen.width}x{Screen.height} layout {entry?.x},{entry?.y} parent {((RectTransform)row).rect}");
+                finger.position = slide.transform.position;
+                slide.OnPointerDown(finger);
+                finger.position = target;
+                slide.OnDrag(finger);
+                slide.OnDrag(finger);
+                slide.OnPointerUp(finger);
+            }
+            CollectionAssert.AreEqual(new[] { 0, 1 }, calls);
+            Assert.Greater(((RectTransform)row.GetChild(0)).rect.width, ((RectTransform)row.GetChild(1)).rect.width);
+            yield return Until(() => rider.GetComponent<DashAbility>().IsActive, "Relocated Dash did not activate", 1);
+        }
+        finally { field.SetValue(slide, original); }
     }
 
     public static IEnumerator PhoneTouchAndSafeAreas()

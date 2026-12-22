@@ -254,10 +254,19 @@ public partial class PlayerAbilities
             canvasHeight=((RectTransform)canvas.transform).rect.height;
             float u=canvasHeight*(safeArea.height/Mathf.Max(1,Screen.height))*0.10f;
             ControlLayoutSettings.ApplyToGameCanvas(canvas);
+            var layout = ControlLayoutSettings.Load();
             var move=canvas.transform.Find("Image") as RectTransform;
             for(int i=0;i<rect.childCount;i++)
             {
                 var box=(RectTransform)rect.GetChild(i);
+                var saved = layout.Find(box.name);
+                if (saved != null)
+                {
+                    box.anchorMin = box.anchorMax = Vector2.zero;
+                    box.sizeDelta = Vector2.one * ControlLayoutSettings.BaseControlDiameter(i, u) * saved.scale;
+                    ControlLayoutSettings.PlaceInViewport(box, saved, rect.rect.size);
+                    continue;
+                }
                 bool left=i<2;
                 box.anchorMin=box.anchorMax=left && move ? move.anchorMin :
                     ControlLayoutSettings.SafeScreenAnchor(left ? new Vector2(.15f,.266f) : new Vector2(1,0));

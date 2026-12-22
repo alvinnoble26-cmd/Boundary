@@ -625,7 +625,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 
     // Each moving coach is four draws. UVs are local to each face so the coliseum
     // material can ink its silhouette at a constant screen width on mobile.
-    private sealed class CoachMesh
+    internal sealed class CoachMesh
     {
         private readonly List<Vector3> vertices = new();
         private readonly List<Vector2> faceUv = new();

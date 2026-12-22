@@ -121,7 +121,7 @@ public static class ColiseumSkybridge
     public static Vector3 LiftStop(bool inner, bool upper)
     {
         Vector3 point = (inner ? InnerGate : OuterGate) + Forward(inner) * (inner ? 11f : 13f);
-        if (!upper) point.y = inner ? -2.88f : 12.12f;
+        if (!upper) point.y = inner ? -3f : 12f;
         return point;
     }
 
@@ -176,6 +176,7 @@ public static class ColiseumSkybridge
         float height = top.y - bottom.y;
         Entrance(g, inner, top - forward * (4f + LandingHalfDepth), side);
         g.RampBox(Lobby(inner) - Vector3.up * .25f, new Vector3(14, .5f, 6), yaw);
+        var accent = inner ? ColiseumFinish.Cyan : ColiseumFinish.Amber;
         // Open portals at both stops, with recessed glass between alloy ribs.
         int levels = Mathf.CeilToInt(height / 6f);
         float step = height / levels;
@@ -184,7 +185,20 @@ public static class ColiseumSkybridge
             Vector3 wing = bottom + side * (sign * 5.5f);
             g.RampBox(wing - Vector3.up * .25f, new Vector3(3, .5f, 8), yaw);
             g.RampBox(wing + Vector3.up * (height - .25f), new Vector3(3, .5f, 8), yaw);
-            // Leave the ground storey open across the public promenade.
+            // A narrow central spine supports the facade without closing the promenade.
+            Vector3 spine = wing + side * (sign * 1.25f);
+            g.FinishedPanel(spine + Vector3.up * (step * .5f), new Vector3(1.2f, step, 2.4f), yaw, ColiseumFinish.Metal);
+            g.FinishedPanel(spine + Vector3.up * .32f, new Vector3(2.1f, .64f, 3.3f), yaw, ColiseumFinish.Slate);
+            g.FinishedPanel(spine + Vector3.up * (step - .28f), new Vector3(1.6f, .56f, 11.8f), yaw, ColiseumFinish.Metal);
+            g.FinishedPanel(spine - side * (sign * .65f) + Vector3.up * (height * .5f),
+                new Vector3(.12f, height, .32f), yaw, accent);
+            for (int fin = 0; fin < 3; fin++)
+            {
+                float rise = 2.8f - fin * .65f;
+                Vector3 crown = spine + Vector3.up * (height + step + rise * .5f) + forward * ((fin - 1) * 3);
+                g.FinishedPanel(crown, new Vector3(1.1f, rise, 2.4f), yaw, ColiseumFinish.Obsidian);
+                g.FinishedPanel(crown + Vector3.up * (rise * .5f), new Vector3(1.15f, .14f, 2.5f), yaw, accent);
+            }
             for (int level = 1; level <= levels; level++)
             {
                 Vector3 center = wing + Vector3.up * ((level + .5f) * step);
@@ -194,25 +208,70 @@ public static class ColiseumSkybridge
                     Vector3 rib = center + forward * (end * 5.7f);
                     g.Box(rib, new Vector3(2, step, 1), yaw, ColiseumFinish.Metal, true);
                     g.FinishedPanel(rib + forward * (end * .57f), new Vector3(.32f, step * .85f, .14f),
-                        yaw, inner ? ColiseumFinish.Cyan : ColiseumFinish.Amber);
+                        yaw, accent);
                 }
                 g.FinishedPanel(center + side * (sign * 1.5f) + Vector3.up * (step * .5f),
                     new Vector3(.65f, .42f, 13), yaw, ColiseumFinish.Slate);
             }
         }
         g.FinishedPanel(top + Vector3.up * step, new Vector3(15, .65f, 14), yaw, ColiseumFinish.Metal);
-        var car = g.Visuals ? GameObject.CreatePrimitive(PrimitiveType.Cube) : new GameObject("Lift", typeof(BoxCollider));
+        g.FinishedPanel(top + Vector3.up * (step - .4f), new Vector3(14.4f, .15f, 13.5f), yaw, accent);
+        var car = new GameObject("Lift", typeof(BoxCollider));
         car.name = inner ? "Inner skybridge lift" : "Outer skybridge lift";
         car.layer = 3;
         car.tag = "Wall";
         car.transform.SetParent(g.Root, false);
         car.transform.SetLocalPositionAndRotation(bottom - Vector3.up * .25f, yaw);
-        car.transform.localScale = new Vector3(7.98f, .5f, 7.98f);
-        if (g.Visuals) car.GetComponent<Renderer>().sharedMaterial = g.Material(ColiseumFinish.Gold);
+        car.GetComponent<BoxCollider>().size = new Vector3(7.98f, .5f, 7.98f);
+        if (g.Visuals) BuildCabin(g, car.transform, accent);
         var body = car.AddComponent<Rigidbody>();
         body.isKinematic = true;
         body.interpolation = RigidbodyInterpolation.Interpolate;
         car.AddComponent<SkybridgeLift>().Configure(body, height);
+    }
+
+    private static void BuildCabin(ColiseumGeometry g, Transform car, ColiseumFinish accent)
+    {
+        var hull = new ColiseumHoverBus.CoachMesh();
+        var trim = new ColiseumHoverBus.CoachMesh();
+        var lights = new ColiseumHoverBus.CoachMesh();
+        hull.Panel(Vector3.zero, new Vector3(7.98f, .5f, 7.98f), .32f);
+        trim.Panel(Vector3.down * .42f, new Vector3(7.25f, .35f, 7.25f), .85f);
+        lights.Panel(Vector3.down * .63f, new Vector3(6.6f, .09f, 6.6f), .9f);
+        for (int i = 0; i < 8; i++)
+        {
+            Quaternion turn = Quaternion.Euler(0, 45 * i, 0);
+            lights.OrientedPanel(turn * new Vector3(0, .277f, 1.82f), turn, new Vector3(1.42f, .035f, .12f));
+            trim.OrientedPanel(turn * new Vector3(0, .27f, 2.1f), turn, new Vector3(1.65f, .035f, .27f));
+        }
+        for (int sign = -1; sign <= 1; sign += 2)
+        {
+            lights.Panel(new Vector3(0, .275f, sign * 3.77f), new Vector3(6.4f, .04f, .11f));
+            hull.Panel(new Vector3(sign * 3.77f, .68f, 0), new Vector3(.38f, .9f, 5.2f));
+            lights.Panel(new Vector3(sign * 3.77f, 1.16f, 0), new Vector3(.4f, .08f, 5.1f));
+            for (int end = -1; end <= 1; end += 2)
+            {
+                Vector3 post = new Vector3(sign * 3.77f, 1.76f, end * 2.65f);
+                trim.Panel(post, new Vector3(.42f, 3.04f, .48f));
+                lights.Panel(post + Vector3.forward * (end * .25f), new Vector3(.13f, 2.73f, .05f));
+                lights.Beam(new Vector3(0, .29f, end * .9f), new Vector3(sign * .64f, .29f, end * .32f), .085f);
+            }
+        }
+        Attach(hull, ColiseumFinish.Slate, "Lift armor");
+        Attach(trim, ColiseumFinish.Metal, "Lift chassis");
+        Attach(lights, accent, "Lift guidance lights");
+
+        void Attach(ColiseumHoverBus.CoachMesh parts, ColiseumFinish finish, string name)
+        {
+            var node = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+            node.transform.SetParent(car, false);
+            Mesh mesh = parts.Make(name);
+            g.Root.GetComponent<ColiseumMeshLifetime>().Own(mesh);
+            node.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = node.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = g.Material(finish);
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
     }
 }
 
@@ -232,9 +291,8 @@ internal sealed class SkybridgeLift : MonoBehaviour
 
     private Vector3 Position()
     {
-        var match = BoundaryMatchController.Instance;
-        double clock = match ? match.NetworkTime : 0;
-        const float dwell = 2.5f;
+        double clock = ColiseumMobility.Clock();
+        const float dwell = 4f;
         float travel = rise / 6f;
         float leg = dwell + travel;
         float phase = (float)(clock % (2 * leg));

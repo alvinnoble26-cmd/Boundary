@@ -1019,6 +1019,63 @@ public sealed class BoundaryMathTests
         Assert.That(ControlLayoutSettings.NormalizeCameraFieldOfView(96f), Is.EqualTo(96f));
     }
 
+    [TestCase(1950, 900)]
+    [TestCase(1600, 900)]
+    public void EditControls_IndependentButtonsAndFullWidthJump(int width, int height)
+    {
+        var root = new GameObject("Controls", typeof(Canvas));
+        var events = EventSystem.current;
+        var options = CreateRect("OptionsMenu", root.transform);
+        var priorSafe = SafeAreaFitter.SimulatedSafeArea;
+        try
+        {
+            SafeAreaFitter.SimulatedSafeArea = new Rect(40, 16, Screen.width - 80, Screen.height - 16);
+            ((RectTransform)root.transform).sizeDelta = new Vector2(width, height);
+            var editor = root.AddComponent<ControlLayoutEditorUI>();
+            editor.Build(options.gameObject);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(ControlLayoutEditorUI).GetMethod("OpenEditor", flags).Invoke(editor, null);
+            var area = (RectTransform)root.transform.Find("ControlLayoutEditor/ControlWorkspace");
+            EditableControlWidget Widget(string id) => area.Find(id).GetComponent<EditableControlWidget>();
+            var move = Widget("Move");
+            var dash = Widget("Dash");
+            var grapple = Widget("Grapple");
+            var before = dash.transform.position;
+            void Drag(EditableControlWidget widget, Vector2 target)
+            {
+                var pointer = new PointerEventData(EventSystem.current)
+                {
+                    pressPosition = RectTransformUtility.WorldToScreenPoint(null, widget.transform.position),
+                    position = target
+                };
+                widget.OnBeginDrag(pointer);
+                widget.OnDrag(pointer);
+            }
+            Drag(move, Vector2.zero);
+            Assert.AreEqual(before, dash.transform.position);
+            var grappleBefore = grapple.transform.position;
+            dash.ResizeFromPointerDelta(Vector2.right * 30);
+            Assert.Greater(dash.Scale, 1);
+            Assert.AreEqual(1f, grapple.Scale);
+            Drag(dash, new Vector2(500, 400));
+            Assert.AreNotEqual(before, dash.transform.position);
+            Assert.AreEqual(grappleBefore, grapple.transform.position);
+            grapple.ResizeFromPointerDelta(Vector2.left * 30);
+            Assert.Less(grapple.Scale, 1f);
+            var jump = Widget("Jump");
+            Drag(jump, new Vector2(5000, -5000));
+            var arc = jump.GetComponentInChildren<ColiseumTouchArc>();
+            Assert.That(jump.transform.localPosition.x + arc.outer, Is.EqualTo(area.rect.xMax).Within(.05f));
+            Assert.That(jump.transform.localPosition.y - arc.outer, Is.EqualTo(area.rect.yMin).Within(.05f));
+        }
+        finally
+        {
+            SafeAreaFitter.SimulatedSafeArea = priorSafe;
+            Object.DestroyImmediate(root);
+            if (!events && EventSystem.current) Object.DestroyImmediate(EventSystem.current.gameObject);
+        }
+    }
+
     [Test]
     public void EditControls_CameraRowsHaveCompactHandlesAndDoNotOverlap()
     {
@@ -1042,6 +1099,20 @@ public sealed class BoundaryMathTests
             RectTransform sensitivityHandle = sensitivity.Find("Handle") as RectTransform;
             RectTransform fieldOfViewHandle = fieldOfView.Find("Handle") as RectTransform;
 
+            topBar.parent.gameObject.SetActive(true);
+            foreach (var row in new[] { sensitivity, fieldOfView })
+            {
+                var slider = row.GetComponent<Slider>();
+                var track = (RectTransform)row.Find("Background");
+                foreach (float endpoint in new[] { 0f, 1f })
+                {
+                    slider.normalizedValue = endpoint;
+                    float edge = endpoint == 0f ? track.rect.xMin : track.rect.xMax;
+                    float handleX = track.InverseTransformPoint(slider.handleRect.position).x;
+                    Assert.That(handleX, Is.EqualTo(edge).Within(.01f));
+                }
+                Assert.That(slider.handleRect.rect.height, Is.EqualTo(28f).Within(.01f));
+            }
             Assert.That(sensitivityHandle.sizeDelta.y, Is.LessThanOrEqualTo(30f));
             Assert.That(fieldOfViewHandle.sizeDelta.y, Is.LessThanOrEqualTo(30f));
 

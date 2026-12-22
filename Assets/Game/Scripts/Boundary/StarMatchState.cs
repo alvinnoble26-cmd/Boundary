@@ -23,7 +23,7 @@ public struct StarMatchState : IPackedAuto
     public const float PickupRadius = 9.375f;
     internal const float PickupCooldown = 1f;
     public const float ChargeSeconds = 1.15f;
-    public const float BlasterSpeed = 30f;
+    public const float BlasterSpeed = 20f;
     // Retain the existing entry points for older charge requests and playback.
     public static float ChargedSpeed(float duration) => BlasterSpeed;
 

@@ -150,7 +150,7 @@ public sealed class ColiseumMobility : MonoBehaviour
     }
     public static bool RailPoweredNow(int index) => RailIntact(index) && RailPowered(index, Clock());
 
-    private static double Clock()
+    internal static double Clock()
     {
         var match = BoundaryMatchController.Instance;
         // A late observer can build the map before it receives its match clock.

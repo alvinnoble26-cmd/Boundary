@@ -13,6 +13,6 @@ public sealed class ControlResizeHandle : MonoBehaviour, IDragHandler
     public void OnDrag(PointerEventData eventData)
     {
         if (widget != null)
-            widget.ResizeFromPointerDelta(eventData.delta);
+            widget.ResizeFromPointerDelta(eventData.delta / GetComponentInParent<Canvas>().scaleFactor);
     }
 }
