@@ -342,16 +342,18 @@ public sealed class SkinShopUI : MonoBehaviour
             Equip(id);
             return;
         }
-        if (AscentCatalog.Load().Character(id)?.at > 0) return;
-#if UNITY_EDITOR
-        if (firebase)
+        // A legacy carousel may have no Ascent entry. Route its purchase action
+        // through the same live quote and ownership checks as the main gallery.
+        if (!(transform.parent is RectTransform root) || CharacterIndex(id)<0) return;
+        var gallery=root.GetComponentInChildren<AscentPanel>();
+        if (!gallery)
         {
-            firebase.PreviewSkinInEditor(id);
-            Refresh();
-            return;
+            AscentPanel.Install(root);
+            gallery=root.GetComponentInChildren<AscentPanel>();
         }
-#endif
-        SkinPurchaseManager.I?.PurchaseSkin(product);
+        if (!gallery) return;
+        panel.SetActive(false);
+        gallery.OpenCharacter(id);
     }
 
     private void Refresh()
@@ -368,10 +370,13 @@ public sealed class SkinShopUI : MonoBehaviour
             bool equipped = owned && selected == skin.id && !AscentOverridesSkin;
             string status = purchases?.StatusForProduct(skin.product);
             states[i].text = equipped ? "EQUIPPED" : owned ? "OWNED" :
-                offer?.at > 0 ? $"{offer.at:N0} TROPHIES" :
                 !string.IsNullOrEmpty(status) ? status :
-                purchases?.PriceForProduct(skin.product) ?? skin.fallback;
-            buttons[i].interactable = !equipped && (owned || !(offer?.at > 0));
+                offer?.amount > 0 ? $"{offer.amount:N0} SHARDS" +
+                    (offer.at>0 ? $"\nFREE AT {offer.at:N0} T" : "") : "VIEW IN SHOP";
+            states[i].enableAutoSizing=true;
+            states[i].fontSizeMin=15;
+            states[i].fontSizeMax=24;
+            buttons[i].interactable = !equipped && (owned || !purchases || !purchases.PurchaseBusy);
         }
     }
 

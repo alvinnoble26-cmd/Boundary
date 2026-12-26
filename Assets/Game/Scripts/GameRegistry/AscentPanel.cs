@@ -44,8 +44,10 @@ public sealed partial class AscentPanel : MonoBehaviour
     bool busy, confirming, offline;
     string observedUid;
     bool WalletReady => AscentClient.State!=null && AscentClient.State==user && !offline;
-    string WalletStatus => AscentClient.Uid==null ? "Sign in to load your Shards" :
-        busy ? "Checking your Shard balance..." : "Balance unavailable. Tap Refresh to retry.";
+    string WalletStatus => busy ? "Checking your Shards..." :
+        AscentClient.ReadError ?? (AscentClient.Uid==null ? "Sign in to load your Shards." : "Refresh to load your Shards.");
+    string GoalStatus => busy ? "Loading your goals..." :
+        AscentClient.ReadError ?? (AscentClient.Uid==null ? "Sign in to load your goals." : "Refresh to load your goal progress.");
     static readonly string[] Tabs = {"ROAD","SHOP","GOALS","LOCKER"};
     const int PickReward=4; // Only reachable from the locker with an earned selection.
     string GoalKey => AscentClient.Uid==null ? null : "ascent.goal."+Hash128.Compute(AscentClient.Uid);
@@ -232,6 +234,14 @@ public sealed partial class AscentPanel : MonoBehaviour
         busy = true;
         var account=AscentClient.Uid;
         bool firstSync = AscentClient.State == null;
+        if(wallet) OpenWallet();
+        if(inventory && SkinPurchaseManager.I && !SkinPurchaseManager.I.PurchaseBusy)
+        {
+#if UNITY_EDITOR
+            if(AscentClient.EditorExchange==null)
+#endif
+                SkinPurchaseManager.I.RefreshPrices();
+        }
         if(inventory && FirebaseManager.I && FirebaseManager.I.IsReady && FirebaseManager.I.CurrentUser?.UserId==account)
         {
             try { await FirebaseManager.I.RefreshSkinDataAsync(); }
@@ -256,7 +266,10 @@ public sealed partial class AscentPanel : MonoBehaviour
 
     internal void OpenShop() => OpenAt(1);
 
-    void OpenAt(int section)
+    // Older menu layouts use exactly the same account, price and confirmation checks.
+    internal void OpenCharacter(string id) => OpenAt(1,Array.FindIndex(Originals,x=>x.id==id));
+
+    void OpenAt(int section,int initial=-1)
     {
         if (overlay) return;
         Home();
@@ -269,7 +282,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         overlay.gameObject.AddComponent<GraphicRaycaster>();
         safe = Box(overlay,"EZ Frame",0,0,1540,850);
         Fit();
-        int index=section==1 ? Array.FindIndex(Originals,WearingOriginal) : -1;
+        int index=initial>=0 ? initial : section==1 ? Array.FindIndex(Originals,WearingOriginal) : -1;
         Show(section,index);
         if (Application.isPlaying) _ = Refresh(section==1);
     }
@@ -326,6 +339,8 @@ public sealed partial class AscentPanel : MonoBehaviour
         else Track();
         Detail();
         Footer(next);
+        // The wallet is a sibling of the rebuilt page. Keep it open after a
+        // balance refresh, purchase or account link, discarding stale quotes.
         if(wallet) OpenWallet();
     }
 
@@ -333,7 +348,7 @@ public sealed partial class AscentPanel : MonoBehaviour
     {
         string title=tab switch {
             0 => $"{user.trophies:N0} / 50,000 TROPHIES",
-            2 => "MASTERY    /    HUMAN DUELS",
+            2 => "MASTERY    /    RANKED 1V1",
             PickReward => $"PICK A REWARD    /    {user.choices} LEFT",
             _ => $"COLLECTED    /    {list.Length}"
         };
@@ -388,7 +403,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             else _=Refresh(tab==1 || tab==3);
         });
         message=Text(page,!WalletReady ? WalletStatus :
-            "5 Shards per duel + 4 per win   /   First 20 daily   /   10 per opponent   /   Resets at 00:00 UTC",20,Mist,34,-391,986,53);
+            "9 Shards for a win, 5 for a loss    /    20 games daily, 10 games per human opponent",20,Mist,34,-391,986,53);
         if(tab==1)
         {
             int collected=list.Count(x=>OriginalIndex(x)>=0 ? OwnsOriginal(x) : user.Owns(x.id));
@@ -400,7 +415,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             float width=664f*collected/list.Length;
             Art(page,EZSprites.Rounded,Blue,-298+width*.5f,-407,width,9);
         }
-        else if(tab==2) message.text="Complete a goal to unlock a crest for your profile. Tracking only changes what Home shows.";
+        else if(tab==2) message.text="Ranked Find Match duels count against players and CPUs. Practice and team games give no progress.";
         else if(tab==PickReward) message.text="Your pick unlocks a cosmetic in the Locker. Every 10 free capsules earns a pick.";
         else if(tab==3 && !offline && AscentClient.State!=null)
             message.text=Array.Exists(catalog.choices,x=>!user.Owns(x.id)) ?
@@ -436,8 +451,8 @@ public sealed partial class AscentPanel : MonoBehaviour
             r.title.text=catalog.Character(item.skin)?.Label ?? item.Label;
             if(tab==2)
             {
-                r.index.text=$"{Math.Min(item.amount,user.mastery.Count(item.id))} / {item.amount}";
-                r.status.text=owned ? "UNLOCKED" : TrackedGoal==item ? "TRACKING ON HOME" : item.goal;
+                r.index.text=AscentClient.State==null ? "—" : $"{Math.Min(item.amount,user.mastery.Count(item.id))} / {item.amount}";
+                r.status.text=owned ? "UNLOCKED" : WalletReady && TrackedGoal==item ? "TRACKING ON HOME" : item.goal;
                 continue;
             }
             if(original>=0)
@@ -527,7 +542,7 @@ public sealed partial class AscentPanel : MonoBehaviour
              $"SECTOR  {(zone+1):00}     /     {AscentCatalog.Chapters[zone].ToUpperInvariant()}") :
              original>=0 ? "SKINS     /     DRAG TO ROTATE" :
              tab==2 ? "MASTERY REWARD" : tab==PickReward ? "FREE LOCKER PICK" : tab==1 ? CategoryLabel(item) : "ENTROPY ZERO     /     COLLECTION",23,Color.Lerp(accent,Snow,.26f),0,284,tab==1?565:790,54);
-        if(item==null) { Text(detail,"Earn rewards in human duels",29,Snow,0,-190,760,56); return; }
+        if(item==null) { Text(detail,"Earn rewards in ranked duels",29,Snow,0,-190,760,56); return; }
         var character=catalog.Character(item.skin);
         if(character!=null || item.Skin || AscentStyle.Pose(item.id)>0 || item.name.EndsWith("tint",StringComparison.OrdinalIgnoreCase))
         {
@@ -563,9 +578,10 @@ public sealed partial class AscentPanel : MonoBehaviour
             {
                 for(int i=0;i<TierNames.Length;i++)
                     Text(detail,TierNames[i]+"\n"+TierOdds[i],18,TierColors[i],(i-2)*155,-254,153,51);
-                bool complete=Array.TrueForAll(Originals,x=>x.at>0 || x.amount<=0 || OwnsOriginal(x));
-                Text(detail,complete ? "All eligible skins collected. Capsules still grant Shards." :
-                    "Bonus 1% chance of Sun Ducker if unowned. Premium skins excluded.",19,Mist,0,-300,789,36);
+                var sunDucker=catalog.Character("sun_ducker");
+                Text(detail,sunDucker!=null && OwnsOriginal(sunDucker) ?
+                    "Sun Ducker collected. Capsules still grant Shards." :
+                    "Bonus 1% chance of Sun Ducker until you own it. No other skins drop.",19,Mist,0,-300,789,36);
             }
             else if(character!=null)
             {
@@ -585,17 +601,19 @@ public sealed partial class AscentPanel : MonoBehaviour
         {
             int count=Math.Min(item.amount,user.mastery.Count(item.id));
             Text(detail,item.goal+"    /    Cosmetic crest",23,Snow,0,-149,785,39);
+            if(!WalletReady)
+            {
+                Text(detail,GoalStatus,22,Mist,0,-211,764,54);
+                if(!busy) ButtonAt(detail,"RETRY",0,-277,388,56,true,()=>_=Refresh());
+                return;
+            }
             ProgressBar((float)count/item.amount,Gold);
             if(user.Owns(item.id))
                 ButtonAt(detail,"VIEW IN LOCKER",0,-224,502,54,true,()=>ViewLocker(item));
-            else if(AscentClient.State!=null)
+            else
                 ButtonAt(detail,TrackedGoal==item ? $"TRACKING    /    {count} OF {item.amount}" : "TRACK ON HOME",0,-224,502,54,TrackedGoal!=item,()=>ChangeGoal(item.id));
-            else Text(detail,WalletStatus,22,Mist,0,-225,740,45);
-            if(AscentClient.State!=null)
-            {
-                ButtonAt(detail,"HIDE ON HOME",-135,-289,254,48,false,()=>ChangeGoal("hidden"));
-                ButtonAt(detail,"RESET GOAL",135,-289,254,48,false,()=>ChangeGoal(null));
-            }
+            ButtonAt(detail,"HIDE ON HOME",-135,-289,254,48,false,()=>ChangeGoal("hidden"));
+            ButtonAt(detail,"RESET GOAL",135,-289,254,48,false,()=>ChangeGoal(null));
             return;
         }
         string hint=Usage(item);
@@ -635,60 +653,74 @@ public sealed partial class AscentPanel : MonoBehaviour
         bool owned=OwnsOriginal(item);
         bool equipped=owned && WearingOriginal(item);
         int cost=SkinPrice(item);
-        string price=store && item.at==0 ? store.AvailablePrice(skin.product) : null;
-        string status=store && skin.product!=null ? store.StatusForProduct(skin.product) : "";
-        string account=AscentClient.Uid;
         bool road=item.at>0;
-        bool premium=cost==0 && !road && skin.product!=null;
         bool reached=road && user.trophies>=item.at;
+        string account=AscentClient.Uid;
+        var snapshot=user;
+        var source=detail;
+        bool waiting=store && store.PurchaseBusy;
+        bool affordable=cost>0 && WalletReady && user.Balance>=cost;
+        bool canBuy=!owned && !reached && cost>0 && !waiting;
+        // A verified character inventory remains authoritative if the separate
+        // Shard service is offline. Never infer a shortfall from a cached zero.
+        bool AppleEligible() => !busy && account!=null && FirebaseManager.I && FirebaseManager.I.IsReady &&
+            FirebaseManager.I.CurrentUser?.UserId==account && FirebaseManager.I.HasCurrentSkinInventory &&
+            (!WalletReady || user.Balance<cost);
+        string price=canBuy && store && Application.platform==RuntimePlatform.IPhonePlayer && AppleEligible() ?
+            store.AvailablePrice(skin.product) : null;
+        bool apple=!string.IsNullOrWhiteSpace(price);
+        string status=store && skin.product!=null ? store.StatusForProduct(skin.product) : null;
         string caption=owned ? (skin.product==null ? "Free starter skin" : "In your collection") :
-            reached ? "Syncing your free Trophy Road skin" :
-            road && !confirming ? $"Free at {item.at:N0} trophies    /    {cost:N0} Shards to unlock early" :
+            reached ? "Your free skin is ready. Refresh to sync your Locker." :
             !string.IsNullOrEmpty(status) ? status :
-            premium ? "Premium skin    /    One-time Apple purchase" :
             !WalletReady ? $"{cost:N0} Shards    /    {WalletStatus}" :
-            user.Balance<cost ? $"{cost:N0} Shards    /    Need {cost-user.Balance:N0} more" :
+            road ? $"{cost:N0} Shards now    /    Free at {item.at:N0} trophies" :
+            !affordable ? $"{cost:N0} Shards    /    Need {cost-user.Balance:N0} more" :
             $"{cost:N0} Shards    /    Balance after purchase  {user.Balance-cost:N0}";
         Text(detail,caption,22,Mist,0,-162,554,46);
+        bool CurrentOffer() => source && source==detail && source.gameObject.activeInHierarchy && !busy &&
+            account!=null && account==AscentClient.Uid && user==snapshot && !OwnsOriginal(item) &&
+            (!road || user.trophies<item.at) && SkinPrice(item)==cost && (!store || !store.PurchaseBusy);
+        void ViewRoad() => Show(0,Array.FindIndex(catalog.road,x=>x.at==item.at));
+        bool restore=store && Application.platform==RuntimePlatform.IPhonePlayer && !waiting;
         if(equipped) Text(detail,"EQUIPPED",25,Blue,0,-224,540,54);
         else if(owned && FirebaseManager.I)
             ButtonAt(detail,"EQUIP",0,-224,510,60,true,()=>EquipOriginal(item));
-        else if(!owned && (cost>0 || premium || road))
+        else if(!owned && reached)
+            ButtonAt(detail,"REFRESH",0,-224,530,60,true,()=>_=Refresh(true));
+        else if(!owned && waiting)
+            Text(detail,"Checking your purchase...",22,Blue,0,-224,550,52);
+        else if(!owned && cost>0)
         {
-            bool apple=!string.IsNullOrEmpty(price) && account!=null && FirebaseManager.I && FirebaseManager.I.IsReady && !store.PurchaseBusy;
-            bool split=cost>0 && (apple || road) && !confirming;
-            bool shards=cost>0 && WalletReady && user.Balance>=cost && (!store || !store.PurchaseBusy);
-            if(road && !confirming)
-                ButtonAt(detail,"VIEW TROPHY ROAD",split && !reached ? 140 : 0,-224,split && !reached ? 270 : 530,60,false,()=>
-                    Show(0,Array.FindIndex(catalog.road,x=>x.at==item.at)));
-            if(!reached && shards && (!confirming || !confirmApple))
-                ButtonAt(detail,confirming ? $"SPEND {cost:N0} SHARDS?" : $"{cost:N0} SHARDS",
-                    split ? -140 : 0,-224,split ? 270 : 530,60,true,()=>{
-                    if(busy || account!=AscentClient.Uid || OwnsOriginal(item) || !WalletReady ||
-                       user.Balance<cost || (road && user.trophies>=item.at) || (store && store.PurchaseBusy)) return;
+            // Prefer an affordable Shard checkout. Only a current, localized
+            // quote can open the separate Apple confirmation.
+            if(canBuy && affordable)
+                ButtonAt(detail,confirming ? $"SPEND {cost:N0} SHARDS?" : $"{cost:N0} SHARDS",0,-224,530,60,true,()=>{
+                    if(!CurrentOffer() || !WalletReady || user.Balance<cost) return;
                     if(!confirming) { confirmApple=false; confirming=true; Detail(); return; }
                     if(!confirmApple) { confirming=false; Commit("buy",item); }
                 });
-            else if(cost>0 && !reached && !confirming && (!store || !store.PurchaseBusy))
-                ButtonAt(detail,"GET SHARDS",split ? -140 : 0,-224,split ? 270 : 530,60,true,OpenWallet);
-            if(premium && !apple)
-                Text(detail,Application.platform!=RuntimePlatform.IPhonePlayer ? "Available to buy on iPhone and iPad" :
-                    account==null ? "Sign in to buy this skin" : store && store.PurchaseBusy ? "Purchase in progress" :
-                    "Apple price unavailable. Try again later.",22,Blue,0,-224,554,52);
-            if(apple && (!confirming || confirmApple))
-                ButtonAt(detail,confirming ? $"CONTINUE TO APP STORE   /   {price}" : $"BUY   /   {price}",
-                    split ? 140 : 0,-224,split ? 270 : 530,60,!split,()=>{
-                    if(!store || store.PurchaseBusy || store.AvailablePrice(skin.product)!=price ||
-                       OwnsOriginal(item) || account!=AscentClient.Uid || !FirebaseManager.I || !FirebaseManager.I.IsReady)
-                    { StoreChanged(); return; }
-                    if(!confirming) { confirmApple=true; confirming=true; Detail(); return; }
-                    if(confirmApple) { confirming=false; store.PurchaseSkin(skin.product); }
-                });
+            else
+            {
+                if(!confirming) ButtonAt(detail,"GET SHARDS",apple ? -140 : 0,-224,apple?270:530,60,true,OpenWallet);
+                if(apple && (!confirming || confirmApple))
+                    ButtonAt(detail,confirming ? $"CONTINUE TO APP STORE   /   {price}" : $"BUY   /   {price}",
+                        confirming ? 0 : 140,-224,confirming ? 530 : 270,60,confirming,()=>{
+                        if(!CurrentOffer() || !AppleEligible() || !store || store.AvailablePrice(skin.product)!=price)
+                        { StoreChanged(); return; }
+                        if(!confirming) { confirmApple=true; confirming=true; Detail(); return; }
+                        if(confirmApple) { confirming=false; store.PurchaseSkin(skin.product); }
+                    });
+            }
         }
         if(confirming)
+        {
             ButtonAt(detail,"CANCEL",0,-293,340,50,false,()=>{ confirming=false; Detail(); });
-        else if(store && Application.platform==RuntimePlatform.IPhonePlayer && !store.PurchaseBusy)
-            ButtonAt(detail,"RESTORE PURCHASES",0,-293,360,50,false,store.RestorePurchases);
+            return;
+        }
+        bool viewRoad=road && !owned;
+        if(viewRoad) ButtonAt(detail,"VIEW TROPHY ROAD",restore?-140:0,-293,restore?270:450,50,false,ViewRoad);
+        if(restore) ButtonAt(detail,"RESTORE PURCHASES",viewRoad?140:0,-293,viewRoad?270:360,50,false,store.RestorePurchases);
     }
     bool confirmApple;
 
@@ -742,13 +774,17 @@ public sealed partial class AscentPanel : MonoBehaviour
 
     string PackPrice(string id)
     {
-        if(!WalletReady || busy || !AscentClient.Pack(id) || user.offers==null ||
-           Array.IndexOf(user.offers,id)<0) return null;
+        if(!WalletReady || busy || user.storeState=="disabled" || user.storeState=="link" ||
+           !AscentClient.Pack(id) || user.offers==null || Array.IndexOf(user.offers,id)<0) return null;
 #if UNITY_EDITOR
         if(AscentClient.EditorExchange!=null) return EditorPackPrice?.Invoke(id);
 #endif
+#if UNITY_IOS && !UNITY_EDITOR
         var store=SkinPurchaseManager.I;
         return store && !store.PurchaseBusy ? store.AvailablePrice(id) : null;
+#else
+        return null;
+#endif
     }
 
 #if UNITY_EDITOR
@@ -761,26 +797,30 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(!overlay) return;
         Clear(wallet);
         page.gameObject.SetActive(false);
-        wallet=Box(safe,"EZ Shard wallet",0,0,1540,850);
+        var source=wallet=Box(safe,"EZ Shard wallet",0,0,1540,850);
         Art(wallet,EZSprites.SoftGlow,new Color(.03f,.31f,.93f,.43f),-316,110,1880,1400);
         Text(wallet,"GET SHARDS",49,Snow,-540,366,432,76,TextAlignmentOptions.Left);
-        Text(wallet,WalletReady ? $"{user.Balance:N0} SHARDS" : "BALANCE UNAVAILABLE",25,Gold,352,366,410,62,TextAlignmentOptions.Right);
+        if(WalletReady) Text(wallet,$"{user.Balance:N0} SHARDS",25,Gold,352,366,410,62,TextAlignmentOptions.Right);
         ButtonAt(wallet,"BACK",670,366,155,61,false,CloseWallet);
 
         var earn=Art(wallet,EZSprites.Rounded,Panel,-382,-24,730,636).rectTransform;
-        Text(earn,"EARN BY PLAYING",35,Blue,0,255,664,65);
+        Text(earn,"FREE REWARDS",35,Blue,0,255,664,65);
         void Row(int i,string label,string amount,string tip)
         {
-            int y=171-i*110;
-            Art(earn,EZSprites.Rounded,Ink,0,y,665,101);
-            Text(earn,label,24,Snow,-150,y+19,308,42,TextAlignmentOptions.Left);
-            Text(earn,amount,25,Gold,150,y+19,310,42,TextAlignmentOptions.Right);
-            Text(earn,tip,20,Mist,0,y-21,608,39,TextAlignmentOptions.Left);
+            int y=177-i*89;
+            Art(earn,EZSprites.Rounded,Ink,0,y,665,82);
+            Text(earn,label,22,Snow,-150,y+17,308,38,TextAlignmentOptions.Left);
+            Text(earn,amount,23,Gold,150,y+17,310,38,TextAlignmentOptions.Right);
+            Text(earn,tip,19,Mist,0,y-17,608,34,TextAlignmentOptions.Left);
         }
-        Row(0,"HUMAN DUELS","5 FOR A LOSS   /   9 FOR A WIN","First 20 eligible 1v1s each day. Up to 10 per rival.");
-        Row(1,"DAILY BONUS","+20   /   +10   /   CAPSULE","Earn these on duels 1, 2 and 3. Resets at midnight UTC.");
-        Row(2,"TROPHY ROAD","3,850 SHARDS","Collect fixed rewards and 353 free capsules on the Road.");
-        Row(3,"FREE CAPSULES","10–500 SHARDS","1% chance of Sun Ducker until you own it.");
+        Row(0,"RANKED 1V1","UP TO 9 SHARDS PER GAME","Win 9 Shards or get 5 for a loss. Daily bonuses are extra.");
+        Row(1,"BASE SHARDS","FIRST 20 GAMES DAILY","Only 10 games against the same person count. CPU games count too.");
+        Row(2,"DAILY BONUS","+20   /   +10   /   CAPSULE","Game 1 adds 20 Shards, game 2 adds 10, game 3 gives a capsule.");
+        Row(3,"TROPHY ROAD","3,850 SHARDS","Earn fixed rewards and 353 free capsules on the Road.");
+        var sunDucker=catalog.Character("sun_ducker");
+        Row(4,"FREE CAPSULES","10–500 SHARDS",sunDucker!=null && OwnsOriginal(sunDucker) ?
+            "You own Sun Ducker. Capsules still grant Shards." :
+            "Only Sun Ducker can drop. Each capsule has a 1% chance.");
         ButtonAt(earn,"VIEW TROPHY ROAD",0,-257,660,62,true,()=>{
             Clear(wallet); wallet=null; Show(0,-1);
         });
@@ -789,42 +829,58 @@ public sealed partial class AscentPanel : MonoBehaviour
         Text(shop,"BUY SHARDS",35,Gold,0,255,660,65);
         var store=SkinPurchaseManager.I;
         int available=0;
-        var source=wallet;
         for(int i=0;i<AscentClient.Packs.Length;i++)
         {
             string pack=AscentClient.Packs[i];
-            int amount=int.Parse(pack.Split('.').Last());
             string price=PackPrice(pack);
-            int y=154-i*121;
+            if(string.IsNullOrWhiteSpace(price)) continue;
+            int amount=int.Parse(pack.Split('.').Last());
+            int y=154-available++*121;
             Art(shop,EZSprites.Rounded,Ink,0,y,665,109);
             for(int j=0;j<=i;j++)
                 AscentShopArt.Draw(shop,AscentShopArt.Design.Shard,j==i ? Blue : Gold,-276+(j-i)*17,y+(j%2)*7,49,56);
             Text(shop,$"{amount:N0} SHARDS",29,Snow,-104,y,242,60,TextAlignmentOptions.Left);
-            if(!string.IsNullOrWhiteSpace(price))
-            {
-                available++;
-                ButtonAt(shop,"BUY   /   "+price,191,y,235,65,true,()=>{
-                    if(source && wallet==source && PackPrice(pack)==price) ConfirmPack(pack,price);
-                });
-            }
-            else Text(shop,"UNAVAILABLE",20,Mist,191,y,232,62);
+            ButtonAt(shop,"BUY   /   "+price,191,y,235,65,true,()=>{
+                if(source && wallet==source && PackPrice(pack)==price) ConfirmPack(pack,price);
+            });
         }
-        string note=!WalletReady ? WalletStatus :
-            store && store.PurchaseBusy ? "Checking your purchase..." :
-            available>0 ? "One-time purchases. You receive the exact amount shown." :
-            FirebaseManager.I && FirebaseManager.I.CurrentUser?.IsAnonymous==true ? "Link your guest account before buying Shards." :
-            Application.platform!=RuntimePlatform.IPhonePlayer ? "Apple purchases are only available in the iOS app." :
-            user.offers?.Length>0 ? "Apple prices unavailable. Refresh and try again." :
-            "No packs are available for this account right now.";
-        if(WalletReady && store)
+        bool link=WalletReady && (user.storeState=="link" || (string.IsNullOrEmpty(user.storeState) &&
+            FirebaseManager.I && FirebaseManager.I.CurrentUser?.IsAnonymous==true));
+        string note;
+        if(busy) note="Checking your account and store prices...";
+        else if(!WalletReady) note=WalletStatus;
+        else if(store && store.PurchaseBusy) note="Checking your purchase...";
+        else if(available>0) note="One-time purchases. Shards are saved to your game account.";
+        else if(link) note="Link your guest account to buy Shards.";
+        else if(user.storeState=="disabled") note="Shard sales are turned off. You can still earn Shards by playing.";
+        else if(Application.platform!=RuntimePlatform.IPhonePlayer) note="Apple purchases are available in the iOS app.";
+        else if(user.review) note="Your purchases are under review. Contact support for help.";
+        else if(user.offers==null || user.offers.Length==0) note="Your balance or pending purchases cover the remaining items.";
+        else note="Apple prices have not loaded. Refresh to request them again.";
+        if(WalletReady && !busy && store && !link && user.storeState!="disabled")
             foreach(string pack in AscentClient.Packs)
             {
                 string status=store.StatusForProduct(pack);
-                if(!string.IsNullOrEmpty(status)) note=status;
+                if(!string.IsNullOrEmpty(status)) { note=status; break; }
             }
-        Text(shop,note,21,Mist,0,-186,673,55);
-        ButtonAt(shop,"REFRESH",0,-257,660,62,false,()=>_=Refresh(true));
-        Text(wallet,"Shards unlock cosmetics except premium skins. Practice and team matches give no career rewards.",21,Mist,0,-381,1470,58);
+        if(available==0)
+        {
+            AscentShopArt.Draw(shop,AscentShopArt.Design.Shard,Blue,0,102,110,129);
+            Text(shop,note,24,Snow,0,-22,641,82).textWrappingMode=TextWrappingModes.Normal;
+            Text(shop,"Shards unlock skins, emotes, banners and other cosmetics.",20,Mist,0,-112,622,60);
+        }
+        else Text(shop,note,21,Mist,0,-186,673,55);
+#if UNITY_IOS && !UNITY_EDITOR
+        var account=AscentClient.Uid;
+        if(link && !busy && FirebaseManager.I)
+            ButtonAt(shop,"LINK ACCOUNT",0,-180,660,58,true,()=>{
+                if(source && source==wallet && WalletReady && account==AscentClient.Uid && FirebaseManager.I)
+                    FirebaseManager.I.OpenAccount(true);
+            });
+#endif
+        ButtonAt(shop,busy ? "CHECKING..." : "REFRESH",0,-257,660,62,false,()=>_=Refresh(true));
+        Text(wallet,"Ranked 1v1 includes Find Match CPUs. Daily rewards reset at midnight UTC. Practice and 2v2 give no rewards.",
+            21,Mist,0,-381,1470,58);
     }
 
     void ConfirmPack(string pack,string price)

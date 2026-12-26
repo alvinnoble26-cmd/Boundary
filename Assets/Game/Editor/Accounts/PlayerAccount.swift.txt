@@ -562,7 +562,7 @@ private struct AccountView: View {
         } else {
             let deleting = model.screen == .remove
             if deleting {
-                Text("Permanently delete this account, username and progress? Apple purchases can be restored. Limited transaction and backup records may remain.").font(.callout)
+                Text("Permanently delete this account, username, progress and Shard balance? Only skins bought directly from Apple can be restored. Limited transaction and backup records may remain.").font(.callout)
             } else { email }
             if model.provider == "password" { password }
             primary(deleting ? "Permanently delete" : "Verify new email",danger:deleting) {

@@ -124,17 +124,23 @@ public class GameManager : MonoBehaviour
         ColiseumAdmission.Capacity > 0 ? ColiseumAdmission.Capacity : onlineCapacity;
     internal bool TeamMatch => RequiredPlayerObjects == 4;
     internal bool TeamPractice => IsCpuPractice && TeamMatch;
+    internal string CpuOpponentName { get; private set; }
+    internal int FallbackCpuTrophies { get; private set; } = -1;
+    private int previousFallbackName = -1;
 
     internal bool RiftMatch { get; private set; } =
         ColiseumAdmission.Capacity > 0 && System.Environment.GetEnvironmentVariable("BOUNDARY_MODE") == "rift";
 
-    internal void JoinAllocation(int size, string credential, string address, int port, bool queued, bool rift = false, bool hosting = false)
+    internal void JoinAllocation(int size, string credential, string address, int port, bool queued, bool rift = false,
+        bool hosting = false, int cpuName = -1)
     {
         RiftMatch = rift;
         onlineCapacity = size;
         ColiseumAdmission.Credential = credential;
         SetLobbyInfo("", "");
         RememberAllocation(queued, hosting);
+        // Presentation only. Only the server environment reserves seats and sets difficulty.
+        if (queued && size == 2) CpuOpponentName = BoundaryCpuRules.DuelName(cpuName);
         ConnectClientToServer(address, port, queued);
     }
 
@@ -152,6 +158,8 @@ public class GameManager : MonoBehaviour
         Entry = MatchEntry.Legacy;
         allocationOwner = null;
         LastHighlight = "";
+        CpuOpponentName = null;
+        FallbackCpuTrophies = -1;
     }
 
     private void Awake()
@@ -163,6 +171,8 @@ public class GameManager : MonoBehaviour
         }
 
         I = this;
+        if (ColiseumAdmission.Capacity == 2 && ColiseumAdmission.CpuCount == 1)
+            CpuOpponentName = BoundaryCpuRules.DuelName(ColiseumAdmission.DuelCpuName);
         HasStarTutorialFeat = !IsServerBuild() && PlayerPrefs.GetInt(StarTutorialFeatPreference, 0) == 1;
         DontDestroyOnLoad(gameObject);
 
@@ -754,7 +764,8 @@ private IEnumerator WaitForBothLoadedPlayers()
         }
         int loadedPlayers = players.Length;
 
-        if (opponentReady && connectedPlayers >= (isPracticeMode ? 1 : requiredPlayers - ColiseumAdmission.CpuCount) &&
+        bool namedDuel = requiredPlayers == 2 && CpuOpponentName != null;
+        if (opponentReady && connectedPlayers >= (isPracticeMode || namedDuel ? 1 : requiredPlayers - ColiseumAdmission.CpuCount) &&
             loadedPlayers >= requiredPlayers)
             break;
 
@@ -774,7 +785,7 @@ private IEnumerator WaitForBothLoadedPlayers()
                 returnToServerSelector = true;
                 yield return DisconnectRoutine();
             }
-            else yield return StartPracticeRoutine(true);
+            else yield return StartPracticeRoutine(true, rift: RiftMatch, matchFallback: true);
             yield break;
         }
 
@@ -938,6 +949,11 @@ private bool IsConnectedToServer()
             StartCoroutine(StartPracticeRoutine(true, rift: rift, teams: teams));
     }
 
+    internal void PlayFallbackCpuMatch(bool rift)
+    {
+        if (!isBusy) StartCoroutine(StartPracticeRoutine(true, rift: rift, matchFallback: true));
+    }
+
     internal bool ExtendedStarLesson { get; private set; }
 
     internal void PlayStarTutorial(bool rift = false, bool extended = false)
@@ -964,9 +980,19 @@ private bool IsConnectedToServer()
         else PlayStarTutorial(rift, ExtendedStarLesson);
     }
 
-    private IEnumerator StartPracticeRoutine(bool cpu, bool tutorial = false, bool rift = false, bool teams = false)
+    private IEnumerator StartPracticeRoutine(bool cpu, bool tutorial = false, bool rift = false, bool teams = false,
+        bool matchFallback = false)
     {
         ClearMatchContext();
+        if (cpu && matchFallback && !teams && !tutorial)
+        {
+            int count = BoundaryCpuRules.NameCount;
+            int index = UnityEngine.Random.Range(0, previousFallbackName < 0 ? count : count - 1);
+            if (previousFallbackName >= 0 && index >= previousFallbackName) index++;
+            previousFallbackName = index;
+            CpuOpponentName = BoundaryCpuRules.DuelName(index);
+            FallbackCpuTrophies = Mathf.Clamp(AscentClient.State?.trophies ?? 0, 0, 50000);
+        }
         RiftMatch = cpu && rift;
         onlineCapacity = cpu && teams && !tutorial ? 4 : 2;
         ColiseumAdmission.Credential = null;
@@ -1368,7 +1394,8 @@ private bool IsConnectedToServer()
 
         if (LastMatchWasCpu && lastMatchResult != MatchResult.None)
         {
-            PlayCpuMatch(RiftMatch,TeamMatch);
+            if (FallbackCpuTrophies >= 0) PlayFallbackCpuMatch(RiftMatch);
+            else PlayCpuMatch(RiftMatch,TeamMatch);
             return;
         }
 

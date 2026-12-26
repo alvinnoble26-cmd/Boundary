@@ -56,7 +56,8 @@ internal class AscentProgress
         public string[] grants;
     }
     public int earned, paid, trophies, daily, boxes, choices;
-    public string token, equipped;
+    public bool review;
+    public string token, equipped, storeState;
     public int[] remaining = {5,3,1,1};
     public string[] owned = Array.Empty<string>(), offers = Array.Empty<string>();
     public Receipt last, reveal;
@@ -71,6 +72,11 @@ internal static class AscentClient
     static string owner;
     static AscentProgress state;
     static int sequence;
+    static string errorOwner, readError;
+    internal static string ReadError => errorOwner == Uid ? readError : null;
+    static Task<bool> reading;
+    static string readUid, readSlot;
+    static int readTicket;
 #if UNITY_EDITOR
     // PlayMode can replay a local emulator transcript without touching a signed-in profile.
     internal static Func<string,string> EditorExchange { get; set; }
@@ -94,11 +100,37 @@ internal static class AscentClient
         public int version = 1, price;
     }
 
-    internal static async Task<bool> Send(string action = "read",string id = "",int price = 0,string jws = null)
+    [Serializable] class Delivery { public bool ok = false; }
+
+    internal static Task<bool> Send(string action = "read",string id = "",int price = 0,string jws = null)
     {
         var uid = Uid;
-        if (uid == null) return false;
+        if (uid == null) return Task.FromResult(false);
+        if (action == "read" && readUid == uid && readSlot == Slot && readTicket == sequence &&
+            reading != null && !reading.IsCompleted) return reading;
         int ticket = ++sequence;
+        var task = Exchange(uid,ticket,action,id,price,jws);
+        if (action == "read" && ticket == sequence)
+        {
+            readUid = uid;
+            readSlot = Slot;
+            readTicket = ticket;
+            reading = task;
+        }
+        return task;
+    }
+
+    static async Task<bool> Exchange(string uid,int ticket,string action,string id,int price,string jws)
+    {
+        bool Fail(string message)
+        {
+            if (action == "read" && ticket == sequence && Uid == uid)
+            {
+                errorOwner = uid;
+                readError = message;
+            }
+            return false;
+        }
         try
         {
             var payload = new Request {action=action,id=id,price=price,slot=Slot,jws=jws};
@@ -107,24 +139,48 @@ internal static class AscentClient
             if (EditorExchange!=null) return Receive(uid,EditorExchange(json));
 #endif
             var token = await FirebaseManager.I.GetIdTokenAsync();
-            if (uid != Uid || string.IsNullOrEmpty(token)) return false;
-            using var req = new UnityWebRequest("https://us-central1-entropy-7c113.cloudfunctions.net/ascentAccount","POST");
-            req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
-            req.downloadHandler = new DownloadHandlerBuffer();
-            req.timeout = 10;
-            req.SetRequestHeader("Authorization","Bearer "+token);
-            req.SetRequestHeader("Content-Type","application/json");
-            await req.SendWebRequest();
-            if (req.result != UnityWebRequest.Result.Success || Uid != uid) return false;
-            if (action == "verify") { _ = Send(); return true; }
-            if (ticket != sequence)
+            for (int attempt=0; ; attempt++)
             {
-                if (action != "read") return await Send();
-                return false;
+                if (uid != Uid || string.IsNullOrEmpty(token)) return Fail("Sign in again to load progress.");
+                using var req = new UnityWebRequest("https://us-central1-entropy-7c113.cloudfunctions.net/ascentAccount","POST");
+                req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.timeout = action == "verify" ? 35 : 15;
+                req.SetRequestHeader("Authorization","Bearer "+token);
+                req.SetRequestHeader("Content-Type","application/json");
+                // Unity throws on HTTP errors when awaiting the operation directly.
+                var operation = req.SendWebRequest();
+                while (!operation.isDone) await Task.Yield();
+                if (Uid != uid) return false;
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    long status = req.responseCode;
+                    if (action == "read" && attempt == 0 && ticket == sequence &&
+                        (status == 401 || status == 0 || status >= 500))
+                    {
+                        if (status == 401) token = await FirebaseManager.I.CurrentUser.TokenAsync(true);
+                        else await Task.Delay(800);
+                        if (ticket != sequence) return State != null;
+                        continue;
+                    }
+                    return Fail(status switch {
+                        401 => "Sign in again to load progress.",
+                        403 or 404 => "The game’s progress service is not active yet.",
+                        0 => "Can’t connect. Check your connection and retry.",
+                        _ => "Couldn’t load progress. Please retry."
+                    });
+                }
+                if (action == "verify")
+                {
+                    if (JsonUtility.FromJson<Delivery>(req.downloadHandler.text)?.ok != true) return false;
+                    _ = Send();
+                    return true;
+                }
+                if (ticket != sequence) return action == "read" ? State != null : await Send();
+                return Receive(uid,req.downloadHandler.text) || Fail("Couldn’t sync progress. Please retry.");
             }
-            return Receive(uid,req.downloadHandler.text);
         }
-        catch (Exception) { return false; }
+        catch (Exception) { return Fail("Couldn’t load progress. Please retry."); }
     }
 
     static bool Receive(string uid,string json)
@@ -135,6 +191,7 @@ internal static class AscentClient
         updated.pending ??= Array.Empty<AscentProgress.Capsule>();
         owner = uid;
         state = updated;
+        errorOwner = readError = null;
         Changed?.Invoke();
         return true;
     }
@@ -158,8 +215,9 @@ internal static class AscentClient
             if (r?.slot == slot)
             {
                 var catalog=AscentCatalog.Load();
+                string limit = r.left < 0 ? "CPU duel" : $"{r.left} rewarded games left vs this rival today";
                 string summary = !string.IsNullOrEmpty(r.reason) ? r.reason :
-                    $"+{r.trophies} trophies    +{r.shards} Shards    {r.left} pair rewards left today\n" +
+                    $"+{r.trophies} trophies    +{r.shards} Shards    {limit}\n" +
                     $"Match {r.match}    Daily {r.daily}    Road {r.milestones}";
                 foreach (var id in r.grants ?? Array.Empty<string>())
                 {

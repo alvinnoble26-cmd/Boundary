@@ -85,9 +85,10 @@ public sealed class AscentGalleryTests
             Tap(view,"SOLMOLT");
             Tap(view,"GET SHARDS");
             string[] Labels()=>view.GetComponentsInChildren(Label).Select(Text).ToArray();
-            CollectionAssert.Contains(Labels(),"EARN BY PLAYING");
+            CollectionAssert.Contains(Labels(),"FREE REWARDS");
             CollectionAssert.Contains(Labels(),"BUY SHARDS");
-            Assert.AreEqual(3,Labels().Count(s=>s=="UNAVAILABLE"));
+            CollectionAssert.DoesNotContain(Labels(),"UNAVAILABLE");
+            CollectionAssert.Contains(Labels(),"UP TO 9 SHARDS PER GAME");
             Assert.IsFalse(Labels().Any(s=>s.StartsWith("BUY   /")));
             yield return Capture("Wallet-Offline");
             enabled=true;
@@ -110,7 +111,8 @@ public sealed class AscentGalleryTests
             owner.SetValue(null,"other-account");
             Tap(view,"CONTINUE TO APP STORE");
             Assert.AreEqual(0,writes,"An account change must invalidate a previous confirmation");
-            CollectionAssert.Contains(Labels(),"BALANCE UNAVAILABLE");
+            CollectionAssert.DoesNotContain(Labels(),"BALANCE UNAVAILABLE");
+            Assert.IsFalse(Labels().Any(x=>x.StartsWith("BUY   /")));
             owner.SetValue(null,prior);
             Tap(view,"REFRESH");
             Tap(view,"BUY   /   $0.59");
@@ -190,8 +192,8 @@ public sealed class AscentGalleryTests
                 var card=grid.GetComponentsInChildren(Label).Single(x=>Text(x)==name).transform.parent;
                 var tags=card.GetComponentsInChildren(Label).Select(Text).ToArray();
                 if(price>0) CollectionAssert.Contains(tags,$"{price:N0} SHARDS",name);
-                if(price==0 && at==0 && name!="BEARD") CollectionAssert.Contains(tags,"PREMIUM",name);
-                if(at>0) CollectionAssert.Contains(tags,$"{at:N0} TROPHIES",name);
+                if(name!="BEARD") Assert.Greater(price,0,name);
+                if(at>0) CollectionAssert.Contains(tags,$"FREE AT {at:N0} T",name);
                 Tap(card.GetComponent(Button));
                 Assert.AreEqual(1,view.GetComponentsInChildren<Transform>().Count(x=>x.name=="EZ Preview"),name);
             }
@@ -204,8 +206,8 @@ public sealed class AscentGalleryTests
             Tap(view,"CANCEL");
             Assert.AreEqual(0,writes);
             Tap(view,"FLIPSHRED");
-            Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x).Contains("Premium skin")));
-            yield return Capture("Premium");
+            Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x).Contains("Need 9,170 more")));
+            yield return Capture("ShardShortfall");
             Tap(view,"SOLMOLT");
             Assert.IsNull(DetailButton(view,$"{15000:N0} SHARDS"),"Insufficient Shards must block checkout");
             Tap(view,"VIEW ROAD");

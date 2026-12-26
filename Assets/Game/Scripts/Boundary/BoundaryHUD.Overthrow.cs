@@ -307,6 +307,15 @@ public sealed partial class BoundaryHUD
                 phaseFill.color = cyan ? new Color(.12f,.91f,1f) : new Color(1f,.46f,.08f);
                 timerText.text = $"Cyan {stars.cyanScore}/2\nOrange {stars.orangeScore}/2";
             }
+            else if (GameManager.I && GameManager.I.CpuOpponentName != null)
+            {
+                phaseText.rectTransform.anchorMax = new Vector2(.48f, 1f);
+                timerText.rectTransform.anchorMin = new Vector2(.48f, 0f);
+                timerText.resizeTextForBestFit = true;
+                timerText.resizeTextMinSize = 13;
+                timerText.resizeTextMaxSize = 19;
+                timerText.text = $"You {mine}/2\n{GameManager.I.CpuOpponentName} {theirs}/2";
+            }
             else timerText.text = !match.OverthrowActive ? $"Goals {mine}" : $"You {mine}/2\nRival {theirs}/2";
         }
         bool clash = Time.unscaledTime < swordClashUntil;

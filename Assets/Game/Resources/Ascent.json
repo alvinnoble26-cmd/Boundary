@@ -492,9 +492,9 @@
   {"id":"beard","name":"Beard","amount":0,"at":0},
   {"id":"turtle","name":"Turtle","amount":1500,"at":20000},
   {"id":"sun_ducker","name":"Sun Ducker","amount":5000,"at":0},
-  {"id":"stripes","name":"Stripes","amount":0,"at":0},
-  {"id":"burponaut","name":"Burponaut","amount":0,"at":0},
-  {"id":"flipshred","name":"Flipshred","amount":0,"at":0},
+  {"id":"stripes","name":"Stripes","amount":5000,"at":0},
+  {"id":"burponaut","name":"Burponaut","amount":10000,"at":0},
+  {"id":"flipshred","name":"Flipshred","amount":15000,"at":0},
   {"id":"solmolt","name":"Solmolt","amount":15000,"at":50000}
  ],
  "mastery": [

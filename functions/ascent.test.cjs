@@ -174,7 +174,7 @@ integration("code lobby binding, private environment and signed seat isolation",
 
 test("pack excess boundary, exact coverage and no spendable catalog",()=>{
   const p=a.fresh();
-  p.earned=56799;
+  p.earned=86799;
   assert.equal(a.allowed(p,500),true);
   assert.equal(a.allowed(p,2600),false);
   p.earned++;
@@ -223,7 +223,7 @@ integration("audit reconstructs both buckets and catches drift and repeated rece
 
 test("yearly budgets at the common drop floor and trophy cap",()=>{
   const stock=[...catalog.shop,...catalog.skins].reduce((s,item)=>s+item.amount,0);
-  assert.equal(stock,56800);
+  assert.equal(stock,86800);
   for(const [rounds,wins,boxes,total] of [[10,5,513,45480],[20,12,718,76000],[20,20,718,87680]]) {
     const p=a.fresh();
     for(let day=0;day<365;day++)
@@ -313,20 +313,21 @@ integration("legacy balances, Apple unlocks and earned road milestone survive mi
   assert.equal((await read(uid)).pending.length,0);
 });
 
-integration("no paid character can be bought with either Shard balance or unlocked by choice",async()=>{
+integration("character purchases require exact Shard quotes and never consume a free choice",async()=>{
   const uid=id(),p=a.fresh();
   p.earned=50000; p.paid=50000; p.choices=10;
   await wallet(uid).create(p);
-  for (const [id,previous] of [["stripes",5000],["burponaut",10000],["flipshred",15000]]) {
-    for (const price of [0,previous/2,previous]) {
-      await assert.rejects(a.account(db,uid,{action:"buy",id,price,version:1}));
-      await assert.rejects(a.account(db,uid,{action:"choose",id,price,version:1}));
-    }
+  for (const [id,price] of [["stripes",5000],["burponaut",10000],["flipshred",15000]]) {
+    for (const stale of [0,price/2])
+      await assert.rejects(a.account(db,uid,{action:"buy",id,price:stale,version:1}));
+    await assert.rejects(a.account(db,uid,{action:"choose",id,price,version:1}));
+    for (let i=0;i<2;i++) await a.account(db,uid,{action:"buy",id,price,version:1});
   }
   const snapshot=await a.account(db,uid,{action:"read"},true,true);
   assert.deepEqual(snapshot.offers,[]);
-  assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices,snapshot.owned],[50000,50000,10,[]]);
-  assert.equal((await wallet(uid).collection("ledger").get()).size,0);
+  assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices],[20000,50000,10]);
+  assert.deepEqual(snapshot.owned,["stripes","burponaut","flipshred"]);
+  assert.equal((await wallet(uid).collection("ledger").get()).size,3);
   const legacy=id();
   await wallet(legacy).create({...a.fresh(),owned:["stripes","burponaut","flipshred"]});
   assert.deepEqual((await read(legacy)).owned,["stripes","burponaut","flipshred"]);
@@ -420,7 +421,7 @@ test("choice credit never exceeds remaining designs and old balances are preserv
 
 integration("concurrent top-ups reserve inventory and stale holds expire without losing orders",async()=>{
   const uid=id(),p=a.fresh();
-  p.earned=56799;
+  p.earned=86799;
   await wallet(uid).create(p);
   const productId="com.alvin.entropy.shards.500";
   const reserve=()=>a.account(db,uid,{action:"intent",id:productId},true,true);

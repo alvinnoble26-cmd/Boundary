@@ -191,7 +191,7 @@ The queue and private rooms use 15-second membership leases. A public match
 starts when all slots fill. Dyson and Rift Rings match separately at either size.
 In public 2v2, after 90 seconds for the oldest live ticket, the allocator keeps the waiting
 humans and fills open seats with server-controlled CPUs. It never replaces
-departures during play. Public 1v1 keeps its local CPU fallback at two minutes.
+departures during play. Build 31 opts into a hosted CPU after 90 seconds in public 1v1 when ASCENT_REWARDS is enabled and a server slot is available. Only the allocator sets the CPU name index and difficulty from a private trophy snapshot. Update the v23 Linux image and provisioner before enabling these reservations. BOUNDARY_CPU_NAME and BOUNDARY_CPU_TROPHIES must accompany a two-seat roster ending in cpu. Never pass the settlement key to a client. Older clients and searches that cannot reserve a server keep their unranked local CPU fallback at two minutes.
 A private room stays open for up to ten minutes. Start requires the
 owner and a full, live roster in the same transaction. A reserved server wins
 a simultaneous cancellation. The pool is limited to four active servers.

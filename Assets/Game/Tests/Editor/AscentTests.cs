@@ -194,10 +194,10 @@ public class AscentTests
         }
         Assert.AreEqual(20000,c.Character("turtle").at);
         Assert.AreEqual(50000,c.Character("solmolt").at);
-        Assert.AreEqual(3,c.skins.Count(x=>x.amount>0));
-        CollectionAssert.AreEquivalent(new[]{"stripes","burponaut","flipshred"},c.skins
-            .Where(x=>x.id!="beard" && x.amount==0 && x.at==0).Select(x=>x.id));
-        CollectionAssert.AreEqual(new[]{5000},c.skins.Where(x=>x.amount>0 && x.at==0).Select(x=>x.amount));
+        Assert.AreEqual(6,c.skins.Count(x=>x.amount>0));
+        Assert.AreEqual(0,c.Character("beard").amount);
+        CollectionAssert.AreEqual(new[]{5000,5000,10000,15000},
+            new[]{"sun_ducker","stripes","burponaut","flipshred"}.Select(id=>c.Character(id).amount));
         CollectionAssert.AreEqual(new[]{3,3,5},c.mastery.Select(x=>x.amount));
         foreach(var crest in c.mastery) Assert.AreSame(crest,c.Find(crest.id));
     }

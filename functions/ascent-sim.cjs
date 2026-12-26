@@ -29,7 +29,7 @@ for(const rate of [30,50,70]) {
   assert.deepEqual(Object.values(metrics).map(series=>series[4999]),expected[rate]);
 }
 
-// Save from zero. A free drop can also unlock one of the four non-milestone skins.
+// Save from zero. Only Sun Ducker can also unlock via the separate free drop.
 const {skins}=require("./ascent.json");
 const costs=[...new Set(skins.filter(x=>x.amount).map(x=>x.amount))].sort((a,b)=>a-b);
 const both=skins.filter(x=>x.at).reduce((n,x)=>n+x.amount,0);

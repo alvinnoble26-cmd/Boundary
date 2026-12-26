@@ -288,7 +288,10 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
         }
 
         NetworkManager activeManager = NetworkManager.main;
-        if (ascentSlot != null && activeManager != null && activeManager.playerCount != 2) ascentInterrupted = true;
+        // A reserved CPU is an authoritative fighter, never a transport connection.
+        if (ascentSlot != null && activeManager != null &&
+            activeManager.playerCount != ColiseumAdmission.Capacity - ColiseumAdmission.CpuCount)
+            ascentInterrupted = true;
         if (activeManager != null && activeManager.playerCount == 0)
         {
             if (emptyRoundStartedAt < 0f)
@@ -330,9 +333,10 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
         bool awaitingFreshConnections)
     {
         // A transport connection does not mean its player has loaded the arena.
-        int requiredHumans = requiredPlayers == 4 ? requiredPlayers - ColiseumAdmission.MatchCpus : requiredPlayers;
+        int requiredHumans = requiredPlayers - ColiseumAdmission.MatchCpus;
         return loadedPlayers >= requiredPlayers &&
-            ((requiredPlayers == 2 && !awaitingFreshConnections) || connectedPlayers >= requiredHumans);
+            ((requiredPlayers == 2 && ColiseumAdmission.Capacity == 0 && !awaitingFreshConnections) ||
+             connectedPlayers >= requiredHumans);
     }
 
     private void TickMatchState()

@@ -74,6 +74,13 @@ public sealed partial class BoundaryHUD
             for (int j=0; j<RiftRound.Target; j++)
                 ringPips[i,j] = Art("Ring progress",EZSprites.Rounded,Color.clear,sign*(81+22*j),-26,18,6);
             var toast = Label("Ring event",sign*220,-68,284,21,tint);
+            if (GameManager.I && GameManager.I.CpuOpponentName != null)
+            {
+                ringCarriers[i].resizeTextForBestFit = toast.resizeTextForBestFit = true;
+                ringCarriers[i].resizeTextMinSize = toast.resizeTextMinSize = 12;
+                ringCarriers[i].resizeTextMaxSize = 17;
+                toast.resizeTextMaxSize = 21;
+            }
             toast.gameObject.AddComponent<Outline>().effectColor = Color.black;
             ringEvents[i] = toast;
         }
@@ -111,7 +118,8 @@ public sealed partial class BoundaryHUD
     private string CarrierName(int seat)
     {
         if (seat == match.RingSeat(localState)) return "YOU";
-        if (!GameManager.I || !GameManager.I.TeamMatch) return "RIVAL";
+        if (!GameManager.I || !GameManager.I.TeamMatch)
+            return GameManager.I && GameManager.I.CpuOpponentName != null ? GameManager.I.CpuOpponentName : "RIVAL";
         return (seat>0 ? "C" : "O") + Mathf.Abs(seat);
     }
 
@@ -195,7 +203,7 @@ public sealed partial class BoundaryHUD
                 int count = i==0 ? state.Cyan : state.Orange;
                 ringTotals[i].text = count.ToString();
                 ringCarriers[i].text = teams ? $"{CarrierName(side)}  {state.Count(side)}    {CarrierName(2*side)}  {state.Count(2*side)}" :
-                    me==side ? "YOU" : "RIVAL";
+                    CarrierName(side);
                 for (int j=0; j<RiftRound.Target; j++)
                     ringPips[i,j].color = j<count ? tint : new Color(.27f,.32f,.45f,.64f);
             }

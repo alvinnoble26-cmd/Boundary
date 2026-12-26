@@ -241,7 +241,8 @@ public class MenuUIController : MonoBehaviour
         if (GameManager.I && GameManager.I.TeamMatch) return $"Cyan {cyan}   ·   Orange {orange}";
         int winner = Mathf.Max(cyan, orange);
         int runnerUp = Mathf.Min(cyan, orange);
-        return won ? $"Me: {winner}\nRival: {runnerUp}" : $"Me: {runnerUp}\nRival: {winner}";
+        string rival = GameManager.I && GameManager.I.CpuOpponentName != null ? GameManager.I.CpuOpponentName : "Rival";
+        return won ? $"Me: {winner}\n{rival}: {runnerUp}" : $"Me: {runnerUp}\n{rival}: {winner}";
     }
 
     // The shipped Menu can have the card and headings but no serialized reason labels.

@@ -11,7 +11,7 @@ const expiry = now => Timestamp.fromMillis(now + 3600000);
 // Reserve the complete roster in the same transaction as the last join/start.
 // Only the creation trigger can spend a server slot. Never return the roster or
 // another player's admission credential to a caller.
-async function allocate(tx, root, players, now, size, mode) {
+async function allocate(tx, root, players, now, size, mode, cpuTrophies = null) {
   await tx.get(root);
   const servers = root.collection("servers");
   const active = await tx.get(servers.where("active", "==", true));
@@ -25,6 +25,7 @@ async function allocate(tx, root, players, now, size, mode) {
   const seats = players.map(() => randomBytes(24).toString("hex"));
   while (seats.length < size) seats.push("cpu");
   tx.create(ref, {...route, players, seats, mode,
+    ...(cpuTrophies !== null ? {rankedCpu:true, cpuTrophies, cpuName:randomInt(5000)} : {}),
     ...(size === 2 && process.env.ASCENT_REWARDS === "1" ? {ascentKey: randomBytes(32).toString("hex")} : {}),
     match: ref.id, active: true, ready: false, state: "reserved", created: now, deadline: now + 180000});
   return ref.id;
@@ -36,6 +37,7 @@ async function assignment(tx, root, slot, uid, now) {
   if (seat < 0 || !compatible(server) || !server.active || server.deadline <= now ||
       ["failed","stopping","terminated"].includes(server.state)) return {status: "expired"};
   const info = {mode: server.mode ?? "dyson", size: server.seats.length, count: server.seats.length};
+  if (server.rankedCpu === true) Object.assign(info,{rankedCpu:true,cpuName:server.cpuName});
   if (server.state !== "ready") return {...info, status: "starting"};
   return {...info, status: "paired", ...(server.ascentKey ? {ascentSlot:slot} : {}), host: server.host, port: server.port, seat: server.seats[seat]};
 }
@@ -105,12 +107,16 @@ async function search(tx, root, uid, body, now) {
   const roster = chooseRoster({id:uid, deadline, trophies}, available, size, now);
   const peers = roster.filter(p => p.doc).map(p => p.doc);
   const oldest = Math.min(...roster.map(p => p.deadline)) - searchTime;
-  if (roster.length === size || (size === 4 && now - oldest >= teamFillTime)) {
-    const slot = await allocate(tx, root, roster.map(p => p.id), now, size, mode);
+  // Always prefer a compatible human. Only a live, server-timed public ticket
+  // can fill a duel with a ranked CPU. Older clients keep the local timeout.
+  const rankedCpu = size === 2 && roster.length === 1 && same && ticket.leaseUntil > now &&
+    body.rankedCpu === true && process.env.ASCENT_REWARDS === "1" && now - oldest >= teamFillTime;
+  if (roster.length === size || (size === 4 && now - oldest >= teamFillTime) || rankedCpu) {
+    const slot = await allocate(tx, root, roster.map(p => p.id), now, size, mode, rankedCpu ? trophies : null);
     if (slot) {
       for (const peer of peers) tx.set(peer.ref, {mode, attempt: peer.get("attempt"), status: "starting", slot, expiresAt: expiry(now)});
       tx.set(ref, {...base, status: "starting", slot});
-      return {status: "starting", mode, size, count: size};
+      return {status: "starting", mode, size, count: size, ...(rankedCpu ? {rankedCpu:true} : {})};
     }
   }
   tx.set(ref, {...base, trophies, status: "waiting", leaseUntil: Math.min(now + lease, deadline)});

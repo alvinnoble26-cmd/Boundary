@@ -33,6 +33,8 @@ public class FirebaseManager : MonoBehaviour
 
     public string SelectedSkin { get; private set; } = "beard";
     private readonly HashSet<string> ownedSkins = new();
+    private string skinInventoryOwner;
+    internal bool HasCurrentSkinInventory => skinInventoryOwner != null && skinInventoryOwner == CurrentUser?.UserId;
     private int skinSelectionRevision;
     public bool OwnsSunDucker => IsOwnedSkin("sun_ducker");
     public bool OwnsTurtle => IsOwnedSkin("turtle");
@@ -164,6 +166,7 @@ public class FirebaseManager : MonoBehaviour
         if (user == null) { OpenAccount(false); return; }
         if (previousUid != user.UserId)
         {
+            skinInventoryOwner = null;
             ownedSkins.Clear();
             SaveSelectedSkinLocally("beard", false, true);
         }
@@ -179,6 +182,8 @@ public class FirebaseManager : MonoBehaviour
             return;
         }
         if (CurrentUser?.UserId != user.UserId) return;
+        // Linking a guest can keep the same UID but change its purchase eligibility.
+        if (previousUid == user.UserId) _ = AscentClient.Send();
         if (GameManager.I.State == GameManager.GameState.Boot)
             GameManager.I.EnterAccountMenu();
         else if (previousUid != user.UserId)
@@ -196,6 +201,10 @@ public class FirebaseManager : MonoBehaviour
 
     internal static string FighterName(BoundaryPlayerState fighter)
     {
+        // CPU input authority is server-local. The remote client identifies
+        // the reserved rival by the signed orange seat and allocation metadata.
+        if (GameManager.I && GameManager.I.CpuOpponentName != null && (fighter.IsCpu || fighter.Seat == -1))
+            return GameManager.I.CpuOpponentName;
         if (fighter.IsCpu) return "CPU";
         if (fighter.isOwner) return string.IsNullOrEmpty(localName) ? "You" : localName;
         int index = RosterIndex(fighter.Seat);
@@ -336,6 +345,7 @@ public class FirebaseManager : MonoBehaviour
         // Read the owner's collection once rather than serializing one request per card.
         QuerySnapshot inventory = await profile.Collection("skins").GetSnapshotAsync();
         if (!CurrentSkinRequest(user.UserId, CurrentUser?.UserId, revision, skinSelectionRevision)) return;
+        skinInventoryOwner = inventory.Metadata.IsFromCache ? null : user.UserId;
         ownedSkins.Clear();
         foreach (DocumentSnapshot item in inventory.Documents)
             if (item.ContainsField("owned") && item.GetValue<bool>("owned") &&
@@ -486,6 +496,7 @@ public class FirebaseManager : MonoBehaviour
                     request.responseCode + " " + request.downloadHandler.text);
         }
 
+        skinInventoryOwner = null;
         ownedSkins.Clear();
 #if UNITY_EDITOR
         editorPreviews.Clear();

@@ -151,20 +151,18 @@ public sealed partial class AscentPanel
 
         int price=index<0 ? item.amount : SkinPrice(item);
         bool goal=index>=0 && item.at>0;
-        bool affordable=!owned && price>0 && !offline && AscentClient.State!=null && user.Balance>=price;
+        bool affordable=!owned && price>0 && WalletReady && user.Balance>=price;
         Color plate=equipped ? IceBlue : owned ? new Color32(33,78,99,255) : affordable ? Gold : Ink;
         Color text=equipped || affordable ? Ink : owned ? IceBlue : Gold;
         bool dual=goal && price>0 && !owned;
-        bool premium=index>=0 && !owned && price==0 && !goal;
-        string localized=premium && SkinPurchaseManager.I ? SkinPurchaseManager.I.AvailablePrice(SkinAssetCatalog.Skins[index].product) : null;
         Art(card,EZSprites.Rounded,NightBlue,0,dual?-96:-107,width-22,dual?73:50);
         Art(card,EZSprites.Rounded,plate,0,dual?-93:-103,width-22,dual?71:48);
         string label=equipped ? "EQUIPPED" : owned ? "OWNED" :
-            price>0 ? $"{price:N0} SHARDS" : goal ? $"{item.at:N0} TROPHIES" : localized ?? "PREMIUM";
+            price>0 ? $"{price:N0} SHARDS" : goal ? $"{item.at:N0} TROPHIES" : "VIEW DETAILS";
         float iconX=owned ? (equipped?-62:-51) : price>=1000 ? -77 : -65;
-        AscentShopArt.Draw(card,owned ? Design.Check : premium ? Design.Spark : goal && !dual ? Design.Cup : Design.Shard,text,iconX,dual?-78:-103,24,24);
+        AscentShopArt.Draw(card,owned ? Design.Check : goal && !dual ? Design.Cup : Design.Shard,text,iconX,dual?-78:-103,24,24);
         Text(card,label,dual?18:20,text,14,dual?-78:-103,Mathf.Min(155,width-58),dual?29:37);
-        if(dual) Text(card,$"{item.at:N0} TROPHIES",17,text,0,-108,width-32,31);
+        if(dual) Text(card,$"FREE AT {item.at:N0} T",17,text,0,-108,width-32,31);
         row.jewel=Art(card,EZSprites.Disc,Gold,width*.5f-14,124,30,30);
         AscentShopArt.Draw(row.jewel.transform,Design.Spark,NightBlue,0,0,22,22);
     }

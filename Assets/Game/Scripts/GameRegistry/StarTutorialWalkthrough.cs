@@ -61,12 +61,15 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         canvas.overrideSorting = true;
         canvas.sortingOrder = 195;
         root.gameObject.AddComponent<GraphicRaycaster>();
-        var shade = EZ.Img(root, "Backdrop", null, new Color(.01f, .023f, .065f, .98f));
+        var shade = EZ.Img(root, "Backdrop", null, new Color(.01f, .023f, .065f, 1f));
         EZ.Stretch(shade.rectTransform);
         shade.raycastTarget = true;
         var safe = CreateRect(root, "Choices");
         EZ.Stretch(safe);
         safe.gameObject.AddComponent<SafeAreaFitter>();
+        var card = EZ.Img(safe, "Lesson panel", EZSprites.Rounded, new Color32(8, 19, 39, 255), true);
+        EZ.Center(card.rectTransform, new Vector2(836, 566), new Vector2(0, 17));
+        card.raycastTarget = false;
         var title = EZ.Txt(safe, "Learn by playing", "LEARN BY PLAYING", 48, Signal, TextAlignmentOptions.Center, true);
         EZ.Center(title.rectTransform, new Vector2(850, 74), new Vector2(0, 235));
         var detail = EZ.Txt(safe, "Practice only", "Guided practice  /  No trophies at stake", 23, Color.white, TextAlignmentOptions.Center, false);
@@ -75,7 +78,7 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         void Choice(string id, string label, float x, float y, float width, bool primary, UnityEngine.Events.UnityAction action)
         {
             var button = EZRestyle.MakeButton(safe, id, label, new Vector2(width, 78),
-                primary ? EZRestyle.Variant.Primary : EZRestyle.Variant.Secondary, () =>
+                EZRestyle.Variant.Secondary, () =>
                 {
                     if (!root.gameObject.activeSelf || !GameManager.I || GameManager.I.State != GameManager.GameState.Menu) return;
                     root.gameObject.SetActive(false);
@@ -83,6 +86,21 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
                     action();
                 });
             FitButtonLabel(button);
+            if (primary)
+            {
+                // Configure the animated states as well as the initial frame.
+                var face = button.image;
+                var border = button.transform.Find("EZ Border").GetComponent<Image>();
+                var text = button.transform.Find("Label").GetComponent<TMP_Text>();
+                face.color = new Color32(14, 53, 79, 255);
+                border.color = new Color32(67, 167, 200, 255);
+                button.GetComponent<EZButtonFX>().Configure(false, face, border, null,
+                    face.color, new Color32(19, 73, 103, 255), border.color);
+                EZRestyle.SetupAbilityName(text);
+                text.color = Color.white;
+                text.fontSize = text.fontSizeMax = 26;
+                EZ.Stretch(text.rectTransform, 18, 0, 18, 0);
+            }
             ((RectTransform)button.transform).anchoredPosition = new Vector2(x, y);
         }
         Choice("Learn Dyson", "DYSON    /    Throw the star into the sphere twice", 0, 92, 760, true,

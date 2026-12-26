@@ -31,8 +31,17 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         public string attempt, action, code;
         public string mode;
         public int size;
+        public bool rankedCpu;
     }
-    [Serializable] internal class Reply { public string status = "", host = ""; public int port = 0; public string protocol, clientVersion, serverVersion, seat, code, mode, ascentSlot; public int pairLeft = -1; public int size = 0, count = 0; }
+    [Serializable] internal class Reply
+    {
+        public string status = "", host = "";
+        public int port = 0;
+        public string protocol, clientVersion, serverVersion, seat, code, mode, ascentSlot;
+        public int pairLeft = -1;
+        public int size = 0, count = 0, cpuName = -1;
+        public bool rankedCpu = false;
+    }
     private Button control;
     private TMP_Text label;
     private string attempt, searchMode;
@@ -291,7 +300,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                     cancelRequested = false;
                     allocated = true;
                     control.interactable = false;
-                    label.text = "Match full · Starting server…";
+                    label.text = reply.rankedCpu ? "CPU duel · Starting server…" : "Match full · Starting server…";
                 }
                 else if (reply.status == "paired")
                 {
@@ -300,14 +309,15 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                         attempt = null;
                         label.text = "Match found";
                         AscentClient.Slot = reply.ascentSlot;
-                        GameManager.I.JoinAllocation(reply.size, reply.seat, reply.host, reply.port, true, reply.mode == "rift");
+                        GameManager.I.JoinAllocation(reply.size, reply.seat, reply.host, reply.port, true, reply.mode == "rift",
+                            cpuName: reply.rankedCpu ? reply.cpuName : -1);
                     }
                     return;
                 }
                 else if (reply.status == "timeout" && !cancelRequested && isActiveAndEnabled)
                 {
                     if (searchSize == 4) { label.text = "2v2 timed out · Retry"; return; }
-                    label.text = "No opponent found · Starting CPU match";
+                    label.text = "No server found · Unranked CPU practice";
                     control.interactable = false;
                     await Task.Delay(850);
                     // Keep the attempt until finally unlocks the menu. Back during
@@ -315,7 +325,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                     if (this && attempt == id && !cancelRequested && isActiveAndEnabled && account==AscentClient.Uid)
                     {
                         ResetLabels();
-                        GameManager.I.PlayCpuMatch(searchMode == "rift");
+                        GameManager.I.PlayFallbackCpuMatch(searchMode == "rift");
                     }
                     return;
                 }
@@ -375,7 +385,8 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 
     internal static async Task<Reply> Send(string token,string id,string action,int size = 2,string code = null,string mode = "dyson")
     {
-        var payload = new Payload { attempt = id, action = action, size = size, code = code, mode = mode };
+        var payload = new Payload { attempt = id, action = action, size = size, code = code, mode = mode,
+            rankedCpu = size == 2 && (action == "join" || action == "poll" || action == "cancel" || action == "timeout") };
 #if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
         // The original two-process smoke fixture seeds a v22 localhost server.
         // Normal clients and all allocated servers always use the team protocol.
@@ -430,6 +441,8 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         if (payload.protocol == Protocol)
         {
             if ((reply.size != 2 && reply.size != 4) || reply.seat?.Length != 48) throw new NotSupportedException();
+            if (reply.rankedCpu && (!payload.rankedCpu || reply.size != 2 || reply.cpuName < 0 ||
+                reply.cpuName >= 5000 || string.IsNullOrEmpty(reply.ascentSlot))) throw new NotSupportedException();
         }
         else reply.size = 2;
         return reply;

@@ -782,8 +782,10 @@ const ascentCommerce = {...ascentOptions,secrets:["APPLE_APP_ID"]};
 exports.ascentAccount = onRequest(ascentCommerce, async (req,res) => {
   const token = /^Bearer (.+)$/.exec(req.get("Authorization") || "");
   if (!token || req.method !== "POST") return sendJson(res,401,{error:"Sign in required"});
+  let caller;
+  try { caller = await getAuth().verifyIdToken(token[1],true); }
+  catch { return sendJson(res,401,{error:"Refresh sign-in"}); }
   try {
-    const caller = await getAuth().verifyIdToken(token[1],true);
     const linked = !!caller.firebase?.identities && caller.firebase.sign_in_provider !== "anonymous";
     const environment = process.env.ASCENT_APPLE_ENV;
     const configured = [Environment.PRODUCTION,Environment.SANDBOX].includes(environment) &&
@@ -794,9 +796,14 @@ exports.ascentAccount = onRequest(ascentCommerce, async (req,res) => {
       if (t.productId !== req.body.id) throw new Error("Product mismatch");
       return sendJson(res,200,await ascent.apple(db,caller.uid,t,environment));
     }
-    return sendJson(res,200,await ascent.account(db,caller.uid,req.body,linked,
-      configured && process.env.ASCENT_SALES === "1"));
-  } catch {
+    const sales = configured && process.env.ASCENT_SALES === "1";
+    const account = await ascent.account(db,caller.uid,req.body,linked,sales);
+    return sendJson(res,200,{...account,storeState:!sales ? "disabled" : !linked ? "link" : "ready"});
+  } catch (e) {
+    if (req.body?.action === "read") {
+      logger.warn("Ascent account read failed", {code:e.code || "read"});
+      return sendJson(res,503,{error:"Progress service unavailable"});
+    }
     return sendJson(res,400,{error:"Unable to complete request. Refresh and try again."});
   }
 });

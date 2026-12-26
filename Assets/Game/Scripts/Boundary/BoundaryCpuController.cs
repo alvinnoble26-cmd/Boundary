@@ -46,6 +46,8 @@ public sealed class BoundaryCpuController : MonoBehaviour
     private int nearbyCount;
     private float nextThinkAt;
     private float nextAbilityAt;
+    // Negative for manual practice, tutorials, team fills and recording pilots.
+    private float duelSkill = -1f;
     private float nextJumpAt;
     private float nextBaseRecoveryAt;
     private bool baseUsedSinceArenaLanding;
@@ -153,9 +155,10 @@ public sealed class BoundaryCpuController : MonoBehaviour
             var player = fighters[i];
             if (!player || !player.isSpawned || player.Seat == 0 || player.gameObject.scene != SceneManager.GetActiveScene()) continue;
             int index = (Mathf.Abs(player.Seat) - 1) * 2 + (player.Seat < 0 ? 1 : 0);
+            if (index >= ColiseumAdmission.MatchSeats || (occupied & (1 << index)) != 0) return false;
             if (index < humans && player.hasOwner && !player.IsCpu)
                 template = player.GetComponent<PlayerMovement>();
-            else if (index < humans || !player.IsCpu) return false;
+            else if (index < humans || !player.IsCpu || player.hasOwner) return false;
             occupied |= 1 << index;
         }
         int humanMask = (1 << humans) - 1;
@@ -181,7 +184,8 @@ public sealed class BoundaryCpuController : MonoBehaviour
         // Retain the registered prefab's complete identity layout and references.
         GameObject cpu = UnityProxy.InstantiateDirectly(data.prefab, position, rotation);
         SceneManager.MoveGameObjectToScene(cpu, human.gameObject.scene);
-        cpu.name = "CPU (Beard)";
+        cpu.name = GameManager.I && GameManager.I.CpuOpponentName != null ?
+            GameManager.I.CpuOpponentName : "CPU (Beard)";
         BoundaryCpuController controller = cpu.AddComponent<BoundaryCpuController>();
         if (!controller.Initialize(human))
         {
@@ -209,9 +213,14 @@ public sealed class BoundaryCpuController : MonoBehaviour
         opponentAbilities = human.GetComponent<PlayerAbilities>();
         if (movement == null || state == null || abilities == null || opponent == null) return false;
         movement.ConfigureCpuControl();
+        int trophies = GameManager.I.IsCpuPractice ? GameManager.I.FallbackCpuTrophies :
+            ColiseumAdmission.Capacity == 2 && ColiseumAdmission.CpuCount == 1 ? ColiseumAdmission.DuelCpuTrophies : -1;
+        if (trophies >= 0) duelSkill = Mathf.Sqrt(Mathf.Clamp01(trophies / 50000f));
         for (int attempt = 0; attempt < 12; attempt++)
         {
-            loadout = BoundaryCpuRules.RandomLoadout(Random.Range(0, int.MaxValue));
+            loadout = duelSkill >= .6f && ColiseumMap.Selected
+                ? BoundaryCpuRules.DuelLoadout(Random.Range(0, int.MaxValue))
+                : BoundaryCpuRules.RandomLoadout(Random.Range(0, int.MaxValue));
             if (BoundaryCpuRules.LoadoutMask(loadout) != previousLoadoutMask)
                 break;
         }
@@ -348,6 +357,15 @@ public sealed class BoundaryCpuController : MonoBehaviour
                 Vector3 goal=task==ObjectiveTask.Deliver ? stars.ship : task==ObjectiveTask.Collect ? stars.ball :
                     enemyPosition + Vector3.ClampMagnitude(enemyVelocity*.35f,5f);
                 if (collectingRings) goal = match.RingGoal(position);
+                // Challenge a visible leader before the Rift countdown expires.
+                // Continue toward loose rings when a pickup can tie the score.
+                if (collectingRings && duelSkill >= .6f && visible && distance < 32f &&
+                    match.Rings.leader * match.RingSeat(state) < 0 &&
+                    (goal - position).sqrMagnitude > 12f * 12f)
+                {
+                    task = ObjectiveTask.Defend;
+                    goal = enemyPosition + Vector3.ClampMagnitude(enemyVelocity * .35f, 5f);
+                }
                 if (teamShot) task = ObjectiveTask.Support;
                 else if (state.Seat != 0 && !carry)
                     ChooseTeamRole(match, position, enemyPosition, visible, ref goal, ref task);
@@ -365,7 +383,9 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     dropUntil = 0;
                     launchUntil = 0;
                     launchSample = 0;
-                    if (carry && state.IsCpu && GameManager.I.IsCpuPractice && GameManager.I.LocalMatchesStarted <= 1)
+                    if (carry && duelSkill >= 0)
+                        nextStarShotAt = Time.time + Mathf.Lerp(.85f, .08f, duelSkill);
+                    else if (carry && state.IsCpu && GameManager.I.IsCpuPractice && GameManager.I.LocalMatchesStarted <= 1)
                         nextStarShotAt = Time.time + .25f;
                 }
                 objectiveTask = task;
@@ -382,7 +402,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     match.ServerStarAction(state, false, Vector3.forward, false);
                 if (carry && Time.time >= nextStarShotAt)
                 {
-                    nextStarShotAt = Time.time + .2f;
+                    nextStarShotAt = Time.time + (duelSkill < 0 ? .2f : Mathf.Lerp(.4f, .1f, duelSkill));
                     Vector3 origin = position + Vector3.up * .5f;
                     float speed = CpuThrowSpeed;
                     Vector3 intercept = goal;
@@ -424,7 +444,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     // blocked, test one reachable alternative per decision interval.
                     if (Time.time >= nextLaunchScan)
                     {
-                        nextLaunchScan = Time.time + .2f;
+                        nextLaunchScan = Time.time + (duelSkill < 0 ? .2f : Mathf.Lerp(.45f, .1f, duelSkill));
                         ScoutLaunch(match, goal, enemyPosition, visible);
                     }
                     if (Time.time < launchUntil)
@@ -1522,6 +1542,10 @@ public sealed class BoundaryCpuController : MonoBehaviour
             PlayerMovement.ScaleDistance(HollowAbility.TargetCenterHeight);
         Vector3 targetVector = target - origin;
         bool seesOpponent = !BoundarySkyline.Enabled || ClearShot(origin, targetVector.normalized, targetVector.magnitude);
+        // Anticipation is limited to observed motion. A higher rank never
+        // changes damage, movement, cooldowns, cast validation or pickup range.
+        if (duelSkill >= 0) enemyVelocity *= seesOpponent ? Mathf.Lerp(.32f, 1f, duelSkill) : 0f;
+        float engageRange = duelSkill < 0 ? 12f : Mathf.Lerp(8f, 36f, duelSkill);
         bool emergency = state.IsOutOfBounds || (BoundarySkyline.Enabled ? airEmergency :
             !movement.IsGrounded && !movement.IsWallRunning) ||
             Vector3.ProjectOnPlane(transform.position - match.ArenaCenter, Vector3.up).magnitude > safeRadius;
@@ -1530,7 +1554,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
             AbilityId id = loadout[i];
             if (!abilities.CpuAbilityReady(id)) continue;
             if (match.OverthrowActive && objectiveTask == ObjectiveTask.Collect &&
-                distance > 12f && id != AbilityId.Grapple && id != AbilityId.Base &&
+                distance > engageRange && id != AbilityId.Grapple && id != AbilityId.Base &&
                 !(emergency && (id == AbilityId.Dash || id == AbilityId.Teleport))) continue;
             // Keep traversal tools available while approaching the loose ball.
             if (!emergency && match.OverthrowActive && objectiveTask == ObjectiveTask.Collect &&
@@ -1692,6 +1716,9 @@ public sealed class BoundaryCpuController : MonoBehaviour
 #endif
             if (score>0 && match.OverthrowActive && objectiveTask==ObjectiveTask.Defend && attack)
                 score+=35f;
+            if (score > 0 && duelSkill >= .6f && seesOpponent && match.CarryingStar(opponent) &&
+                (id == AbilityId.Slice || id == AbilityId.Hollow))
+                score += 45f;
             if (score <= bestScore) continue;
             bestScore = score;
             bestSlot = i;
@@ -1728,6 +1755,6 @@ public sealed class BoundaryCpuController : MonoBehaviour
             }
         }
 #endif
-        nextAbilityAt = Time.time + .3f;
+        nextAbilityAt = Time.time + (duelSkill < 0 ? .3f : Mathf.Lerp(.9f, .14f, duelSkill));
     }
 }

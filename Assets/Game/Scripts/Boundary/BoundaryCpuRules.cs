@@ -6,6 +6,34 @@ public static class BoundaryCpuRules
 {
     public const float CityFloorProbeLift = 2.5f - PlayerMovement.StandingCenterHeight;
 
+    // The allocation carries a random index, never an arbitrary display string.
+    // Two capitalized parts keep all 100 x 50 handles distinct and readable.
+    internal const int NameCount = 5000;
+    private static readonly string[] First =
+    {
+        "Alex", "Ari", "Ash", "Ava", "Ben", "Bea", "Blake", "Bo", "Cal", "Cam",
+        "Cara", "Casey", "Chloe", "Cleo", "Cody", "Cole", "Dani", "Dean", "Dev", "Drew",
+        "Eli", "Ella", "Emi", "Eva", "Ezra", "Felix", "Finn", "Gabe", "Gia", "Grace",
+        "Hana", "Hugo", "Ian", "Iris", "Ivy", "Jace", "Jade", "Jai", "Jay", "Jesse",
+        "Jin", "Jo", "Jude", "Kai", "Kate", "Kian", "Kira", "Kit", "Kris", "Kyra",
+        "Lara", "Leo", "Liam", "Lina", "Liv", "Luca", "Lucy", "Luis", "Luna", "Mae",
+        "Max", "Maya", "Mia", "Milo", "Mina", "Mo", "Nico", "Nina", "Noah", "Nora",
+        "Oli", "Omar", "Owen", "Pia", "Quinn", "Rae", "Ray", "Remy", "Ren", "Rio",
+        "Rory", "Rosa", "Rowan", "Rui", "Sam", "Sana", "Sasha", "Skye", "Sol", "Theo",
+        "Tia", "Tom", "Troy", "Uma", "Val", "Vic", "Wes", "Yuki", "Zara", "Zoe"
+    };
+    private static readonly string[] Second =
+    {
+        "Ace", "Arc", "Apex", "Bolt", "Byte", "Claw", "Cloud", "Comet", "Dash", "Drift",
+        "Echo", "Ember", "Fang", "Flash", "Flux", "Fox", "Frost", "Ghost", "Glow", "Hawk",
+        "Ice", "Jet", "Jolt", "Kite", "Leaf", "Light", "Lynx", "Mist", "Moon", "Nova",
+        "Orbit", "Peak", "Pixel", "Pulse", "Quest", "Rain", "Reef", "Rift", "Rush", "Sky",
+        "Spark", "Star", "Storm", "Sun", "Tide", "Vale", "Wave", "Wolf", "Wren", "Zen"
+    };
+
+    internal static string DuelName(int index) => (uint)index < NameCount
+        ? First[index / Second.Length] + Second[index % Second.Length] + " · CPU" : null;
+
     // The smaller signed-seat magnitude breaks ties identically on both bots.
     public static bool IsPrimaryCollector(int seat, int allySeat, float distanceSquared, float allyDistanceSquared) =>
         seat * allySeat <= 0 || distanceSquared < allyDistanceSquared ||
@@ -64,6 +92,21 @@ public static class BoundaryCpuRules
         if (count > 3 && LoadoutMask(selected) == previousMask)
             selected[2] = pool[3];
         return selected;
+    }
+
+    internal static AbilityId[] DuelLoadout(int seed)
+    {
+        // Take a ranged interrupt, a pressure tool and one utility slot.
+        // All three go through the normal selectable and server loadout rules.
+        var kit = new[]
+        {
+            AbilityId.Hollow,
+            (seed & 1) == 0 ? AbilityId.Charge : AbilityId.BlackThrow,
+            (seed & 2) == 0 ? AbilityId.AttractThrow : AbilityId.Teleport
+        };
+        for (int i = 0; i < kit.Length; i++)
+            if (!LoadoutManager.IsSelectable(kit[i])) return RandomLoadout(seed);
+        return kit;
     }
 
     public static int LoadoutMask(AbilityId[] loadout)

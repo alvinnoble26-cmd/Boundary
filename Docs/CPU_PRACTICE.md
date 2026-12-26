@@ -1,5 +1,9 @@
 # CPU practice implementation and testing
 
+## Find Match in build 31
+
+Public 1v1 can reserve a dedicated CPU if a compatible human has not joined after 90 seconds. The allocator draws one of 5,000 names and reads the player’s trophy count. Reaction time, predictive aim and engagement range scale with the square root of the fraction of 50,000 trophies earned. From 18,000 trophies, opponents favor ranged interrupts and pressure the Rift leader. Movement, damage, abilities and cooldowns use the normal rules. These hosted games can advance Trophy Road and Goals. Manual practice, 2v2 and the local two-minute fallback when no server can be reserved are unranked. The practice-only behavior below applies to local sessions.
+
 ## Requested behavior
 
 Select Dyson or Rift Rings, then Practice. In 1v1 you face one CPU. In 2v2

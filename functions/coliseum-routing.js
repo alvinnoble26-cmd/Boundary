@@ -84,6 +84,9 @@ async function provision(ref, api, sleep, routing = {route, compatible}) {
           {key:"ASCENT_LOOKS",value:looks.join(","),is_hidden:true}] : []),
         ...(data.ascentKey ? [{key:"ASCENT_SLOT",value:ref.id,is_hidden:true},
           {key:"ASCENT_KEY",value:data.ascentKey,is_hidden:true}] : []),
+        ...(data.rankedCpu === true ? [
+          {key:"BOUNDARY_CPU_TROPHIES",value:String(data.cpuTrophies),is_hidden:true},
+          {key:"BOUNDARY_CPU_NAME",value:String(data.cpuName),is_hidden:true}] : []),
         ...(data.mode === "rift" ? [{key:"BOUNDARY_MODE", value:"rift", is_hidden:true}] : [])]} : {}),
       tags: ["coliseum-" + ref.id],
     })});

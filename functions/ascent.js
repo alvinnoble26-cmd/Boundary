@@ -15,12 +15,35 @@ function equippedLook(p) {
     inventory.some(x => x.id === item) ? item : "";
 }
 const originals = skins.filter(x => x.amount > 0);
-const capsuleSkins = originals.filter(x => !x.at);
+// A Shard price alone never makes a character eligible for a free capsule.
+const capsuleSkins = originals.filter(x => x.id === "sun_ducker");
 const priced = [...shop,...originals];
 const maxTrophies = road.at(-1).at;
-const fresh = () => ({earned:0,paid:0,trophies:0,boxes:0,choices:0,owned:[],equipped:"",
-  token:randomUUID(),remaining:[5,3,1,1],lots:[],review:false,capsuleVersion:2,
-  mastery:{dyson:0,rift:0,recovery:0}});
+const defaults = () => ({earned:0,paid:0,trophies:0,boxes:0,choices:0,owned:[],equipped:"",
+  remaining:[5,3,1,1],lots:[],review:false,mastery:{dyson:0,rift:0,recovery:0}});
+const fresh = () => ({...defaults(),token:randomUUID(),capsuleVersion:2});
+
+// A partial server profile can predate the wallet. Fill absent fields once,
+// preserving its verified balances, existing token, receipts and migration state.
+function readWallet(doc) {
+  if (!doc.exists) return {state:fresh(),changed:true};
+  const state = doc.data();
+  let changed = false;
+  for (const [field,value] of Object.entries(defaults())) {
+    if (state[field] != null) continue;
+    state[field] = value;
+    changed = true;
+  }
+  if (!state.token) {
+    state.token = randomUUID();
+    changed = true;
+  }
+  for (const {key} of mastery) if (state.mastery[key] == null) {
+    state.mastery[key] = 0;
+    changed = true;
+  }
+  return {state,changed};
+}
 function check(ok) { if (!ok) throw new Error("Invalid Ascent operation"); }
 
 // A free capsule rolls once at settlement. Animation, acknowledgements and retries
@@ -124,7 +147,6 @@ function migrate(tx,db,ref,p,now) {
     p.trophyOverflow = p.trophies-maxTrophies;
     p.trophies = maxTrophies;
   }
-  p.mastery ??= {dyson:0,rift:0,recovery:0};
   // The earlier road ended at 20k even though historical trophies kept growing.
   for (const node of crossed(20000,p.trophies))
     if (node.name !== "Capsule" && node.name !== "Shards" && !p.owned.includes(node.id))
@@ -152,36 +174,51 @@ async function settle(db,body,key,now=Date.now()) {
   return db.runTransaction(async tx => {
     const s = (await tx.get(ref)).data();
     check(teams.compatible(s) && s.match === slot && s.ascentKey === key && s.requestId &&
-      s.seats.length === 2 && s.players.length === 2 && s.players[0] !== s.players[1] &&
-      new Set(s.seats).size === 2 && s.seats.every(x => /^[a-f0-9]{48}$/.test(x)) &&
-      ["dyson","rift"].includes(s.mode));
+      Array.isArray(s.seats) && s.seats.length === 2 && Array.isArray(s.players) &&
+      s.players.every(uid => typeof uid === "string" && uid && !uid.includes("/")) &&
+      /^[a-f0-9]{48}$/.test(s.seats[0]) && ["dyson","rift"].includes(s.mode));
+    // Trust only the allocator's signed-seat reservation. Neither a local
+    // practice game nor a caller-supplied CPU identity can enter this path.
+    const rankedCpu = s.rankedCpu === true;
+    if (rankedCpu) {
+      check(s.players.length === 1 && s.players[0] !== "cpu" && s.seats[1] === "cpu" &&
+        !s.lobby && !s.room && !s.code && Number.isInteger(s.cpuTrophies) &&
+        s.cpuTrophies >= 0 && s.cpuTrophies <= maxTrophies && Number.isInteger(s.cpuName) &&
+        s.cpuName >= 0 && s.cpuName < 5000 && recoveries <= 1);
+    } else {
+      check(s.players.length === 2 && s.players[0] !== s.players[1] &&
+        s.seats[0] !== s.seats[1] && /^[a-f0-9]{48}$/.test(s.seats[1]));
+    }
     if (s.ascentSettled) return {ok:true};
     check(s.active && s.state === "ready" && ended >= s.created && ended <= s.deadline &&
       ended <= now + 5000 && now-ended < 120000);
     const day = dayOf(ended);
-    const counter = pair(db,s.players,day);
+    const counter = rankedCpu ? null : pair(db,s.players,day);
     const refs = s.players.map(uid => wallet(db,uid));
     const days = refs.map(r => r.collection("days").doc(day));
-    const [count,...docs] = await tx.getAll(counter,...refs,...days);
-    const used = count.get("count") || 0;
-    const reason = interrupted ? "Interrupted duel" : inputs !== 3 ? "Both players must participate" :
-      used >= 10 ? "Pair limit reached" : "";
-    const players = docs.slice(0,2).map(d => d.data() || fresh());
+    const docs = await tx.getAll(...refs,...days,...(counter ? [counter] : []));
+    const used = counter ? docs.at(-1).get("count") || 0 : 0;
+    const reason = interrupted ? "Interrupted duel" :
+      rankedCpu ? (inputs === 1 ? "" : "Player must participate") :
+      inputs !== 3 ? "Both players must participate" : used >= 10 ? "Pair limit reached" : "";
+    const players = refs.map((_,i) => readWallet(docs[i]).state);
+    // Human and ranked CPU duels share the same per-player daily allowance.
+    const rounds = refs.map((_,i) => (docs[refs.length+i].get("count") || 0)+1);
     // Only a free draw needs to look up the user's separately restored Apple inventory.
     const known = await Promise.all(players.map((p,i) =>
-      !reason && (docs[i+2].get("count")===2 ||
+      !reason && (rounds[i]===3 ||
         crossed(p.trophies,p.trophies+10).some(x => x.name==="Capsule"))
         ? readSkins(tx,db,s.players[i]) : null));
-    if (!reason) tx.set(counter,{count:used+1});
+    if (counter && !reason) tx.set(counter,{count:used+1});
     for (const [i,r] of refs.entries()) {
       const p = players[i];
       migrate(tx,db,r,p,now);
-      const round = (docs[i+2].get("count") || 0)+1;
+      const round = rounds[i];
       const delta = reason ? {trophies:0,shards:0,drops:[],grants:[]} :
         award(p,side === (i ? -1 : 1),round,randomInt,{mode:s.mode,slot,
           recovery:!!(recoveries & (1 << i)),alreadyOwned:known[i] || new Set()});
       if (!reason) tx.set(days[i],{count:round});
-      p.last = {slot,ended,reason,...delta,left:10-used-(reason ? 0 : 1)};
+      p.last = {slot,ended,reason,...delta,left:rankedCpu ? -1 : 10-used-(reason ? 0 : 1)};
       if (delta.drops.length) {
         p.reveal = {slot,drops:delta.drops,capsules:delta.capsules};
         enqueue(tx,r,delta.capsules,ended);
@@ -217,7 +254,7 @@ async function account(db,uid,b,linked=false,sales=false) {
   const day = dayOf(Date.now());
   return db.runTransaction(async tx => {
     const [doc,daily] = await tx.getAll(ref,ref.collection("days").doc(day));
-    const p = doc.data() || fresh();
+    const {state:p,changed} = readWallet(doc);
     let receipt = p.last;
     if (b.slot && /^[A-Za-z0-9]{20}$/.test(b.slot))
       receipt = (await tx.get(ref.collection("ledger").doc(b.slot))).data();
@@ -229,6 +266,11 @@ async function account(db,uid,b,linked=false,sales=false) {
     const recent = unopened.size>24 && receipt?.capsules?.length ?
       (await tx.getAll(...receipt.capsules.map(c=>inbox.doc(c.id)))).filter(d=>d.exists) : [];
     const upgrading = p.capsuleVersion !== 2;
+    // Only earned ownership is persisted in the wallet. Apple-only rights come
+    // from the separate inventory and must never be converted into free grants.
+    for (const skin of originals)
+      if (p.owned.includes(skin.id) && !known.has(skin.id))
+        persistSkin(tx,db,uid,skin.id,"ascent",Date.now());
     const pending = [...migrate(tx,db,ref,p,Date.now()),...unopened.docs.map(d => d.data())];
     if (recent.length) {
       const ids = new Set(recent.map(d=>d.id));
@@ -279,7 +321,7 @@ async function account(db,uid,b,linked=false,sales=false) {
       request.held = (request.holdUntil > now ? request.held : 0)+1;
       request.holdUntil = now+120000;
     } else check(b.action === "read");
-    if (!doc.exists || upgrading || (b.action !== "read" && b.action !== "opened")) tx.set(ref,p);
+    if (changed || upgrading || (b.action !== "read" && b.action !== "opened")) tx.set(ref,p);
     const {lots,intents,last,...view} = p;
     view.owned = [...new Set([...p.owned,...known])];
     view.pending = pending.filter(c => b.action !== "opened" || c.id !== b.id).slice(0,24);

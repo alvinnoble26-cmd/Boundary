@@ -15,9 +15,20 @@ public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvid
     internal static int MatchSeats => GameManager.I && GameManager.I.TeamPractice ? 4 : Capacity;
     internal static int MatchCpus => GameManager.I && GameManager.I.TeamPractice ? 3 : CpuCount;
     // Only the allocator can reserve CPUs. A marker can never pass the 48-character login check.
+    internal static readonly int DuelCpuTrophies = ReadDuelSetting("BOUNDARY_CPU_TROPHIES", 50000);
+    internal static readonly int DuelCpuName = ReadDuelSetting("BOUNDARY_CPU_NAME", BoundaryCpuRules.NameCount - 1);
     internal static readonly int CpuCount = CountCpus();
+    private static int ReadDuelSetting(string key, int maximum)
+    {
+        if (Capacity != 2 || Seats[0].Length != 48 || Seats[1] != "cpu") return -1;
+        return int.TryParse(Environment.GetEnvironmentVariable(key),
+            System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int value)
+            && value >= 0 && value <= maximum ? value : -1;
+    }
+
     private static int CountCpus()
     {
+        if (Capacity == 2 && DuelCpuTrophies >= 0 && DuelCpuName >= 0) return 1;
         if (Capacity != 4) return 0;
         int count = 0;
         for (int i = 3; i > 0 && Seats[i] == "cpu"; i--) count++;
@@ -75,7 +86,8 @@ public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvid
         // CPU, tutorial and local development hosts do not use a cloud allocation.
         if (Seats == null) return Task.FromResult<AuthenticationResponse>(true);
 #endif
-        int index = Capacity != 0 && key?.Length == 48 ? Array.IndexOf(Seats, key) : -1;
+        bool invalidDuel = Capacity == 2 && (Seats[0] == "cpu" || (Seats[1] == "cpu" && CpuCount != 1));
+        int index = Capacity != 0 && !invalidDuel && key?.Length == 48 ? Array.IndexOf(Seats, key) : -1;
         return Task.FromResult(new AuthenticationResponse {
             success = index >= 0, cookie = index >= 0 ? "seat-" + index : null
         });

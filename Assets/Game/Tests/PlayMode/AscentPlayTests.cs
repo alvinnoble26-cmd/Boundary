@@ -76,7 +76,7 @@ public class AscentPlayTests
         var host=new GameObject("Skin checkout test",typeof(RectTransform),typeof(Canvas));
         host.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
         var purchases=new System.Collections.Generic.List<Step>();
-        int balance=24000;
+        int balance=54000;
         Func<string,string> reply=json=>{
             var request=JsonUtility.FromJson<Step>(json);
             if(request.action!="read")
@@ -112,14 +112,8 @@ public class AscentPlayTests
                 Assert.IsFalse(labels.Any(x=>x.Contains("APP STORE") || x.StartsWith("BUY") || x.StartsWith("SPEND")));
             }
             Assert.IsEmpty(purchases);
-            foreach(var paid in new[]{"stripes","burponaut","flipshred"})
-            {
-                Inspect(paid);
-                var labels=Labels(Detail());
-                Assert.IsTrue(labels.Any(x=>x.Contains("Premium skin")));
-                Assert.IsFalse(labels.Any(x=>x.Contains("SHARDS") || x.Contains("TROPHY ROAD")));
-            }
-            foreach(var (id,price) in new[]{("sun_ducker",5000),("turtle",1500),("solmolt",15000)})
+            foreach(var (id,price) in new[]{("sun_ducker",5000),("turtle",1500),("solmolt",15000),
+                ("stripes",5000),("burponaut",10000),("flipshred",15000)})
             {
                 Inspect(id);
                 int before=balance;
@@ -151,7 +145,7 @@ public class AscentPlayTests
                 Inspect(purchase.id);
                 CollectionAssert.Contains(Labels(Detail()),"In your collection");
             }
-            Assert.AreEqual(3,purchases.Count);
+            Assert.AreEqual(6,purchases.Count);
             Assert.AreEqual(2500,balance);
         }
         finally
