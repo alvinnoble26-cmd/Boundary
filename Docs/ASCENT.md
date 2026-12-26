@@ -1,5 +1,13 @@
 # The Ascent • local implementation and release checklist
 
+## Manual Trophy Road collection
+
+Clients send the additive `manualRoad` flag with account requests. On adoption, existing paid-out milestones are recorded as claimed. On subsequent duels the server credits match and daily rewards as before and unlocks the ability to collect each reached milestone individually. Older accounts that have never adopted manual collection still follow automatic settlement. After adoption, switching devices or using an older client cannot change the account back. An older client may show a reached milestone as collected and needs an update to claim it. Deploy the compatible wallet before distributing the client. Use the matching settlement logic before activating rewarded matches.
+
+The server accepts one catalog ID per `collect` request and checks the authenticated wallet's trophy count. The wallet's `roadClaims`, balances, owned items, optional `roadReveals`, skin records and deterministic ledger receipt are written together. Retries return the same state. Daily and historical capsule receipts remain available individually in Locker. A Road capsule can resume from its own milestone until acknowledged. No client request can clear claim history, choose a reward amount or reroll a capsule.
+
+For a private sandbox test, configure the wallet with the Sandbox Apple environment, the existing App ID secret and sales enabled. Only the designated server-side sandbox tester using the new client receives sandbox offers. Use an internal test distribution and linked account. Never enable Production for this test. Preserve existing paid lots and Apple records. No new Firestore client permissions, gameplay protocol, server image or Edgegap update is required for the claim endpoint.
+
 ## Duel opening and presentation
 
 The optional wallet fields `trail`, `emote`, `banner` and `feature` keep one owned item in each slot. The existing `equipped` string remains the most recently selected active reward for older clients. Missing slots are inferred from that legacy field. A version-one equip request updates the matching slot, and newer clients can clear a specific item with `unequip`. All changes are validated against server inventory. The existing `ASCENT_LOOKS` still carries one reward per seat. A second optional private roster `ASCENT_LOADOUTS` supplies all slots to updated servers, comma-separated by seat and pipe-separated within a seat. The existing buffered skin RPC keeps its string signature and original character prefix. An old client seeing multiple suffixes still renders the base character and ignores unknown flair. Older servers ignore the extra roster. Roll the server and clients out before the provisioner. Roll back the provisioner first and retain saved slots on rollback.
@@ -94,18 +102,18 @@ Skins and The Ascent → Shop open the same gallery. Tap a card to inspect an it
 | Character | Earn through play | Apple purchase |
 | --- | --- | --- |
 | Beard | Starter | None |
-| Turtle | 1,500 Shards or automatically at 20,000 trophies | Direct purchase when offered by Apple |
+| Turtle | 1,500 Shards or collect at 20,000 trophies | Direct purchase when offered by Apple |
 | Sun Ducker | 5,000 Shards or the free capsule bonus | Direct purchase available |
-| Solmolt | 15,000 Shards or automatically at 50,000 trophies | Direct purchase when offered by Apple |
+| Solmolt | 15,000 Shards or collect at 50,000 trophies | Direct purchase when offered by Apple |
 | Stripes | 5,000 Shards | Direct purchase when offered by Apple |
 | Burponaut | 10,000 Shards | Direct purchase when offered by Apple |
 | Flipshred | 15,000 Shards | Direct purchase when offered by Apple |
 
-The two early unlocks are optional. Their sector badges still unlock when the player reaches the milestone. Players keep earlier ownership regardless of how they acquired a character. A character can wear a pose, trail or emote. Switching back to a character clears a suit or tint that would hide it. The 39 standard shop cosmetics, including icons and banners, remain obtainable entirely through gameplay. The 12 free picks remain separate.
+The two early unlocks are optional. Collecting their milestones still grants the corresponding badge and capsule. Players keep earlier ownership regardless of how they acquired a character. A character can wear a pose, trail or emote. Switching back to a character clears a suit or tint that would hide it. The 39 standard shop cosmetics, including icons and banners, remain obtainable entirely through gameplay. The 12 free picks remain separate.
 
 Tap the Shard balance or Get Shards to see earning rules and fixed packs. A missing account, unavailable balance, unavailable product and busy purchase lead to distinct states. Confirming a pack rechecks account, offer, localized price and current balance before reserving it. The server verifies Apple payment before delivery. Production prices come from StoreKit. No test price is a sales offer.
 
-A free capsule arrives on each marked Road milestone and the third eligible daily duel. Open a pending receipt from the result card or Road. The backend chooses and credits the reward once. Follow the on-screen arrows with a swipe, a mouse drag or the corresponding arrow keys. Progress dots fill after each valid gesture. A short swipe or a swipe in the wrong direction leaves progress intact. Leaving before the final swipe keeps the receipt available on Road. An acknowledgement only clears the presentation from the pending list.
+Select a marked Road milestone and press Collect + Open. The third eligible daily duel awards a separate free capsule accessible from the result card or Locker. The backend chooses and credits the reward once. Follow the on-screen arrows with a swipe, a mouse drag or the corresponding arrow keys. Progress dots fill after each valid gesture. A short swipe or a swipe in the wrong direction leaves progress intact. Leaving before the final swipe keeps the receipt available at its original milestone or in the Locker for daily capsules. An acknowledgement only clears the presentation from the pending list.
 
 | Capsule | Chance | Shards | Gestures |
 | --- | ---: | ---: | ---: |
@@ -125,7 +133,7 @@ The server counts three Dyson victories, three Rift victories and five different
 
 Ordinary capsules average 28.15 Shards. Five high-tier capsules at 10,000-trophy intervals average 200 each. The Road alone now averages 2,266.75 capsule Shards and 6,116.75 total Shards before any match or daily earnings. Swiping never changes the outcome. Every reward is committed before display and cannot be rerolled through a retry.
 
-For an account that starts without Sun Ducker, the probability of receiving it from free draws by draw `n` is `1 - 0.99^n`. That gives 39.50% after 50 Road draws, down from 97.12% under the previous schedule. Daily capsules are separate. The Road guarantees 1,075 capsule Shards plus 3,850 fixed Shards. Turtle and Solmolt still unlock automatically at their milestones. Every other Shard item can be earned through eligible duels. The six nonstarter characters total 51,500 Shards if all bought early. The other 39 Shard items cost 35,300, giving 86,800 of total spendable inventory before any unlocks.
+For an account that starts without Sun Ducker, the probability of receiving it from free draws by draw `n` is `1 - 0.99^n`. That gives 39.50% after 50 Road draws, down from 97.12% under the previous schedule. Daily capsules are separate. The Road guarantees 1,075 capsule Shards plus 3,850 fixed Shards. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels. The six nonstarter characters total 51,500 Shards if all bought early. The other 39 Shard items cost 35,300, giving 86,800 of total spendable inventory before any unlocks.
 
 | Proposed US price | Shards | Shards per dollar |
 | --- | --- | --- |

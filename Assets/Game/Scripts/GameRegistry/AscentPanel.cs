@@ -40,8 +40,12 @@ public sealed partial class AscentPanel : MonoBehaviour
     Item[] list;
     AscentCatalog catalog;
     AscentProgress user;
-    // The wallet returns up to 24 ready reveals, refilling the page after each opening.
-    string ReadyCount => user.pending.Length >= 24 ? "24+" : user.pending.Length.ToString();
+    // Return to the first unclaimed reward, including at the trophy cap.
+    int NextRoadReward()
+    {
+        int ready=Array.FindIndex(catalog.road,x=>user.Ready(x) || user.RoadDrop(x.id)!=null);
+        return ready>=0 ? ready : catalog.Next(user.trophies);
+    }
     int tab, selected;
     bool busy, confirming, offline;
     string observedUid;
@@ -221,11 +225,13 @@ public sealed partial class AscentPanel : MonoBehaviour
         if (AscentClient.State!=null)
         {
             var goal=TrackedGoal;
-            if(user.pending.Length>0) markers.text=$"OPEN ON ROAD    /    {ReadyCount} READY";
+            int ready=Array.FindIndex(catalog.road,user.Ready);
+            if(ready>=0) markers.text="TROPHY ROAD    /    REWARD READY";
+            else if(user.pending.Length>0) markers.text="CAPSULE READY IN LOCKER";
             else if(goal!=null)
                 markers.text=user.Owns(goal.id) ? goal.name+" unlocked" :
                     $"{goal.name}    /    {user.mastery.Count(goal.id)} of {goal.amount}";
-            markers.text+="\n"+(next==null ? "Road complete" :
+            markers.text+="\n"+(ready>=0 ? $"Collect at {catalog.road[ready].at:N0} trophies" : next==null ? "Road complete" :
                 $"{(!string.IsNullOrEmpty(next.skin) && user.Owns(next.skin) ? next.name : catalog.Character(next.skin)?.Label ?? next.name)} in {next.at-user.trophies:N0} T");
         }
     }
@@ -322,7 +328,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             PickReward => Array.FindAll(catalog.choices,x=>!user.Owns(x.id)),
             _ => user.owned.Select(catalog.Find).Where(x=>x!=null).Concat(Originals.Where(OwnsOriginal)).ToArray()
         };
-        int next=catalog.Next(user.trophies);
+        int next=NextRoadReward();
         if(tab==2 && index<0) index=Array.IndexOf(list,TrackedGoal);
         selected=Mathf.Clamp(index<0 && tab==0 ? (next<0 ? list.Length-1 : next) : index,0,Math.Max(0,list.Length-1));
         Text(page,"THE ASCENT",50,Snow,-555,379,420,75,TextAlignmentOptions.Left);
@@ -355,10 +361,10 @@ public sealed partial class AscentPanel : MonoBehaviour
             _ => $"COLLECTED    /    {list.Length}"
         };
         Text(page,title,24,Mist,-545,278,416,50,TextAlignmentOptions.Left);
-        if(tab==0 && user.pending.Length>0)
-            ButtonAt(page,$"OPEN  {ReadyCount}",-214,278,215,53,true,()=>{
-                if(!busy && AscentClient.State==user && user.pending.Length>0)
-                    Reveal(safe,user.pending[0]);
+        // Daily and legacy receipts have already paid out. Never mix them with Road claims.
+        if(tab==3 && user.pending.Length>0)
+            ButtonAt(page,"OPEN CAPSULE",0,-390,282,53,true,()=>{
+                if(!busy && WalletReady && user.pending.Length>0) Reveal(safe,user.pending[0]);
             });
         if(tab==3 && user.choices>0 && Array.Exists(catalog.choices,x=>!user.Owns(x.id)))
             ButtonAt(page,$"PICK REWARD  /  {user.choices}",-242,278,274,53,true,()=>Show(PickReward,0));
@@ -406,6 +412,11 @@ public sealed partial class AscentPanel : MonoBehaviour
         });
         message=Text(page,!WalletReady ? WalletStatus :
             "9 Shards for a win, 5 for a loss    /    20 games daily, 10 games per human opponent",20,Mist,34,-391,986,53);
+        if(tab==3 && user.pending.Length>0)
+        {
+            message.gameObject.SetActive(false);
+            return;
+        }
         if(tab==1)
         {
             int collected=list.Count(x=>OriginalIndex(x)>=0 ? OwnsOriginal(x) : user.Owns(x.id));
@@ -445,11 +456,13 @@ public sealed partial class AscentPanel : MonoBehaviour
             if(n>=list.Length) continue;
             var item=list[n];
             int original=OriginalIndex(item);
-            bool owned=original>=0 ? OwnsOriginal(item) : tab==0 ? item.at<=user.trophies : user.Owns(item.id);
+            bool owned=original>=0 ? OwnsOriginal(item) : tab==0 ? user.Claimed(item) : user.Owns(item.id);
             r.root.anchoredPosition=new Vector2(0,-(n+.5f)*Pitch);
             r.face.color=n==selected ? Selected : Panel;
             r.track.color=owned ? Blue : Panel;
-            r.jewel.color=n==selected ? Gold : owned ? Blue : Mist;
+            bool ready=tab==0 && user.Ready(item);
+            r.jewel.color=n==selected || ready ? Gold : owned ? Blue : Mist;
+            r.status.color=ready ? Gold : Mist;
             r.title.text=catalog.Character(item.skin)?.Label ?? item.Label;
             if(tab==2)
             {
@@ -480,6 +493,8 @@ public sealed partial class AscentPanel : MonoBehaviour
             }
             if(tab==0 && !string.IsNullOrEmpty(item.skin))
                 r.status.text=(owned ? "UNLOCKED" : user.Owns(item.skin) ? "SKIN OWNED" : "FREE SKIN")+"   +   BADGE   +   CAPSULE";
+            if(ready) r.status.text=item.capsule ? "READY   /   COLLECT + OPEN" : "READY TO COLLECT";
+            else if(tab==0 && user.RoadDrop(item.id)!=null) r.status.text="RESUME OPENING";
         }
     }
 
@@ -579,6 +594,27 @@ public sealed partial class AscentPanel : MonoBehaviour
             float fraction=Mathf.Clamp01((float)user.trophies/item.at);
             ProgressBar(fraction,accent);
             bool reached=user.trophies>=item.at;
+            var pending=user.RoadDrop(item.id);
+            bool ready=user.Ready(item);
+            if(ready || pending!=null)
+            {
+                string collectLabel=pending!=null ? "RESUME OPENING" : item.capsule ? "COLLECT + OPEN" :
+                    item.name=="Shards" ? $"COLLECT {item.amount:N0} SHARDS" : "COLLECT";
+                if(WalletReady)
+                    ButtonAt(detail,collectLabel,0,-258,546,72,true,()=>{
+                        if(busy || !WalletReady || tab!=0 || list[selected]!=item) return;
+                        if(pending!=null) Reveal(safe,pending);
+                        else CollectRoad(item);
+                    });
+                else Text(detail,"Connect to collect this reward",24,Mist,0,-258,720,54);
+                string collectHint=character!=null ? character.name+"   +   "+item.name+"   +   capsule" :
+                    item.capsule && item.name!="Capsule" ? item.name+"   +   capsule" :
+                    item.capsule ? "10–500 Shards" : "Reward ready";
+                Text(detail,collectHint,21,Gold,0,-206,770,33);
+                if(item.capsule && !OwnsOriginal(catalog.Character("sun_ducker")))
+                    Text(detail,"1% bonus chance of Sun Ducker",17,Mist,0,-311,770,28);
+                return;
+            }
             Text(detail,reached ? "COLLECTED" : $"{item.at-user.trophies:N0} trophies to go",24,accent,0,-211,750,44);
             if(item.name=="Capsule")
             {
@@ -600,7 +636,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             else if(user.Owns(item.id))
                 ButtonAt(detail,"VIEW IN LOCKER",0,-277,460,55,true,()=>ViewLocker(item));
             else
-                Text(detail,item.name=="Shards" ? "Spend Shards on cosmetics in the Shop" : "Unlocks automatically in the Locker",22,Mist,0,-273,780,52);
+                Text(detail,item.name=="Shards" ? "Spend Shards on cosmetics in the Shop" : "Collect on the Road to add it to your Locker",22,Mist,0,-273,780,52);
             return;
         }
         if(tab==2)
@@ -691,7 +727,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         bool apple=!string.IsNullOrWhiteSpace(price);
         string status=store && skin.product!=null ? store.StatusForProduct(skin.product) : null;
         string caption=owned ? (skin.product==null ? "Free starter skin" : "In your collection") :
-            reached ? "Your free skin is ready. Refresh to sync your Locker." :
+            reached ? "Collect your free skin on the Trophy Road." :
             !string.IsNullOrEmpty(status) ? status :
             !WalletReady ? $"{cost:N0} Shards    /    {WalletStatus}" :
             road ? $"{cost:N0} Shards now    /    Free at {item.at:N0} trophies" :
@@ -707,7 +743,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         else if(owned && FirebaseManager.I)
             ButtonAt(detail,"EQUIP",0,-224,510,60,true,()=>EquipOriginal(item));
         else if(!owned && reached)
-            ButtonAt(detail,"REFRESH",0,-224,530,60,true,()=>_=Refresh(true));
+            ButtonAt(detail,"COLLECT ON ROAD",0,-224,530,60,true,ViewRoad);
         else if(!owned && waiting)
             Text(detail,"Checking your purchase...",22,Blue,0,-224,550,52);
         else if(!owned && cost>0)
@@ -738,7 +774,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             ButtonAt(detail,"CANCEL",0,-293,340,50,false,()=>{ confirming=false; Detail(); });
             return;
         }
-        bool viewRoad=road && !owned;
+        bool viewRoad=road && !owned && !reached;
         if(viewRoad) ButtonAt(detail,"VIEW TROPHY ROAD",restore?-140:0,-293,restore?270:450,50,false,ViewRoad);
         if(restore) ButtonAt(detail,"RESTORE PURCHASES",viewRoad?140:0,-293,viewRoad?270:360,50,false,store.RestorePurchases);
     }
@@ -848,7 +884,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         });
 
         var shop=Art(wallet,EZSprites.Rounded,Panel,382,-24,730,636).rectTransform;
-        Text(shop,"BUY SHARDS",35,Gold,0,255,660,65);
+        Text(shop,user.sandboxStore ? "BUY SHARDS    /    SANDBOX" : "BUY SHARDS",35,Gold,0,255,660,65);
         var store=SkinPurchaseManager.I;
         int available=0;
         for(int i=0;i<AscentClient.Packs.Length;i++)
@@ -872,7 +908,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(busy) note="Checking your account and store prices...";
         else if(!WalletReady) note=WalletStatus;
         else if(store && store.PurchaseBusy) note="Checking your purchase...";
-        else if(available>0) note="One-time purchases. Shards are saved to your game account.";
+        else if(available>0) note=user.sandboxStore ? "Apple sandbox test. No real charge." : "One-time purchases. Shards are saved to your game account.";
         else if(link) note="Link your guest account to buy Shards.";
         else if(user.storeState=="disabled") note="Shard sales are turned off. You can still earn Shards by playing.";
         else if(Application.platform!=RuntimePlatform.IPhonePlayer) note="Apple purchases are available in the iOS app.";
@@ -929,6 +965,41 @@ public sealed partial class AscentPanel : MonoBehaviour
             SkinPurchaseManager.I.PurchaseShards(pack,price);
         });
         ButtonAt(card,"CANCEL",0,-214,400,62,false,OpenWallet);
+    }
+
+    async void CollectRoad(Item item)
+    {
+        if(busy || !WalletReady || !user.Ready(item)) return;
+        string account=AscentClient.Uid;
+        var current=overlay;
+        busy=true;
+        message.text="Collecting "+item.Label+"...";
+        bool ok=await AscentClient.Send("collect",item.id);
+        if(!this) return;
+        busy=false;
+        if(!overlay || current!=overlay || account!=AscentClient.Uid) return;
+        bool same=tab==0 && list[selected]==item;
+        Show(tab,selected);
+        if(!same) return;
+        if(!ok || !user.Claimed(item))
+        {
+            message.text="Could not confirm collection. Refresh or try again.";
+            return;
+        }
+        var drop=user.RoadDrop(item.id);
+        if(drop!=null) Reveal(safe,drop);
+        else
+        {
+            SfxManager.PlayAscentEquip();
+            Celebrate(item);
+            message.text=item.Label+" collected";
+        }
+        if((!string.IsNullOrEmpty(item.skin) || !string.IsNullOrEmpty(drop?.skin)) && FirebaseManager.I && FirebaseManager.I.IsReady &&
+            FirebaseManager.I.CurrentUser?.UserId==account)
+        {
+            try { await FirebaseManager.I.RefreshSkinDataAsync(); }
+            catch(Exception) { if(message) message.text="Reward saved. Refresh to sync your Locker."; }
+        }
     }
 
     async void Commit(string action,Item item)

@@ -48,7 +48,14 @@ internal class AscentProgress
     }
     public Mastery mastery = new();
     public Capsule[] pending = Array.Empty<Capsule>();
-    public bool Pending(string id) => pending!=null && Array.Exists(pending,x=>x.id==id);
+    public bool manualRoad, sandboxStore;
+    public string[] roadClaims = Array.Empty<string>();
+    public Capsule[] roadReveals = Array.Empty<Capsule>();
+    public Capsule RoadDrop(string id) => roadReveals?.FirstOrDefault(x=>x.id==id);
+    public bool Pending(string id) => RoadDrop(id)!=null || (pending!=null && Array.Exists(pending,x=>x.id==id));
+    public bool Claimed(AscentCatalog.Item item) => manualRoad ?
+        roadClaims!=null && Array.IndexOf(roadClaims,item.id)>=0 : item.at<=trophies;
+    public bool Ready(AscentCatalog.Item item) => manualRoad && item.at<=trophies && !Claimed(item);
     [Serializable] public class Receipt
     {
         public string slot, reason;
@@ -112,6 +119,7 @@ internal static class AscentClient
     {
         public string action, id, slot, jws;
         public int version = 1, price;
+        public bool manualRoad = true;
     }
 
     [Serializable] class Delivery { public bool ok = false; }
@@ -233,6 +241,9 @@ internal static class AscentClient
                 string summary = !string.IsNullOrEmpty(r.reason) ? r.reason :
                     $"+{r.trophies} trophies    +{r.shards} Shards    {limit}\n" +
                     $"Match {r.match}    Daily {r.daily}    Road {r.milestones}";
+                if(State.manualRoad && r.milestones==0 && string.IsNullOrEmpty(r.reason))
+                    summary=summary.Replace("Road 0",Array.Exists(catalog.road,State.Ready) ?
+                        "Collect on Trophy Road" : "Trophy Road");
                 foreach (var id in r.grants ?? Array.Empty<string>())
                 {
                     var reward=catalog.Find(id);

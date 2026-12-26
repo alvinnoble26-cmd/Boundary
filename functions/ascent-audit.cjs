@@ -48,6 +48,26 @@ function audit({snapshot,ledger}) {
       if(income>=2500) rare??=days.size;
       if(income>=5000) epic??=days.size;
       if(trophies>=1000) thousand??=days.size;
+    } else if(e.source==="road") {
+      const node=road.find(x=>x.id===e.eventId);
+      assert.ok(node && e.id===e.eventId && trophies>=node.at);
+      assert.equal(!!node.capsule,!!e.drop);
+      if(e.drop) {
+        assert.equal(e.drop.id,e.id);
+        assert.equal(e.drop.shards,[10,20,50,125,500][e.drop.tier]);
+        if(node.at%10000===0) assert.ok(e.drop.tier>=3);
+        boxes++;
+      }
+      assert.equal(e.earned,(node.name==="Shards"?node.amount:0)+(e.drop?.shards||0));
+      earned+=e.earned;
+      income+=e.earned;
+      credits+=e.choiceCredits;
+    } else if(e.source==="ownerRoadReset") {
+      assert.ok(ownerGrant && e.eventId==="owner-road-reset-v2");
+      assert.equal(e.boxes,-353);
+      assert.equal(e.choiceCredits,-12);
+      boxes+=e.boxes;
+      credits+=e.choiceCredits;
     } else if(e.source==="ownerGrant") {
       assert.equal(e.eventId,"owner-road-v1");
       ownerGrant=true;
@@ -82,7 +102,7 @@ function audit({snapshot,ledger}) {
   }
   assert.deepEqual([earned,paid,trophies,boxes,credits-choices],
     [snapshot.earned,snapshot.paid,snapshot.trophies+(snapshot.trophyOverflow||0),snapshot.boxes,snapshot.choices],"wallet mismatch");
-  assert.ok(earned>=0 && paid>=0 && (ownerGrant || rounds<3 || (icon && icon<=3)));
+  assert.ok(earned>=0 && paid>=0 && (ownerGrant || snapshot.manualRoad || snapshot.roadClaims || rounds<3 || (icon && icon<=3)));
   const left=priced.filter(x=>!snapshot.owned.includes(x.id));
   const first=days.values().next().value;
   return {rounds,wins,activeDays:days.size,icon,rare,epic,firstBuy,thousand,limit,

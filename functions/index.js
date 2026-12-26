@@ -797,8 +797,10 @@ exports.ascentAccount = onRequest(ascentCommerce, async (req,res) => {
       return sendJson(res,200,await ascent.apple(db,caller.uid,t,environment));
     }
     const sales = configured && process.env.ASCENT_SALES === "1";
-    const account = await ascent.account(db,caller.uid,req.body,linked,sales);
-    return sendJson(res,200,{...account,storeState:!sales ? "disabled" : !linked ? "link" : "ready"});
+    const sandbox = environment === Environment.SANDBOX;
+    const account = await ascent.account(db,caller.uid,req.body,linked,sales,sandbox);
+    const available = sales && (!sandbox || account.sandboxStore);
+    return sendJson(res,200,{...account,storeState:!available ? "disabled" : !linked ? "link" : "ready"});
   } catch (e) {
     if (req.body?.action === "read") {
       logger.warn("Ascent account read failed", {code:e.code || "read"});

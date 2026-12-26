@@ -560,3 +560,92 @@ integration("legacy selection becomes one slot and equipping or clearing another
   assert.deepEqual(a.loadout(cleared),{feature:"pose-2",trail:"trail-1",emote:"",banner:"road-200"});
   assert.equal((await equip("")).trail,"");
 });
+
+integration("manual Road grants exactly one selected node, persists openings and respects ownership",async()=>{
+  const uid=id(), ref=wallet(uid);
+  const req=(action="read",key="")=>a.account(db,uid,{manualRoad:true,action,id:key});
+  await req();
+  await assert.rejects(req("collect","road-5"));
+  await assert.rejects(req("collect","road-0"));
+  const settle=await duel([uid,id()]);
+  await settle();
+  let p=await req();
+  assert.equal(p.earned,29);
+  assert.deepEqual(p.roadClaims,[]);
+  await ref.update({trophies:50000});
+  await Promise.all([req("collect","road-5"),req("collect","road-5")]);
+  p=await read(uid);
+  assert.equal(p.earned,79);
+  assert.deepEqual(p.roadClaims,["road-5"]);
+  assert.equal(p.owned.length,0);
+  await assert.rejects(a.account(db,uid,{action:"buy",id:"turtle",version:1,price:1500}));
+  p=await req("collect","road-20");
+  assert.deepEqual(p.owned,["road-20"]);
+  p=await req("collect","road-50000");
+  assert(p.owned.includes("solmolt") && !p.owned.includes("turtle"));
+  const first=p.roadReveals[0];
+  assert(first.tier>=3 && first.id==="road-50000");
+  assert.deepEqual((await req("collect",first.id)).roadReveals,[first]);
+  for(const item of catalog.road) p=await req("collect",item.id);
+  assert.equal(p.roadClaims.length,catalog.road.length);
+  assert.equal(p.roadReveals.length,50);
+  assert.equal(p.earned,29+3850+p.roadReveals.reduce((s,c)=>s+c.shards,0));
+  assert.equal(p.choices,5);
+  assert.equal(p.boxes,50);
+  assert(p.owned.includes("turtle"));
+  await req("opened",first.id);
+  await req("opened",first.id);
+  const again=await req("collect",first.id);
+  assert.equal(again.roadReveals.length,49);
+  assert.equal(again.earned,p.earned);
+  assert.equal(again.trophies,50000);
+});
+
+integration("legacy migration cannot re-claim credited nodes and sandbox offers are private",async()=>{
+  const uid=id(),ref=wallet(uid);
+  await ref.set({...a.fresh(),trophies:30,earned:150,owned:["road-20"]});
+  const request={action:"read",manualRoad:true};
+  const readSandbox=()=>a.account(db,uid,request,true,true,true);
+  const p=await readSandbox();
+  assert.deepEqual(p.roadClaims,["road-5","road-20","road-30"]);
+  assert.deepEqual(p.offers,[]);
+  const intent={...request,action:"intent",id:"com.alvin.entropy.shards.500"};
+  await assert.rejects(a.account(db,uid,intent,true,true,true));
+  await ref.update({sandboxTester:true});
+  assert.equal((await readSandbox()).offers.length,3);
+  assert.equal((await a.account(db,uid,{action:"read"},true,true,true)).offers.length,0);
+  await a.account(db,uid,intent,true,true,true);
+  assert.equal((await a.account(db,uid,{...request,action:"collect",id:"road-5"})).earned,150);
+});
+
+integration("QA reset preserves previous purchases, full trophies and wallet accounting through all 103 claims",async()=>{
+  const uid=id(), ref=wallet(uid), audit=require("./ascent-audit.cjs");
+  const now=Date.now()-10000;
+  const past=[
+    {eventId:"owner-road-v1",version:1,source:"ownerGrant",time:now,paid:0,trophies:50000,
+      drops:Array(353).fill(10),milestones:3850,earned:20000,topUp:12620,choiceCredits:12},
+    {eventId:"item-stripes",version:1,source:"buy",time:now+1,id:"stripes",paid:0,earned:-5000},
+    {eventId:"owner-road-reset-v2",version:1,source:"ownerRoadReset",time:now+2,boxes:-353,choiceCredits:-12}
+  ];
+  await ref.set({...a.fresh(),trophies:50000,earned:15000,owned:["stripes"],roadClaims:[],roadReveals:[]});
+  const inventory=db.collection("players").doc(uid).collection("skins");
+  for(const id of ["turtle","sun_ducker"])
+    await inventory.doc(id).set({transactionId:"existing-"+id,owned:true,acquisitionType:"apple_iap"});
+  const read=()=>a.account(db,uid,{action:"read",manualRoad:true});
+  const p=await read();
+  assert.equal(p.roadClaims.length,0);
+  assert.equal(p.earned,15000);
+  audit({snapshot:p,ledger:past});
+  for(const node of [...catalog.road].reverse())
+    await a.account(db,uid,{action:"collect",id:node.id,manualRoad:true});
+  const after=await read();
+  const receipts=await ref.collection("ledger").get();
+  assert.equal(receipts.size,103);
+  assert.equal(after.trophies,50000);
+  assert.equal(after.roadReveals.length,50);
+  assert.equal(after.choices,5);
+  assert(after.owned.includes("stripes") && after.owned.includes("solmolt"));
+  assert.equal((await inventory.doc("turtle").get()).get("transactionId"),"existing-turtle");
+  assert(after.roadReveals.every(x=>!x.skin));
+  audit({snapshot:after,ledger:past.concat(receipts.docs.map(x=>({eventId:x.id,...x.data()})))});
+});
