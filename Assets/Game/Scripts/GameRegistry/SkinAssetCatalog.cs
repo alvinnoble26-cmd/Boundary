@@ -3,6 +3,36 @@ using UnityEngine;
 [CreateAssetMenu(menuName = "Entropy/Skin Asset Catalog")]
 public sealed class SkinAssetCatalog : ScriptableObject
 {
+    // Stable save keys and Apple product IDs. Order is shared by both shop layouts.
+    internal static readonly (string id, string name, string product, string fallback)[] Skins =
+    {
+        ("beard", "Beard", null, null),
+        ("turtle", "Turtle", SkinPurchaseManager.TurtleProductId, "$0.29"),
+        ("sun_ducker", "Sun Ducker", SkinPurchaseManager.SunDuckerProductId, "$4.99"),
+        ("stripes", "Stripes", SkinPurchaseManager.StripesProductId, "$5.00"),
+        ("burponaut", "Burponaut", "com.alvin.entropy.skin.burponaut", "$10.00"),
+        ("flipshred", "Flipshred", "com.alvin.entropy.skin.flipshred", "$15.00"),
+        ("solmolt", "Solmolt", "com.alvin.entropy.skin.solmolt", "$20.00")
+    };
+
+    internal static string Normalize(string id)
+    {
+        foreach (var skin in Skins)
+            if (id == skin.id) return id;
+        return "beard";
+    }
+
+    internal static string SkinForProduct(string product)
+    {
+        if (product != null)
+            foreach (var skin in Skins)
+                if (skin.product == product) return skin.id;
+        return null;
+    }
+
+    internal static bool HasCharacterModel(string id) =>
+        id == "burponaut" || id == "flipshred" || id == "solmolt";
+
     public GameObject turtleModel;
     public Material turtleBodyMaterial;
     public Material turtleAccentMaterial;

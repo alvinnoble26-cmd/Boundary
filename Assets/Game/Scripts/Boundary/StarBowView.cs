@@ -12,6 +12,11 @@ internal sealed class StarBowView : MonoBehaviour
     readonly AudioClip[] shots = new AudioClip[4];
     Material casing, armMaterial, switchMaterial;
     Transform support, trigger, fireSwitch, model, cell, bore;
+    Transform leftGlove, rightGlove, port, starboard;
+    Quaternion portRest, starboardRest;
+    Vector3 portScale, starboardScale;
+    AudioClip skinIntake, skinRelease;
+    PlayerAbilities fighter;
     AudioSource loop, cue;
     AudioClip idle, charge, intake, vent;
     int lastShot = -1;
@@ -57,6 +62,7 @@ internal sealed class StarBowView : MonoBehaviour
 
     void Awake()
     {
+        fighter = GetComponentInParent<PlayerAbilities>();
         casing = new Material(Resources.Load<Shader>("Boundary/StarBowSurface"));
         armMaterial = FirstPersonArmPresentation.CreateMobileSafeMaterial();
         support = CubeArm("Support forearm");
@@ -67,7 +73,10 @@ internal sealed class StarBowView : MonoBehaviour
         fireSwitch.GetComponent<MeshRenderer>().sharedMaterial = switchMaterial;
         fireSwitch.localScale = new Vector3(.055f,.09f,.13f);
         loop = Source(gameObject,null,true);
-        cue = Source(gameObject,null,false);
+        // Discharge audio can finish after possession hides the receiver and hands.
+        var audioRoot = new GameObject("Solar blaster cue");
+        audioRoot.transform.SetParent(transform.parent,false);
+        cue = Source(audioRoot,null,false);
         idle = Resources.Load<AudioClip>(ModelFolder+"Idle");
         charge = Resources.Load<AudioClip>(ModelFolder+"Charge");
         intake = Resources.Load<AudioClip>(ModelFolder+"Intake");
@@ -101,13 +110,31 @@ internal sealed class StarBowView : MonoBehaviour
         model.rotation = transform.rotation * Quaternion.Inverse(Quaternion.LookRotation(front,up)) * model.rotation;
         cell = model.Find("Cell");
         bore = model.Find("Bore");
-        model.GetComponentInChildren<MeshRenderer>().sharedMaterial = casing;
+        foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))
+            renderer.sharedMaterial = casing;
+        casing.SetFloat("_Veins",skin=="solmolt" ? 1f : 0f);
+        port = model.Find("Port");
+        starboard = model.Find("Starboard");
+        if (port && starboard)
+        {
+            portRest = port.localRotation;
+            starboardRest = starboard.localRotation;
+            portScale = port.localScale;
+            starboardScale = starboard.localScale;
+        }
         FirstPersonArmPresentation.ApplyArmSkin(armMaterial,skin);
+        FirstPersonArmPresentation.FitGauntlet(trigger,ref rightGlove,skin,casing,Vector3.forward);
+        FirstPersonArmPresentation.FitGauntlet(support,ref leftGlove,skin,casing,Vector3.forward);
+        bool custom = FirstPersonArmPresentation.HasGauntlets(skin);
+        casing.SetFloat("_SrgbInk", custom ? 1f : 0f);
+        skinIntake = custom ? Resources.Load<AudioClip>(ModelFolder+skin+"Load") : null;
+        skinRelease = custom ? Resources.Load<AudioClip>(ModelFolder+skin+"Fire") : null;
         equipped = skin;
     }
 
     void OnDestroy()
     {
+        if (cue) Destroy(cue.gameObject);
         Destroy(switchMaterial);
         Destroy(casing);
         Destroy(armMaterial);
@@ -122,7 +149,7 @@ internal sealed class StarBowView : MonoBehaviour
 
     private void PlayRelease(Vector3 aim)
     {
-        gameObject.SetActive(true);
+        // A late throw notification can play its effects but cannot equip a blaster.
         released = Time.time;
         if (!predictedTap) tappedAt = released;
         predictedTap = false;
@@ -131,6 +158,7 @@ internal sealed class StarBowView : MonoBehaviour
         held = drawing = false;
         ImpactJuice.Sparks(Muzzle,aim,Color.white,new Color(1,.58f,.12f),18,4,15,.1f,.25f);
         ImpactJuice.Streak(Muzzle,Muzzle + aim * 1.5f,Color.white,Color.yellow,.12f,.14f);
+        if (port && starboard) SkinCombatEffects.Discharge(equipped, Muzzle, aim);
         loop.Stop();
         cue.Stop();
         int index = lastShot < 0 ? variation.Next(shots.Length) :
@@ -139,20 +167,25 @@ internal sealed class StarBowView : MonoBehaviour
         cue.pitch = Mathf.Lerp(1.09f,.93f,strength);
         gain = Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f);
         if (shots[index]) cue.PlayOneShot(shots[index],gain*(.8f+.2f*strength));
+        if (skinRelease) cue.PlayOneShot(skinRelease,gain*.68f);
     }
 
     internal void Present(Transform frame, bool local, bool carrying, bool charging, float progress)
     {
         cue.spatialBlend = local ? 0f : 1f;
         float age = Time.time-released;
-        if (!carrying) awaitingFree = false;
-        if (awaitingFree && Firing) carrying = false;
-        if (!carrying && age >= .67f)
+        // The objective stops presenting the old carrier after this single call.
+        // Never depend on another frame to stow the weapon or restore normal arms.
+        if (!carrying)
         {
-            held = drawing = false;
+            held = drawing = awaitingFree = false;
+            strength = 0;
+            if (!Firing) cue.Stop();
             gameObject.SetActive(false);
             return;
         }
+        // Keep the predicted switch tap only while this is still the replicated carrier.
+        if (awaitingFree && Firing) carrying = false;
         gameObject.SetActive(true);
         if (carrying && !held)
         {
@@ -165,6 +198,7 @@ internal sealed class StarBowView : MonoBehaviour
             gain = Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f);
             cue.Stop(); cue.pitch = 1;
             if (intake) cue.PlayOneShot(intake,gain*.72f);
+            if (skinIntake) cue.PlayOneShot(skinIntake,gain*.66f);
         }
         if (carrying && drawing && !charging && vent) cue.PlayOneShot(vent,gain*.55f);
         held = carrying;
@@ -199,6 +233,8 @@ internal sealed class StarBowView : MonoBehaviour
         casing.SetFloat(Pulse,Mathf.Clamp01(age/.065f));
         casing.SetFloat(Load,carrying ? .55f+.45f*strength : Mathf.Exp(-age*11));
         SetArm(trigger,new Vector3(.46f,-.50f,-.96f),new Vector3(.025f,-.28f,-.28f));
+        if (port && starboard)
+            AnimateReceiver(carrying,age);
         // The left arm only enters the frame for the side switch. Contact starts on discharge.
         float tapAge = Time.time - tappedAt;
         bool tapping = tapAge < .13f;
@@ -212,6 +248,42 @@ internal sealed class StarBowView : MonoBehaviour
             Vector3 rest = new Vector3(-.75f,-.50f,-.50f);
             SetArm(support,shoulder,Vector3.Lerp(rest,fingertip,contact));
         }
+    }
+
+    // The current kit fires on press. Unfold on pickup too, so even an
+    // uncharged launch gets the mechanical animation. Never move Cell or Bore.
+    private void AnimateReceiver(bool carrying, float age)
+    {
+        float settle = Mathf.SmoothStep(0,1,(Time.time-loadedAt)/.34f);
+        float power = carrying ? Mathf.Max(settle*.78f,strength) : Mathf.Exp(-age*8);
+        if (equipped == "solmolt")
+        {
+            int stage = fighter ? fighter.SolmoltStage : 2;
+            float angle = Time.time*3.6f + 1.4f*power;
+            Vector3 axis = new Vector3(0,.04f,.338f);
+            Vector3 orbit = new Vector3(Mathf.Cos(angle),Mathf.Sin(angle),0) * (.26f+.042f*power);
+            float size = stage>=2 ? 1f : stage==1 ? .72f : .52f;
+            port.localScale = portScale * size;
+            starboard.localScale = starboardScale * size;
+            casing.SetFloat(Load,power*(stage>=2 ? 1f : .55f));
+            port.position = transform.TransformPoint(axis-orbit);
+            starboard.position = transform.TransformPoint(axis+orbit);
+            return;
+        }
+        float degrees;
+        if (equipped == "burponaut")
+        {
+            degrees = (8f+16f*power)*Mathf.Sin(15f*Time.time);
+            Vector3 glove = trigger.localScale;
+            glove.x = glove.y = .16f+.035f*power;
+            trigger.localScale = glove;
+        }
+        else degrees = Mathf.Lerp(-60f,19f,power);
+        Vector3 hinge = Quaternion.Inverse(model.localRotation)*Vector3.forward;
+        // Derive the handedness after FBX axis conversion.
+        float roll = degrees*Mathf.Sign((model.localRotation*port.localPosition).x);
+        port.localRotation = Quaternion.AngleAxis(-roll,hinge)*portRest;
+        starboard.localRotation = Quaternion.AngleAxis(roll,hinge)*starboardRest;
     }
 
     static void SetArm(Transform block,Vector3 from,Vector3 to)

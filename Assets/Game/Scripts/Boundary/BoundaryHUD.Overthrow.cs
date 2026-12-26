@@ -18,7 +18,7 @@ public sealed partial class BoundaryHUD
     private DashAbility tutorialDash;
     private Quaternion tutorialLookStart;
     private Vector3 tutorialMoveStart;
-    private bool tutorialHasLookStart;
+    private bool tutorialHasLookStart, lessonFinished, firstIgnitionAlreadyOwned;
     private uint tutorialJumpCount;
     private RectTransform starReferenceControl;
     private Canvas starReferenceCanvas;
@@ -26,11 +26,88 @@ public sealed partial class BoundaryHUD
     private int lastRespawnNumber;
     private PlayerAbilities starKit;
     private bool heldPose;
+    private StarShotFeedback shotFeedback;
+
+    internal static void StarReleased(Component source)
+    {
+        var hud = activeInstance;
+        if (!source || !hud || !hud.localState || !hud.localState.isOwner || hud.localState.IsCpu ||
+            hud.localState.transform != source.transform || !hud.match || hud.localState.Respawning) return;
+        var stars = hud.match.Stars;
+        if (!stars.active || stars.energized) return;
+        hud.shotFeedback.Released(hud.match.Side(hud.localState), stars, hud.match.NetworkTime);
+        hud.DisplayHint("Star released", null);
+    }
     private double grabReadyAt;
     private float swordClashUntil;
     internal static void ShowSwordClash()
     {
         if (activeInstance) activeInstance.swordClashUntil = Time.unscaledTime + 1;
+    }
+
+    private Text actionHint, hintSymbol;
+    private float hintAt, tutorialStepAt;
+    private RectTransform hintControl;
+    private Text demonstration;
+    private static bool DesktopLesson => !Application.isMobilePlatform && Keyboard.current != null;
+
+    // Ability events and the HUD share an owner root. Reject remote and CPU presentations.
+    internal static void ActionHint(Component source, string message, RectTransform control = null)
+    {
+        var hud = activeInstance;
+        if (!source || !hud || !hud.localState || !hud.localState.isOwner || hud.localState.IsCpu ||
+            hud.localState.transform != source.transform || !ColiseumMap.Selected) return;
+        hud.DisplayHint(message, control);
+    }
+
+    private void DisplayHint(string message, RectTransform control)
+    {
+        if (message == null)
+        {
+            if (actionHint) actionHint.gameObject.SetActive(false);
+            if (hintSymbol) hintSymbol.gameObject.SetActive(false);
+            return;
+        }
+        if (actionHint && actionHint.text == message && Time.unscaledTime - hintAt < 1f) return;
+        if (!actionHint)
+        {
+            actionHint = CreateText(safeAreaRoot, "", 23, TextAnchor.MiddleCenter, Color.white);
+            actionHint.name = "Action feedback";
+            SetRect(actionHint.rectTransform, Vector2.one * .5f, new Vector2(0, -64), new Vector2(530, 48));
+            hintSymbol = CreateText(safeAreaRoot, "!", 32, TextAnchor.MiddleCenter, Color.white);
+            hintSymbol.name = "Control feedback";
+            SetRect(hintSymbol.rectTransform, Vector2.one * .5f, Vector2.zero, new Vector2(43, 43));
+            actionHint.gameObject.AddComponent<Outline>().effectColor = Color.black;
+            hintSymbol.gameObject.AddComponent<Outline>().effectColor = Color.black;
+        }
+        actionHint.text = message;
+        actionHint.gameObject.SetActive(true);
+        hintControl = control;
+        hintAt = Time.unscaledTime;
+        UpdateActionHint();
+    }
+
+    private void UpdateActionHint()
+    {
+        if (!actionHint || !actionHint.gameObject.activeSelf) return;
+        float age = Time.unscaledTime - hintAt;
+        if (!match || !localState || localState.Respawning || age >= .95f || match.Stars.energized ||
+            match.TutorialStep == BoundaryMatchController.StarLesson.Complete)
+        {
+            DisplayHint(null, null);
+            return;
+        }
+        float alpha = EZTheme.MotionEnabled ? Mathf.Clamp01((.95f - age) * 5f) : 1f;
+        actionHint.color = new Color(1f, .96f, .78f, alpha);
+        hintSymbol.gameObject.SetActive(hintControl && hintControl.gameObject.activeInHierarchy);
+        if (!hintSymbol.gameObject.activeSelf) return;
+        var safe = (RectTransform)safeAreaRoot;
+        var corner = hintControl.TransformPoint(hintControl.rect.max);
+        RectTransformUtility.ScreenPointToLocalPointInRectangle(safe,
+            RectTransformUtility.WorldToScreenPoint(null, corner), null, out var local);
+        Vector2 half = safe.rect.size * .5f - Vector2.one * 24;
+        hintSymbol.rectTransform.anchoredPosition = Vector2.Min(half, Vector2.Max(-half, local - safe.rect.center));
+        hintSymbol.color = new Color(1f, .82f, .28f, alpha);
     }
 
     private int lastObjectiveScore = -1;
@@ -91,7 +168,7 @@ public sealed partial class BoundaryHUD
         if (offScreen) offset = edge;
         else offset = new Vector2(Mathf.Clamp(offset.x, -inset.x, inset.x), Mathf.Clamp(offset.y - 48f, -inset.y, inset.y));
         int meters=Mathf.RoundToInt(Vector3.Distance(localState.Respawning ? objectiveCamera.transform.position : localState.transform.position,world));
-        if(meters!=(ball ? ballMeters : shipMeters))
+        if(!match.Rings.active && meters!=(ball ? ballMeters : shipMeters))
         {
             label.text=(ball ? "Star " : "Dyson ")+meters+" m";
             if(ball) ballMeters=meters; else shipMeters=meters;
@@ -104,6 +181,11 @@ public sealed partial class BoundaryHUD
     // used for this frame's rendering, especially during a fast turn.
     private void LateUpdate()
     {
+        if (match && match.Rings.active && localState && ringDial)
+        {
+            DrawRiftRings();
+            return;
+        }
         if (!match || !match.StarObjectivesEnabled || !localState || !shipMarker || !ballMarker) return;
         var stars = match.Stars;
         bool carry = match.CarryingStar(localState);
@@ -115,6 +197,32 @@ public sealed partial class BoundaryHUD
                 var ball=PlaceMarker(ballMarker,stars.ball,true);
                 if (Mathf.Abs(ball.x-ship.x)<115 && Mathf.Abs(ball.y-ship.y)<55)
                     ballMarker.rectTransform.anchoredPosition=ball+Vector2.up*(ball.y>0 ? -58 : 58);
+            }
+        }
+    }
+
+    private void UpdateRespawnLabel(bool waiting)
+    {
+        if(respawnLabel) respawnLabel.gameObject.SetActive(waiting);
+        if (waiting)
+        {
+            if (!respawnLabel)
+            {
+                respawnLabel=CreateText(safeAreaRoot,"",42,TextAnchor.MiddleCenter,Color.white);
+                respawnLabel.name="Respawn countdown";
+                SetRect(respawnLabel.rectTransform,new Vector2(.5f,.76f),Vector2.zero,new Vector2(540,118));
+                respawnLabel.fontStyle=FontStyle.Bold;
+                respawnLabel.supportRichText=true;
+                respawnLabel.raycastTarget=false;
+                respawnLabel.gameObject.AddComponent<Outline>().effectColor=new Color(.04f,.015f,.06f,1);
+            }
+            int seconds=Mathf.Max(1,Mathf.CeilToInt(localState.RespawnRemaining));
+            int countdownKey=seconds*(localState.VoidRespawn ? 1 : -1);
+            if(countdownKey!=lastRespawnNumber)
+            {
+                lastRespawnNumber=countdownKey;
+                string cause=localState.VoidRespawn ? "VOID FALL" : "ELIMINATED";
+                respawnLabel.text=$"RESPAWNING IN {seconds}\n<size=27><color=#FFBFDF>{cause}</color></size>";
             }
         }
     }
@@ -147,9 +255,12 @@ public sealed partial class BoundaryHUD
         PositionStarButton();
         var stars = match.Stars;
         bool carry = match.CarryingStar(localState);
+        string outcome = shotFeedback.Observe(stars, match.NetworkTime, localState.Respawning);
+        if (outcome != null) DisplayHint(outcome, null);
         if (carry != heldPose)
         {
             if (!carry) grabReadyAt = match.NetworkTime + StarMatchState.PickupCooldown;
+            else DisplayHint("Star secured  /  Hold Fire to aim", null);
             keyboardFire = false;
             starTouch.Cancel();
             heldPose = carry;
@@ -178,47 +289,32 @@ public sealed partial class BoundaryHUD
         var tutorialStep = match.TutorialStep;
         float ignitionAge = stars.IgnitionAge(match.NetworkTime);
         bool absorbing = stars.energized && ignitionAge < StarMatchState.AbsorptionEnd;
-        var promptStep = absorbing && tutorialStep == BoundaryMatchController.StarLesson.Complete
+        var promptStep = absorbing && tutorialStep != BoundaryMatchController.StarLesson.None
             ? BoundaryMatchController.StarLesson.None : tutorialStep;
-        UpdateTutorialPrompt(promptStep, stars.carrier == -side, carry);
         bool cyan = side == 1;
         int mine = cyan ? stars.cyanScore : stars.orangeScore;
+        UpdateTutorialPrompt(promptStep, mine, carry);
         int theirs = cyan ? stars.orangeScore : stars.cyanScore;
-        int key = mine * 4 + theirs;
+        int key = mine * 4 + theirs + (cyan ? 16 : 0);
         if (lastObjectiveScore != key)
         {
             lastObjectiveScore = key;
             phaseFill.fillAmount = mine * .5f;
             timerText.fontSize = 19;
-            timerText.text = !match.OverthrowActive ? $"Goals {mine}" : $"You {mine}/2\nRival {theirs}/2";
+            if (GameManager.I && GameManager.I.TeamMatch)
+            {
+                phaseText.text = cyan ? "Team Cyan" : "Team Orange";
+                phaseFill.color = cyan ? new Color(.12f,.91f,1f) : new Color(1f,.46f,.08f);
+                timerText.text = $"Cyan {stars.cyanScore}/2\nOrange {stars.orangeScore}/2";
+            }
+            else timerText.text = !match.OverthrowActive ? $"Goals {mine}" : $"You {mine}/2\nRival {theirs}/2";
         }
         bool clash = Time.unscaledTime < swordClashUntil;
         bool waiting=localState.Respawning && !stars.energized;
         bool showBanner = absorbing || (tutorialStep != BoundaryMatchController.StarLesson.Complete && (stars.energized || clash));
         bannerPanel.gameObject.SetActive(showBanner);
-        if(respawnLabel) respawnLabel.gameObject.SetActive(waiting);
-        if (waiting)
-        {
-            if (!respawnLabel)
-            {
-                respawnLabel=CreateText(safeAreaRoot,"",42,TextAnchor.MiddleCenter,Color.white);
-                respawnLabel.name="Respawn countdown";
-                SetRect(respawnLabel.rectTransform,new Vector2(.5f,.76f),Vector2.zero,new Vector2(540,118));
-                respawnLabel.fontStyle=FontStyle.Bold;
-                respawnLabel.supportRichText=true;
-                respawnLabel.raycastTarget=false;
-                respawnLabel.gameObject.AddComponent<Outline>().effectColor=new Color(.04f,.015f,.06f,1);
-            }
-            int seconds=Mathf.Max(1,Mathf.CeilToInt(localState.RespawnRemaining));
-            int countdownKey=seconds*(localState.VoidRespawn ? 1 : -1);
-            if(countdownKey!=lastRespawnNumber)
-            {
-                lastRespawnNumber=countdownKey;
-                string cause=localState.VoidRespawn ? "VOID FALL" : "ELIMINATED";
-                respawnLabel.text=$"RESPAWNING IN {seconds}\n<size=27><color=#FFBFDF>{cause}</color></size>";
-            }
-            return;
-        }
+        UpdateRespawnLabel(waiting);
+        if (waiting) return;
         if (showBanner)
         {
             bannerTitle.text = !stars.energized ? "SWORD CLASH" : ignitionAge < StarMatchState.CoreAbsorbed
@@ -228,37 +324,51 @@ public sealed partial class BoundaryHUD
         }
     }
 
-    private void UpdateTutorialPrompt(BoundaryMatchController.StarLesson step, bool rivalHolding, bool carry)
+    private void UpdateTutorialPrompt(BoundaryMatchController.StarLesson step, int goals, bool carry)
     {
         if (step == BoundaryMatchController.StarLesson.None)
         {
-            if (tutorialOverlay) tutorialOverlay.gameObject.SetActive(false);
+            if (tutorialOverlay)
+            {
+                // During goal absorption only the regular score banner is needed.
+                // Keep Exit available for the whole practice session.
+                tutorialSpotlight.Hide();
+                demonstration.gameObject.SetActive(false);
+                tutorialPrompt.transform.parent.gameObject.SetActive(false);
+                tutorialOverlay.gameObject.SetActive(match.TutorialStep != BoundaryMatchController.StarLesson.None);
+            }
             return;
         }
         if (!tutorialOverlay) BuildTutorialTransmission();
         tutorialOverlay.gameObject.SetActive(true);
+        if (!lessonFinished) tutorialPrompt.transform.parent.gameObject.SetActive(true);
         var target = (RectTransform)actionLabel.transform.parent;
         string heading, message;
-
+        bool extended = GameManager.I && GameManager.I.ExtendedStarLesson;
+        // Grabbing early locks Dash. Skip optional traversal drills in that
+        // case so even an out-of-order learner can finish without dropping.
         if (step != BoundaryMatchController.StarLesson.Complete && tutorialMovement != TutorialMovement.Learned)
         {
             AdvanceTutorialMovement();
+            if ((!extended || carry) && (tutorialMovement == TutorialMovement.Jump || tutorialMovement == TutorialMovement.Dash))
+                tutorialMovement = TutorialMovement.Learned;
             switch (tutorialMovement)
             {
                 case TutorialMovement.Look:
-                    Show("01 / 08   •   LOOK", "Swipe on the right side of the screen to look around. Turn until the next instruction appears.");
-                    tutorialSpotlight.Focus(tutorialOverlay.rect.center, new Vector2(310, 180));
+                    Show(extended ? "01 / 08   •   LOOK" : "01 / 05   •   LOOK", DesktopLesson ? "Move the mouse to turn your view." :
+                        "Swipe across the right side of the screen to turn your view.");
+                    tutorialSpotlight.Focus(tutorialOverlay.rect.center + Vector2.right * tutorialOverlay.rect.width * .22f, new Vector2(310, 180));
                     return;
                 case TutorialMovement.Move:
-                    Show("02 / 08   •   MOVE", "Push the left joystick to move. Walk a few steps in the direction you’re facing.");
+                    Show(extended ? "02 / 08   •   MOVE" : "02 / 05   •   MOVE", DesktopLesson ? "Use WASD or the left joystick to walk a few steps." : "Push the left joystick to walk a few steps.");
                     Highlight(tutorialMoveControl);
                     return;
                 case TutorialMovement.Jump:
-                    Show("03 / 08   •   JUMP", "Tap Jump while standing. Jump crosses gaps and releases an attached Grapple.");
+                    Show("03 / 08   •   JUMP", DesktopLesson ? "Press Space while standing to jump." : "Tap Jump while standing to cross a gap.");
                     Highlight(tutorialJumpControl);
                     return;
                 case TutorialMovement.Dash:
-                    Show("04 / 08   •   DASH", "Tap Dash for a short burst. Use it to cross open ground or dodge an attack.");
+                    Show("04 / 08   •   DASH", DesktopLesson ? "Press Q to dash forward." : "Tap Dash for a short burst of speed.");
                     Highlight(TutorialBaseTarget(AbilityId.Dash));
                     return;
             }
@@ -267,48 +377,99 @@ public sealed partial class BoundaryHUD
         switch (step)
         {
             case BoundaryMatchController.StarLesson.Grapple:
-                heading = "05 / 08   •   GRAPPLE";
-                message = "Aim at the Star Ball, then press Grapple or slide onto it from Move to pull the ball toward you.";
-                target = TutorialBaseTarget(AbilityId.Grapple);
+                heading = extended ? "05 / 08   •   GRAPPLE" : "03 / 05   •   GET THE STAR";
+                message = DesktopLesson ? "Aim at the star and press F to grapple it, or T to grab it up close." :
+                    "Aim at the star and tap Grapple to pull it closer, or tap Grab when in reach.";
+                if (extended || !StarMatchState.CanReachBall(localState.transform.position, match.Stars.ball))
+                    target = TutorialBaseTarget(AbilityId.Grapple);
                 break;
             case BoundaryMatchController.StarLesson.ChargeThrow:
-                heading = "06 / 08   •   GRAB AND THROW";
+                heading = extended ? "06 / 08   •   GRAB AND THROW" :
+                    carry ? "04 / 05   •   THROW INTO THE SPHERE" : "03 / 05   •   GET THE STAR";
                 message = carry
-                    ? "Hold Fire and drag to aim. Release to launch the star."
-                    : "Get within 7.5 units of the loose Star Ball. When Grab lights up, tap it.";
-                break;
-            case BoundaryMatchController.StarLesson.Fumble:
-                heading = "07 / 08   •   FORCE A FUMBLE";
-                message = rivalHolding
-                    ? "Get close to the rival, aim at them, and tap Slice. Hitting a rival carrying the Star Ball makes them drop it."
-                    : "Star launched. The rival will receive the Star Ball so you can practice taking it back.";
-                target = rivalHolding ? TutorialBaseTarget(AbilityId.Slice) : null;
+                    ? DesktopLesson ? "Hold T and aim at the sphere. Release T to throw." : "Hold Fire and drag to aim at the sphere. Release to throw."
+                    : DesktopLesson ? "Move close and press T when Grab lights up." : "Move close to the star. When Grab lights up, tap it.";
                 break;
             case BoundaryMatchController.StarLesson.Score:
-                heading = "08 / 08   •   IGNITE THE DYSON";
+                heading = extended
+                    ? goals == 0 ? "07 / 08   •   SCORE IN THE DYSON SPHERE" : "08 / 08   •   SCORE AGAIN"
+                    : goals == 0 ? "04 / 05   •   THROW INTO THE SPHERE" : "05 / 05   •   SCORE AGAIN";
                 message = carry
-                    ? "Aim at the Dyson Sphere, then release Fire. One ignition completes the tutorial. The first to two wins a full match."
-                    : "Recover the loose Star Ball with Grab. Then aim at the Dyson Sphere and throw it in.";
+                    ? goals > 0 ? "One more goal wins." : DesktopLesson ? "Aim at the sphere and release T." : "Aim at the sphere and release Fire."
+                    : goals == 0 ? "Grab the star and launch it into the Dyson Sphere."
+                    : "One goal down! Grab the star and score one more time to finish the tutorial.";
                 break;
             default:
-                heading = "TUTORIAL COMPLETE";
-                message = "Dyson ignited! First Ignition unlocked. Tap Exit Tutorial to return to Play.";
-                target = tutorialExitControl;
-                break;
+                ShowTutorialCongratulations();
+                return;
         }
         Show(heading, message);
-        tutorialSpotlight.Focus(target);
+        if (carry && goals == 0 && shipMarker) tutorialSpotlight.Focus(shipMarker.rectTransform);
+        else if (carry && goals > 0) tutorialSpotlight.Hide();
+        else tutorialSpotlight.Focus(target);
 
         void Show(string title, string body)
         {
-            if (tutorialTelemetry.text != title) tutorialTelemetry.text = title;
-            if (tutorialPrompt.text != body) tutorialPrompt.text = body;
+            if (tutorialTelemetry.text != title || tutorialPrompt.text != body)
+            {
+                tutorialStepAt = Time.unscaledTime;
+                tutorialTelemetry.text = title;
+                tutorialPrompt.text = body;
+            }
+            bool stalled = Time.unscaledTime - tutorialStepAt > 6f;
+            demonstration.gameObject.SetActive(stalled);
+            if (stalled)
+            {
+                demonstration.text = tutorialMovement switch
+                {
+                    TutorialMovement.Look => "LOOK    <    +    >",
+                    TutorialMovement.Move => "MOVE    /    WALK FORWARD",
+                    TutorialMovement.Jump => "JUMP    /    LAND FIRST",
+                    TutorialMovement.Dash => "DASH    /    FACE OPEN GROUND",
+                    _ => carry ? "AIM AT THE BLUE RING" : "FOLLOW THE GOLD STAR"
+                };
+                float offset = EZTheme.MotionEnabled ? Mathf.Sin(Time.unscaledTime * 3f) * 18f : 0f;
+                demonstration.rectTransform.anchoredPosition = new Vector2(offset, -127);
+            }
         }
         void Highlight(RectTransform control)
         {
             if (control) tutorialSpotlight.Focus(control);
             else tutorialSpotlight.Focus(tutorialOverlay.rect.center, new Vector2(310, 180));
         }
+    }
+
+    private void ShowTutorialCongratulations()
+    {
+        if (lessonFinished) return;
+        lessonFinished = true;
+        tutorialSpotlight.Hide();
+        demonstration.gameObject.SetActive(false);
+        tutorialPrompt.transform.parent.gameObject.SetActive(false);
+        var safe = tutorialExitControl.parent;
+        var shade = CreateImage(tutorialOverlay, "Tutorial complete", new Color(.012f, .015f, .055f, .90f));
+        EZ.Stretch(shade.rectTransform);
+        shade.rectTransform.SetSiblingIndex(safe.GetSiblingIndex());
+        shade.raycastTarget = true;
+        var title = CreateText(safe, "CONGRATULATIONS!", 54, TextAnchor.MiddleCenter, TutorialSpotlight.Signal);
+        SetRect(title.rectTransform, Vector2.one * .5f, new Vector2(0, 94), new Vector2(820, 82));
+        var detail = CreateText(safe, match.Rings.active ?
+            "You broke the tie and held the lead for 10 seconds." :
+            firstIgnitionAlreadyOwned ? "You scored twice in the Dyson Sphere!" :
+            "You scored twice in the Dyson Sphere!\nFirst Ignition unlocked.", 28,
+            TextAnchor.MiddleCenter, Color.white);
+        SetRect(detail.rectTransform, Vector2.one * .5f, Vector2.zero, new Vector2(800, 92));
+        tutorialExitControl.sizeDelta = new Vector2(188, 72);
+        tutorialExitControl.Find("Label").GetComponent<TMPro.TMP_Text>().text = "HOME";
+        StarTutorialWalkthrough.Pin(tutorialExitControl.GetComponent<Button>(), Vector2.one * .5f, new Vector2(245, -112));
+        var replay = EZRestyle.MakeButton(safe, "Replay lesson", "REPLAY LESSON", new Vector2(260, 72),
+            EZRestyle.Variant.Secondary, () => GameManager.I?.ReplayTutorial(false));
+        var duel = EZRestyle.MakeButton(safe, "Practice duel", "PLAY VS CPU", new Vector2(230, 72),
+            EZRestyle.Variant.Primary, () => GameManager.I?.ReplayTutorial(true));
+        StarTutorialWalkthrough.FitButtonLabel(replay);
+        StarTutorialWalkthrough.FitButtonLabel(duel);
+        StarTutorialWalkthrough.Pin(replay, Vector2.one * .5f, new Vector2(0, -112));
+        StarTutorialWalkthrough.Pin(duel, Vector2.one * .5f, new Vector2(-265, -112));
     }
 
     private RectTransform TutorialBaseTarget(AbilityId id)
@@ -357,8 +518,9 @@ public sealed partial class BoundaryHUD
 
     private void BuildTutorialTransmission()
     {
+        firstIgnitionAlreadyOwned = GameManager.I && GameManager.I.HasStarTutorialFeat;
         tutorialFighter = localState.GetComponent<PlayerMovement>();
-        tutorialDash = localState.GetComponent<DashAbility>();
+        tutorialDash = localState.GetComponentInChildren<DashAbility>(true);
         foreach (var stick in FindObjectsByType<UnityEngine.InputSystem.OnScreen.OnScreenStick>(FindObjectsSortMode.None))
             if (stick.gameObject.scene == localState.gameObject.scene && stick.controlPath == "<Gamepad>/leftStick")
                 tutorialMoveControl = (RectTransform)stick.transform;
@@ -379,12 +541,17 @@ public sealed partial class BoundaryHUD
         var safe = (RectTransform)content.transform;
         safe.SetParent(tutorialOverlay, false);
         EZ.Stretch(safe);
+        demonstration = CreateText(safe, "", 22, TextAnchor.MiddleCenter, TutorialSpotlight.Signal);
+        demonstration.name = "Next action";
+        SetRect(demonstration.rectTransform, Vector2.one * .5f, new Vector2(0, -127), new Vector2(500, 45));
+        demonstration.gameObject.AddComponent<Outline>().effectColor = Color.black;
+        demonstration.gameObject.SetActive(false);
         var backing = CreateImage(safe, "Star Ball tutorial", new Color(.027f, .025f, .09f, .98f));
         backing.raycastTarget = false;
         var rect = backing.rectTransform;
         rect.anchorMin = new Vector2(.19f, 1f);
         rect.anchorMax = new Vector2(.81f, 1f);
-        rect.anchoredPosition = new Vector2(0, -178);
+        rect.anchoredPosition = new Vector2(0, match.Rings.active ? -217 : -178);
         rect.sizeDelta = new Vector2(0, 112);
         tutorialTelemetry = CreateText(rect, "", 20, TextAnchor.MiddleCenter, TutorialSpotlight.Signal);
         EZ.Stretch(tutorialTelemetry.rectTransform, 10, 78, 10, 5);
@@ -458,6 +625,13 @@ public sealed partial class BoundaryHUD
     {
         if (!starCamera || !starKit || starKit.VoidShotActive || !localState || localState.Respawning) return false;
         if (match.CarryingStar(localState)) return true;
+        var stars = match.Stars;
+        if (!stars.active || stars.energized) return false;
+        string hint = stars.carrier != 0 ? "Star already held" :
+            match.NetworkTime < grabReadyAt ? "Grab cooling down" :
+            StarMatchState.PickupHint(localState.transform.position, stars.ball);
+        if (hint != null) DisplayHint(hint, starActionFace.rectTransform);
+        // Keep the authoritative attempt even if the last local snapshot was out of range.
         starKit.StarButton(false, starCamera.CrosshairRay().direction, false);
         return false;
     }

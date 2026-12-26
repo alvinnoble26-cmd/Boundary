@@ -1,11 +1,13 @@
 using UnityEngine;
 
-// Source finishes share cut meshes and five spatial emitters per city.
+// Five shared impact voices plus a spatial source carried by each pooled solid.
 internal sealed class CityFractureEffects
 {
     internal enum Cue { Shatter, Scatter, Impact, OrbitRelease }
     private readonly ColiseumAudio audio = ColiseumAudio.Bank;
-    private AudioClip glassBreak, sliceBreak;
+    private AudioClip glassBreak, sliceBreak, clatter;
+    private AudioClip[] ruptures;
+    private int lastRupture=-1;
     private readonly double[] nextSound = new double[5];
     private double nextBurst, nextGlassBurst;
     private readonly System.Random random = new();
@@ -30,9 +32,12 @@ internal sealed class CityFractureEffects
     private void BuildShardPool(Transform parent)
     {
         glassBreak = Resources.Load<AudioClip>("Boundary/GlassBreak");
+        clatter = Resources.Load<AudioClip>("Boundary/RubbleClatter");
+        ruptures = new[] { Resources.Load<AudioClip>("Boundary/HullRuptureA"),
+            Resources.Load<AudioClip>("Boundary/HullRuptureB"), Resources.Load<AudioClip>("Boundary/HullRuptureC") };
         sliceBreak = Resources.Load<AudioClip>("Boundary/SliceBreak");
         shardMaterial = new Material(Resources.Load<Shader>("Boundary/CityShardBurst"));
-        const int count = 24;
+        const int count = 38;
         var positions = new Vector3[count*3];
         var velocities = new System.Collections.Generic.List<Vector3>(count*3);
         var indices = new int[count*3];
@@ -48,7 +53,7 @@ internal sealed class CityFractureEffects
         }
         shardMesh = new Mesh { name="City GPU shards", vertices=positions, triangles=indices };
         shardMesh.SetUVs(0, velocities);
-        shardMesh.bounds = new Bounds(Vector3.zero, Vector3.one*14);
+        shardMesh.bounds = new Bounds(Vector3.zero, Vector3.one*52);
         for (int i=0; i<shardBursts.Length; i++)
         {
             var node = new GameObject("City shard burst", typeof(MeshFilter), typeof(MeshRenderer));
@@ -79,15 +84,58 @@ internal sealed class CityFractureEffects
             emitter.transform.SetParent(root.transform,false);
             var source=emitter.AddComponent<AudioSource>();
             source.playOnAwake=false;
-            source.spatialBlend=1;
-            source.minDistance=13;
-            source.maxDistance=130;
+            source.spatialBlend=.83f;
+            source.minDistance=22;
+            source.maxDistance=155;
             source.dopplerLevel=0;
             source.priority=85;
             source.outputAudioMixerGroup=AudioSettingsInitializer.Master;
             source.rolloffMode=AudioRolloffMode.Linear;
             speakers[i]=source;
         }
+    }
+
+    internal static AudioSource AddPieceVoice(GameObject go)
+    {
+        var source=go.AddComponent<AudioSource>();
+        source.playOnAwake=false;
+        source.outputAudioMixerGroup=AudioSettingsInitializer.Master;
+        source.spatialBlend=.9f;
+        source.rolloffMode=AudioRolloffMode.Linear;
+        source.minDistance=12;
+        source.maxDistance=105;
+        source.dopplerLevel=0;
+        source.priority=145;
+        return source;
+    }
+
+    internal void SoundPiece(AudioSource source,CityChunkState state,bool glass,float speed,bool landing)
+    {
+        if (!source || !audio || !Application.isPlaying || (landing && speed<1.5f)) return;
+        float bulk=Mathf.Clamp01(state.size.x*state.size.y*state.size.z/16f);
+        int lane=landing ? 73 : 70;
+        float variant=CityFractureRules.Noise(state.seed,lane);
+        AudioClip clip=glass ? glassBreak :
+            landing ? (bulk>.35f || speed>18 ? audio.debrisImpact : clatter) :
+            IsSlice(state) ? sliceBreak :
+            variant<.33f ? clatter : variant<.67f ? audio.debrisScatter : audio.structureShatter;
+        if (!clip) return;
+        // Stagger the transients and give the bigger plates a deeper resonance.
+        // The main crack has its own reserved voice even in a full-pool collapse.
+        source.clip=clip;
+        source.pitch=Mathf.Lerp(1.18f,.78f,bulk)+.24f*(CityFractureRules.Noise(state.seed,lane+1)-.5f);
+        float gain=landing ? Mathf.Lerp(.09f,.34f,Mathf.InverseLerp(1.5f,26f,speed)) : .115f;
+        source.volume=gain*(source.outputAudioMixerGroup ? 1f : Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f));
+        source.PlayDelayed(landing ? 0 : .16f*CityFractureRules.Noise(state.seed,lane+2));
+    }
+
+    internal static bool IsSlice(CityChunkState state)
+    {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        return state.impact==CityImpactKind.Slice;
+#else
+        return false;
+#endif
     }
 
     internal Renderer AddChunk(GameObject go)
@@ -121,6 +169,8 @@ internal sealed class CityFractureEffects
         if (!burst) return;
         burst.transform.SetPositionAndRotation(position, rotation ?? Quaternion.identity);
         shardProperties.SetFloat(StartTime, Time.time);
+        shardProperties.SetFloat("_BurstSeed",(float)random.NextDouble()*127f);
+        shardProperties.SetVector("_Impulse",Vector3.ClampMagnitude(direction*.3f,22f));
         shardProperties.SetFloat("_GlassShards", glass ? 1f : 0f);
         burst.SetPropertyBlock(shardProperties);
         burst.enabled = true;
@@ -136,6 +186,12 @@ internal sealed class CityFractureEffects
         if (!speakers[0] || !audio) return;
         int channel = replacement && replacement == glassBreak ? 4 : cue == Cue.OrbitRelease ? (int)Cue.Scatter : (int)cue;
         if (now < nextSound[channel]) return;
+        if (!replacement && ruptures!=null && cue==Cue.Shatter)
+        {
+            lastRupture=(lastRupture+1+random.Next(0,ruptures.Length-1))%ruptures.Length;
+            replacement=ruptures[lastRupture];
+        }
+        if (!replacement && clatter && cue==Cue.Impact && speed<32f) replacement=clatter;
         AudioClip clip = replacement ? replacement : cue == Cue.Shatter ? audio.structureShatter :
             cue == Cue.Impact ? audio.debrisImpact :
             cue == Cue.OrbitRelease && audio.gravityWellRelease ? audio.gravityWellRelease : audio.debrisScatter;
@@ -148,7 +204,8 @@ internal sealed class CityFractureEffects
         nextSound[channel] = now + 0.16;
         source.transform.position = point;
         source.pitch = 0.88f + (float)random.NextDouble() * 0.24f;
-        float gain = Mathf.Lerp(0.28f,0.61f,Mathf.InverseLerp(3f,60f,speed));
+        float gain = cue==Cue.Shatter ? Mathf.Lerp(.52f,.86f,Mathf.InverseLerp(18f,76f,speed)) :
+            Mathf.Lerp(0.28f,0.61f,Mathf.InverseLerp(3f,60f,speed));
         voiceGain[voice] = gain;
         float total=gain;
         for (int i=0;i<speakers.Length;i++)
@@ -244,6 +301,11 @@ internal sealed class CityFractureEffects
             Vertex(p,uvP); Vertex(p-depth,insetP); Vertex(q,uvQ);
             Vertex(q,uvQ); Vertex(p-depth,insetP); Vertex(q-depth,insetQ);
         }
+        WriteMesh(filter);
+    }
+
+    private void WriteMesh(MeshFilter filter)
+    {
         if (!faceMeshes.TryGetValue(filter,out var mesh))
         {
             mesh=new Mesh{name="Cut architectural plate"};
@@ -252,6 +314,141 @@ internal sealed class CityFractureEffects
         }
         mesh.Clear(); mesh.SetVertices(faceVertices); mesh.SetUVs(0,faceUv); mesh.SetTriangles(faceIndices,0);
         mesh.RecalculateNormals(); mesh.RecalculateBounds(); filter.sharedMesh=mesh;
+    }
+
+    // A plate has a convex, seeded perimeter and two parallel walking faces.
+    // Use the source atlas island, never the whole atlas, for the exposed skin.
+    private readonly Vector2[] rim=new Vector2[8];
+    private readonly System.Collections.Generic.List<Vector3> trimPoints=new();
+    private readonly System.Collections.Generic.List<Vector4> trimUv=new();
+    private readonly System.Collections.Generic.List<int> trimIndices=new();
+    private readonly ClipVertex[] clipA=new ClipVertex[12], clipB=new ClipVertex[12];
+    private struct ClipVertex { internal Vector3 point; internal Vector4 uv; }
+
+    internal void StylePlate(MeshFilter filter, MeshFilter trim, Mesh decoration, Mesh atlas,
+        Vector3 size, int palette, int seed)
+    {
+        float Cut(int lane) => Mathf.Lerp(.035f,.455f,CityFractureRules.Noise(seed,lane));
+        rim[0]=new(-.5f+Cut(51),-.5f); rim[1]=new(.5f-Cut(52),-.5f);
+        rim[2]=new(.5f,-.5f+Cut(53)); rim[3]=new(.5f,.5f-Cut(54));
+        rim[4]=new(.5f-Cut(55),.5f); rim[5]=new(-.5f+Cut(56),.5f);
+        rim[6]=new(-.5f,.5f-Cut(57)); rim[7]=new(-.5f,-.5f+Cut(58));
+        int count=8;
+        // Cut whole corners off some slabs, leaving wedges and pentagons.
+        if (Cut(59)<.26f)
+        {
+            rim[1]=rim[2]; rim[2]=rim[4]; rim[3]=rim[6]; rim[4]=rim[7];
+            count=Cut(60)<.2f ? 4 : 5;
+        }
+        int thin=size.y<=size.x && size.y<=size.z ? 1 : size.x<size.z ? 0 : 2;
+        int u=(thin+1)%3,v=(thin+2)%3;
+        Vector3 Point(Vector2 p,float h)
+        {
+            var result=Vector3.zero;
+            result[u]=p.x; result[v]=p.y; result[thin]=h;
+            return result;
+        }
+        Vector2 lo=Vector2.zero,hi=Vector2.one;
+        if (atlas)
+        {
+            atlas.GetUVs(0,trimUv);
+            if (trimUv.Count>0)
+            {
+                lo=hi=trimUv[0];
+                foreach (var uv in trimUv) { lo=Vector2.Min(lo,uv); hi=Vector2.Max(hi,uv); }
+            }
+        }
+        void Vertex(Vector2 p,float h)
+        {
+            faceIndices.Add(faceVertices.Count);
+            faceVertices.Add(Point(p,h));
+            faceUv.Add(new Vector4(Mathf.Lerp(lo.x,hi.x,p.x+.5f),Mathf.Lerp(lo.y,hi.y,p.y+.5f),0,palette));
+        }
+        faceVertices.Clear(); faceIndices.Clear(); faceUv.Clear();
+        for (int i=0;i<count;i++)
+        {
+            Vector2 a=rim[i],b=rim[(i+1)%count];
+            Vertex(Vector2.zero,.5f); Vertex(a,.5f); Vertex(b,.5f);
+            Vertex(Vector2.zero,-.5f); Vertex(b,-.5f); Vertex(a,-.5f);
+            Vertex(a,.5f); Vertex(a,-.5f); Vertex(b,-.5f);
+            Vertex(a,.5f); Vertex(b,-.5f); Vertex(b,.5f);
+        }
+        WriteMesh(filter);
+        if (!trim || !decoration) return;
+
+        // Select an actual patch of this storey's windows/trim. Project its
+        // original triangles and packed palette UVs through the cut perimeter.
+        decoration.GetVertices(trimPoints);
+        decoration.GetUVs(0,trimUv);
+        decoration.GetTriangles(trimIndices,0);
+        int triangles=trimIndices.Count/3;
+        int first=(int)(CityFractureRules.Noise(seed,62)*triangles);
+        float best=-1;
+        Vector3 center=default,normal=default;
+        for (int j=0;j<triangles;j++)
+        {
+            int k=((first+j)%triangles)*3;
+            int a=trimIndices[k],b=trimIndices[k+1],c=trimIndices[k+2];
+            var cross=Vector3.Cross(trimPoints[b]-trimPoints[a],trimPoints[c]-trimPoints[a]);
+            if (cross.sqrMagnitude<.000001f) continue;
+            float score=Mathf.Min(cross.magnitude,2f)+(trimUv[a].w is 4 or 5 or 8 ? 4f : 0f);
+            if (score<=best) continue;
+            best=score;
+            center=(trimPoints[a]+trimPoints[b]+trimPoints[c])/3;
+            normal=cross.normalized;
+            if (score>4.15f) break;
+        }
+        if (best<0) return;
+        var right=Vector3.Cross(Mathf.Abs(normal.y)>.95f ? Vector3.forward : Vector3.up,normal).normalized;
+        var up=Vector3.Cross(normal,right);
+        faceVertices.Clear(); faceIndices.Clear(); faceUv.Clear();
+        for (int i=0;i<trimIndices.Count;i+=3)
+        {
+            for (int k=0;k<3;k++)
+            {
+                int index=trimIndices[i+k];
+                Vector3 delta=trimPoints[index]-center;
+                clipA[k]=new ClipVertex {point=new Vector3(Vector3.Dot(delta,right)/size[u],
+                    Vector3.Dot(delta,up)/size[v],Vector3.Dot(delta,normal)),uv=trimUv[index]};
+            }
+            if (Mathf.Abs(clipA[0].point.z)>.7f || Mathf.Abs(clipA[1].point.z)>.7f || Mathf.Abs(clipA[2].point.z)>.7f) continue;
+            int n=3;
+            var input=clipA; var output=clipB;
+            for (int edge=0;edge<count && n>0;edge++)
+            {
+                var start=rim[edge]; var line=rim[(edge+1)%count]-start;
+                var inward=new Vector2(-line.y,line.x);
+                int written=0;
+                ClipVertex prev=input[n-1];
+                float d=Vector2.Dot(inward,(Vector2)prev.point-start);
+                for (int k=0;k<n;k++)
+                {
+                    var next=input[k];
+                    float e=Vector2.Dot(inward,(Vector2)next.point-start);
+                    if ((d<0)!=(e<0))
+                    {
+                        float f=d/(d-e);
+                        output[written++]=new ClipVertex {point=Vector3.Lerp(prev.point,next.point,f),
+                            uv=Vector4.Lerp(prev.uv,next.uv,f)};
+                    }
+                    if (e>=0) output[written++]=next;
+                    prev=next; d=e;
+                }
+                n=written;
+                (input,output)=(output,input);
+            }
+            if (n<3) continue;
+            int offset=faceVertices.Count;
+            for (int k=0;k<n;k++)
+            {
+                var q=input[k];
+                faceVertices.Add(Point(q.point,.512f+q.point.z*.014f));
+                faceUv.Add(q.uv);
+                if (k<2) continue;
+                faceIndices.Add(offset); faceIndices.Add(offset+k-1); faceIndices.Add(offset+k);
+            }
+        }
+        WriteMesh(trim);
     }
 
     private static Mesh MakeShard(int variant,int palette,int thinAxis)

@@ -2,7 +2,18 @@
 
 ## Requested behavior
 
-Practice opens a Playground / CPU panel. Playground uses the previous local free-play path. CPU starts the same Game scene with the human and one Beard opponent. The CPU receives three distinct random enabled abilities on every new round; disabled Slide is excluded without changing its serialized ID. It uses the additive Base ability as a recovery tool when airborne, outside safety, or approaching missing floor, and consumes either independently cooling charge through the same server handler as a human player. Winning or losing shows the existing result screen. Play Again immediately starts another CPU round with a fresh loadout, without lobby/rematch negotiation. Back reopens the practice chooser. CPU matches do not write wins, losses, purchases, or lobby records.
+Select Dyson or Rift Rings, then Practice. In 1v1 you face one CPU. In 2v2
+you and one CPU play Cyan against two Orange CPUs. Playground stays available
+for local free play. Play Again retains the selected objective and team size.
+Practice uses a local host and no online queue, Firebase allocation or wait.
+The local host assigns all four seats before the first team round starts.
+The normal team objective, damage protection and opponent highlights apply.
+
+Spawn and respawn clear the previous wall lean. Respawn models and victory
+poses omit the root lean and temporary hit reaction from the copied meshes.
+Wall running and authored victory animations still use their own rotations.
+
+The CPU receives three distinct random enabled abilities on every new round; disabled Slide is excluded without changing its serialized ID. It uses the additive Base ability as a recovery tool when airborne, outside safety, or approaching missing floor, and consumes either independently cooling charge through the same server handler as a human player. Winning or losing shows the existing result screen. Play Again immediately starts another CPU round with a fresh loadout, without lobby/rematch negotiation. Back reopens the practice chooser. CPU matches do not write wins, losses, purchases, or lobby records.
 
 Base's standable platform and matching visual now use an 8.25-unit radius (1.5 times the former 5.5 units), giving players a larger landing area for its one-second lifetime.
 
@@ -15,7 +26,7 @@ Design references: [Game AI Pro: utility decisions](https://www.gameaipro.com/Ga
 ## Runtime and compatibility
 
 - Boot → Menu → Game remains the scene flow. Practice starts the existing loopback PurrNet host.
-- The start gate waits for one connection and two player objects for CPU, one of each for Playground, and two of each for online multiplayer.
+- Local CPU practice waits for one connection and two player objects. Public 2v2 uses the same CPU controller on the dedicated server for seats reserved after 90 seconds in separate Dyson and Rift Rings queues. The server waits for every allocated human and four spawned fighters. In Dyson, CPUs prioritize the enemy star carrier. In Rift Rings, they navigate to the preview or a nearer dropped ring and collect on contact. Private rooms stay human-only, and a mid-match departure keeps its original seat available for reconnect.
 - The CPU is instantiated from the human player's registered prefab, preserving its network identity layout, serialized ability assets, colliders and skin geometry. It uses the Game scene's dedicated `CPU Spawn Point` (`CpuSpawnPoint` tag), separate from the two player spawn points assigned to PurrNet's `PlayerSpawner`.
 - The project uses PurrNet's Unsafe spawn rules, which briefly assign local ownership to host-created objects. The CPU marker is set before spawning; camera, input and loadout setup ignore that marker during ownership callbacks. Ownership is then removed with propagation. The local server simulates the CPU's existing PlayerMovement and BoundaryPlayerState.
 - Human RPCs delegate to the same validated handlers the CPU calls locally. Existing released RPC attributes, payload signatures and declaration order are retained, and Base RPCs are appended after them. Existing ability numeric values remain unchanged, but Base adds numeric ID `12`; no prefab registrations, Firebase contracts or production configuration change.

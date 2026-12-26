@@ -9,7 +9,6 @@ public sealed partial class BoundaryHUD : MonoBehaviour
     public const int EventTitleFontSize = 29;
     public const int EventCountdownFontSize = 23;
     public const int EventHintFontSize = 15;
-    public const float DamageGradientWidth = 26f;
     public const float LowHealthPulseThreshold = 20f;
     private const float HealthBarWidth = 540f;
     private const float HealthBarHeight = 18f;
@@ -76,6 +75,7 @@ public sealed partial class BoundaryHUD : MonoBehaviour
     {
         if (activeInstance == this)
             activeInstance = null;
+        ReleaseRingArt();
         if (phaseCue != null) Destroy(phaseCue);
         if (disasterCue != null) Destroy(disasterCue);
         if (horizonCue != null) Destroy(horizonCue);
@@ -89,6 +89,7 @@ public sealed partial class BoundaryHUD : MonoBehaviour
         if (localState == null)
             localState = FindLocalState();
 
+        UpdateActionHint();
         UpdateLastSighting();
         bool ready = match != null;
         canvas.enabled = ready;
@@ -97,10 +98,16 @@ public sealed partial class BoundaryHUD : MonoBehaviour
 
         bool playground = GameManager.I != null && GameManager.I.IsPlayground;
         GameObject phaseHeader = phaseText.transform.parent.gameObject;
-        bool showHeader = !playground || match.StarObjectivesEnabled;
+        bool rift = match.Rings.active || (GameManager.I && GameManager.I.RiftMatch);
+        bool showHeader = !rift && (!playground || match.StarObjectivesEnabled);
         if (phaseHeader.activeSelf != showHeader)
             phaseHeader.SetActive(showHeader);
-        if (match.StarObjectivesEnabled && localState != null)
+        if (rift)
+        {
+            bannerPanel.gameObject.SetActive(false);
+            if (localState && match.Rings.active) UpdateRiftHeader();
+        }
+        else if (match.StarObjectivesEnabled && localState != null)
             UpdateOverthrowHeader();
         else if (playground)
             bannerPanel.gameObject.SetActive(false);
@@ -317,10 +324,11 @@ public sealed partial class BoundaryHUD : MonoBehaviour
         GameObject gradientObject = new GameObject("Damage Gradient", typeof(RectTransform),
             typeof(CanvasRenderer), typeof(DamageGradientGraphic));
         gradientObject.layer = 5;
-        gradientObject.transform.SetParent(safeAreaRoot, false);
+        gradientObject.transform.SetParent(canvas.transform, false);
+        gradientObject.transform.SetAsFirstSibling();
         damageGradient = gradientObject.GetComponent<DamageGradientGraphic>();
         damageGradient.raycastTarget = false;
-        damageGradient.GradientWidth = DamageGradientWidth;
+        damageGradient.SetIntensity(0f);
         Stretch(damageGradient.rectTransform);
     }
 
@@ -375,16 +383,24 @@ public sealed partial class BoundaryHUD : MonoBehaviour
         else healthText.text = $"{current:0.0} / 100";
 
         damageTintRemaining = Mathf.Max(0f, damageTintRemaining - Time.unscaledDeltaTime);
-        float hitTint = damageTintRemaining > 0f ? 0.18f * (damageTintRemaining / 0.28f) : 0f;
+        float hitTint = damageTintRemaining > 0f ? 0.15f * (damageTintRemaining / 0.28f) : 0f;
         damageGradient.SetIntensity(CalculateDamageGradientIntensity(current, hitTint, Time.unscaledTime));
 
         UpdateHealthParticles();
     }
 
+    // Coordinates run from -1 to 1 on each axis, independently of the phone aspect ratio.
+    public static float DamageFalloff(float x, float y)
+    {
+        float horizontal = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.48f, 1f, Mathf.Abs(x)));
+        float vertical = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.48f, 1f, Mathf.Abs(y)));
+        return 1f - (1f - horizontal) * (1f - vertical);
+    }
+
     public static float CalculateDamageGradientIntensity(float health, float hitIntensity, float time)
     {
         float lowHealthIntensity = health <= LowHealthPulseThreshold
-            ? 0.14f + Mathf.Sin(time * 4.5f) * 0.035f
+            ? 0.085f + Mathf.Sin(time * 4.5f) * 0.025f
             : 0f;
         return Mathf.Max(lowHealthIntensity, Mathf.Max(0f, hitIntensity));
     }
@@ -777,78 +793,32 @@ public sealed partial class BoundaryHUD : MonoBehaviour
     }
 }
 
-internal sealed class DamageGradientGraphic : MaskableGraphic
+internal sealed class DamageGradientGraphic : RawImage
 {
-    private const float InnerAlphaRatio = 0.12f;
-    private static readonly Color OuterRed = new Color(0.72f, 0.015f, 0.015f, 1f);
-    private static readonly Color InnerRed = new Color(1f, 0.16f, 0.16f, 1f);
-
-    private float gradientWidth = 26f;
-    private float intensity;
-
-    public float GradientWidth
-    {
-        get => gradientWidth;
-        set
-        {
-            gradientWidth = Mathf.Max(0f, value);
-            SetVerticesDirty();
-        }
-    }
+    private static Texture2D gradient;
 
     public void SetIntensity(float value)
     {
-        value = Mathf.Clamp01(value);
-        if (Mathf.Approximately(intensity, value))
-            return;
-
-        intensity = value;
-        SetVerticesDirty();
-    }
-
-    protected override void OnPopulateMesh(VertexHelper vertexHelper)
-    {
-        vertexHelper.Clear();
-        if (intensity <= 0f)
-            return;
-
-        Rect outer = rectTransform.rect;
-        float inset = Mathf.Min(gradientWidth, Mathf.Min(outer.width, outer.height) * 0.5f);
-        Rect inner = new Rect(outer.xMin + inset, outer.yMin + inset,
-            Mathf.Max(0f, outer.width - inset * 2f), Mathf.Max(0f, outer.height - inset * 2f));
-
-        Color outerColor = OuterRed;
-        outerColor.a = intensity;
-        Color innerColor = InnerRed;
-        innerColor.a = intensity * InnerAlphaRatio;
-
-        AddVertex(vertexHelper, new Vector2(outer.xMin, outer.yMax), outerColor);
-        AddVertex(vertexHelper, new Vector2(outer.xMax, outer.yMax), outerColor);
-        AddVertex(vertexHelper, new Vector2(outer.xMax, outer.yMin), outerColor);
-        AddVertex(vertexHelper, new Vector2(outer.xMin, outer.yMin), outerColor);
-        AddVertex(vertexHelper, new Vector2(inner.xMin, inner.yMax), innerColor);
-        AddVertex(vertexHelper, new Vector2(inner.xMax, inner.yMax), innerColor);
-        AddVertex(vertexHelper, new Vector2(inner.xMax, inner.yMin), innerColor);
-        AddVertex(vertexHelper, new Vector2(inner.xMin, inner.yMin), innerColor);
-
-        AddQuad(vertexHelper, 0, 1, 5, 4);
-        AddQuad(vertexHelper, 1, 2, 6, 5);
-        AddQuad(vertexHelper, 2, 3, 7, 6);
-        AddQuad(vertexHelper, 3, 0, 4, 7);
-    }
-
-    private static void AddVertex(VertexHelper vertexHelper, Vector2 position, Color color)
-    {
-        UIVertex vertex = UIVertex.simpleVert;
-        vertex.position = position;
-        vertex.color = color;
-        vertexHelper.AddVert(vertex);
-    }
-
-    private static void AddQuad(VertexHelper vertexHelper, int outerA, int outerB, int innerB, int innerA)
-    {
-        vertexHelper.AddTriangle(outerA, outerB, innerB);
-        vertexHelper.AddTriangle(outerA, innerB, innerA);
+        if (gradient == null)
+        {
+            const int size = 128;
+            gradient = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "Damage falloff", wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave
+            };
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float weight = BoundaryHUD.DamageFalloff(2f * x / (size - 1) - 1f, 2f * y / (size - 1) - 1f);
+                Color tint = Color.Lerp(new Color(1f, .16f, .12f), new Color(.74f, .01f, .015f), weight);
+                tint.a = weight;
+                gradient.SetPixel(x, y, tint);
+            }
+            gradient.Apply(false, true);
+        }
+        texture = gradient;
+        color = new Color(1, 1, 1, Mathf.Clamp01(value));
     }
 }
 

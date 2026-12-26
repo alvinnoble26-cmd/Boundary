@@ -11,6 +11,12 @@
 3. Fire ten consecutive shots and compare the release sounds. Have the guest fire across a level deck at 45 degrees and downstairs from an elevated position. Check that the star keeps moving horizontally beyond one magenta station diameter in clear air. After a shot or damage fumble, the former carrier can grab again after one second. The opponent can intercept immediately. Both must be within 9.375 units with a clear line of sight. Carrier motion contributes 20% of its capped velocity.
 4. Interrupt possession with a fumble, then disconnect and reconnect. Verify that both views agree on the carrier and the final score.
 
+## Carrier visibility regression
+
+Only the current star carrier should show a blaster. On possession loss, the objective clears the old carrier's weapon and restores the local player's normal arms in the same presentation update. Audio can finish independently. A delayed shot event cannot equip the weapon. No match, movement, damage, shot speed, or RPC settings changed.
+
+For a local check, run the graphical Unity PlayMode cases BlasterTracksOnlyCurrentCarrier, DamageFumblesStarAwayFromImpact, KeyboardGrabsAndThrowsStarBall, TouchFiresBlasterOnRelease, EquippedSkinColorsTheBlockArmsAndBow, StarBowCatchDrawAndReturn and UnderstructureRespawnsOnAReachableDeck. Check the rendered two-client Dyson loopback after the first goal. In a device match, start empty-handed, alternate the carrier, then force a fumble and a respawn. Check both screens and listen for exactly one shot on release.
+
 ## Station junction and firing update
 
 - Ramp work changed `ColiseumLandmarks.cs` and regenerated `ColiseumStructureFaces.bytes`. The three gallery forks divide a common entrance edge. Side connectors have openings in the edge lights.

@@ -224,7 +224,15 @@ public partial class PlayerAbilities
     private IEnumerator ServerFinishCityMelee(BoundaryPlayerState caster, BoundaryPlayerState foe,
         Vector3 direction, Vector3 origin)
     {
-        yield return new WaitForSeconds(CityCombatKit.ClashWindow);
+        if (ColiseumMap.Selected && Time.inFixedTimeStep && CanUseCpuPracticeControl)
+        {
+            // The CPU plans contact on the ball's physics timeline. Waiting until a
+            // rendered frame can put the star entirely beyond Slice range under load.
+            double contact = Time.fixedTimeAsDouble + CityCombatKit.ClashWindow;
+            do { yield return CityPhysicsStep; }
+            while (Time.fixedTimeAsDouble + .000001 < contact);
+        }
+        else yield return new WaitForSeconds(CityCombatKit.ClashWindow);
         cityMelee = null;
         if (CityCastLocked) yield break;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
@@ -238,16 +246,21 @@ public partial class PlayerAbilities
                 match.ServerFracture(CityImpactKind.Slice,end,direction,56f,caster,0);
             }
             CityFractureWorld.InScene(gameObject.scene)?.BatChunks(match,caster,origin,end);
-            match.StarImpulse(caster,origin,direction,(end-origin).magnitude,2.6f,36);
+            match.SliceStar(caster,origin,direction,(end-origin).magnitude);
         }
 #endif
-        bool hit = CanReceiveServerAbilityDamage(foe) && Mathf.Abs(origin.y-foe.transform.position.y) < 3f &&
-            SliceAbility.IsInSlash(origin,direction,foe.transform.position) &&
-            !Physics.Linecast(origin,foe.transform.position,1<<3,QueryTriggerInteraction.Ignore);
-        if (hit) hit=foe.ServerTryApplyCityHit(caster,SliceAbility.Damage);
-        if (hit)
+        bool hit = false;
+        var fighters = BoundaryPlayerState.Fighters;
+        for (int i = 0; i < fighters.Count; i++)
         {
-            caster.ServerPushOwner(AbilityKnockback.SliceAttacker(direction));
+            foe = fighters[i];
+            if (!caster.IsOpponent(foe) || !CanReceiveServerAbilityDamage(foe) ||
+                Mathf.Abs(origin.y - foe.transform.position.y) >= 3f ||
+                !SliceAbility.IsInSlash(origin,direction,foe.transform.position) ||
+                Physics.Linecast(origin,foe.transform.position,1<<3,QueryTriggerInteraction.Ignore) ||
+                !foe.ServerTryApplyCityHit(caster, SliceAbility.Damage)) continue;
+            if (!hit) caster.ServerPushOwner(AbilityKnockback.SliceAttacker(direction));
+            hit = true;
             foe.ServerPushOwner(AbilityKnockback.SliceVictim(origin,direction,foe.transform.position));
             foe.GetComponent<PlayerAbilities>()?.ServerNotifySliceVictim();
         }
@@ -261,7 +274,8 @@ public partial class PlayerAbilities
     {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         float distance=0f;
-        bool damaged=false, cut=false;
+        int damaged = 0;
+        bool cut = false;
 #if !BOUNDARY_LEGACY_METROPOLIS
         bool didReflect=false;
 #endif
@@ -301,11 +315,15 @@ public partial class PlayerAbilities
                 CityFractureWorld.InScene(gameObject.scene)?.BatChunks(match,caster,from,to);
                 match.StarImpulse(caster,from,direction,(to-from).magnitude,1.6f,24);
             }
-            if (!damaged && CanReceiveServerAbilityDamage(foe) &&
-                CityCombatKit.WaveCanReach(foe.transform.position, from, to, 1 << 3) &&
-                !CityFractureWorld.ShieldBlocks(foe,from))
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int i = 0; i < fighters.Count; i++)
             {
-                damaged=true;
+                foe = fighters[i];
+                if (!caster.IsOpponent(foe) || !CanReceiveServerAbilityDamage(foe)) continue;
+                int bit = 1 << (foe.Seat + 2);
+                if ((damaged & bit) != 0 || !CityCombatKit.WaveCanReach(foe.transform.position, from, to, 1 << 3) ||
+                    CityFractureWorld.ShieldBlocks(foe,from)) continue;
+                damaged |= bit;
                 if (foe.ServerTryApplyCityHit(caster,SliceAbility.Damage*1.4f))
                     foe.ServerPushOwner(direction*12f);
             }
@@ -350,6 +368,7 @@ public partial class PlayerAbilities
         arc.sharedMaterial=ImpactJuice.GlowLineMaterial();
         arc.startColor=new Color(1.8f,0.12f,4f); arc.endColor=new Color(0.22f,2f,4f);
         arc.widthMultiplier=0.19f;
+        if (EquippedSkinId == "flipshred") SkinCombatEffects.InkWave(arc, origin);
         for(int i=0;i<arc.positionCount;i++)
         {
             float t=i/8f-1f;
@@ -436,19 +455,18 @@ public partial class PlayerAbilities
         if (!isServer || !isSpawned || CityCastLocked) return;
         if (ColiseumMap.Selected && id == AbilityId.RepelThrow && ResolveFighters())
         {
-
-            if (fieldOpponent != null)
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int i = 0; i < fighters.Count; i++)
             {
-                var offset = fieldOpponent.transform.position - center;
-                if (offset.sqrMagnitude <= 7.5f * 7.5f && CityShotAim.HasExposure(Physics.defaultPhysicsScene,
-                        center, fieldOpponent.transform.position))
-                {
-                    var impulse = offset.normalized * 36f + Vector3.up * 8f;
-                    CityCombatImpact.ArmSlam(fieldOpponent, fieldCaster, impulse);
-                    fieldOpponent.ServerPushOwner(impulse);
-                }
+                var target = fighters[i];
+                if (!fieldCaster.IsOpponent(target)) continue;
+                var offset = target.transform.position - center;
+                if (offset.sqrMagnitude > 7.5f * 7.5f ||
+                    !CityShotAim.HasExposure(Physics.defaultPhysicsScene, center, target.transform.position)) continue;
+                var impulse = offset.normalized * 36f + Vector3.up * 8f;
+                CityCombatImpact.ArmSlam(target, fieldCaster, impulse);
+                target.ServerPushOwner(impulse);
             }
-
         }
 #endif
         var kind=id==AbilityId.AttractThrow ? CityImpactKind.Attract : CityImpactKind.Repel;

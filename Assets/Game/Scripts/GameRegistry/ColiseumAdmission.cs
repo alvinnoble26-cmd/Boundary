@@ -1,0 +1,109 @@
+using System;
+using System.Threading.Tasks;
+using PurrNet;
+using PurrNet.Authentication;
+using PurrNet.Transports;
+using UnityEngine;
+
+// The allocator passes all seat keys only to its server. A client gets one key.
+// PurrNet's reconnect cookie is a non-secret seat label chosen by the server.
+public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvideSpawnPoints, IProvidePrefabInstantiated
+{
+    private static readonly string[] Seats = Environment.GetEnvironmentVariable("BOUNDARY_SEATS")?.Split(',');
+    internal static int Capacity => Seats?.Length is 2 or 4 ? Seats.Length : 0;
+    // A local practice host supplies its own roster. Never use it to validate online credentials.
+    internal static int MatchSeats => GameManager.I && GameManager.I.TeamPractice ? 4 : Capacity;
+    internal static int MatchCpus => GameManager.I && GameManager.I.TeamPractice ? 3 : CpuCount;
+    // Only the allocator can reserve CPUs. A marker can never pass the 48-character login check.
+    internal static readonly int CpuCount = CountCpus();
+    private static int CountCpus()
+    {
+        if (Capacity != 4) return 0;
+        int count = 0;
+        for (int i = 3; i > 0 && Seats[i] == "cpu"; i--) count++;
+        return count;
+    }
+    internal static string Credential { get; set; }
+    private static readonly string[] SkinRoster = Environment.GetEnvironmentVariable("BOUNDARY_SKINS")?.Split(',');
+
+    internal static string OriginalSkin(PlayerID? player, string requested)
+    {
+        // Local practice and existing allocations predate the optional roster.
+        if (SkinRoster == null) return SkinAssetCatalog.Normalize(requested);
+        return SkinForSeat(SkinRoster, Capacity, player.HasValue ? Seat(player.Value) : -1, requested);
+    }
+
+    private static string SkinForSeat(string[] roster, int capacity, int seat, string requested)
+    {
+        if (roster.Length != capacity || seat < 0 || seat >= capacity) return "beard";
+        string id = SkinAssetCatalog.Normalize(requested);
+        return Array.IndexOf(roster[seat].Split('|'), id) >= 0 ? id : "beard";
+    }
+
+    private static readonly string[] Looks = Environment.GetEnvironmentVariable("ASCENT_LOOKS")?.Split(',');
+    internal static string Look(PlayerID? player)
+    {
+        if (Looks == null || Capacity == 0 || !player.HasValue) return "";
+        return LookForSeat(Looks, Capacity, Seat(player.Value));
+    }
+
+    private static string LookForSeat(string[] roster, int capacity, int seat)
+    {
+        if (capacity is not (2 or 4) || roster?.Length != capacity || seat < 0 || seat >= capacity) return "";
+        return ValidLook(roster[seat]);
+    }
+
+    internal static string PracticeLook(AscentProgress inventory, bool localOwner, bool cpu)
+    {
+        if (!localOwner || cpu || inventory == null || !inventory.Owns(inventory.equipped)) return "";
+        return ValidLook(inventory.equipped);
+    }
+
+    private static string ValidLook(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return "";
+        var item = AscentCatalog.Load().Find(id);
+        return item == null || item.name == "Shards" || item.name == "Capsule" ? "" : item.id;
+    }
+
+    protected override Task<AuthenticationRequest<string>> GetClientPayload() =>
+        Task.FromResult(new AuthenticationRequest<string>(Credential ?? ""));
+
+    protected override Task<AuthenticationResponse> ValidateClientPayload(Connection conn, string key)
+    {
+#if UNITY_EDITOR || !UNITY_SERVER
+        // CPU, tutorial and local development hosts do not use a cloud allocation.
+        if (Seats == null) return Task.FromResult<AuthenticationResponse>(true);
+#endif
+        int index = Capacity != 0 && key?.Length == 48 ? Array.IndexOf(Seats, key) : -1;
+        return Task.FromResult(new AuthenticationResponse {
+            success = index >= 0, cookie = index >= 0 ? "seat-" + index : null
+        });
+    }
+
+    protected override void UnAuthenticateClient(Connection conn) { }
+
+    private static int Seat(PlayerID player)
+    {
+        if (NetworkManager.main.playerModule.TryGetCookie(player, out string cookie) &&
+            cookie.StartsWith("seat-", StringComparison.Ordinal) &&
+            int.TryParse(cookie.Substring(5), out int index) && index >= 0 && index < Capacity)
+            return index;
+        throw new InvalidOperationException("Missing authenticated seat.");
+    }
+
+    public SpawnPoint NextSpawnPoint(PlayerID player, SceneID scene) => SpawnForSeat(Seat(player));
+
+    internal static SpawnPoint SpawnForSeat(int index)
+    {
+        bool cyan = index % 2 == 0;
+        Vector3 position = ColiseumMap.Spawn(cyan);
+        Vector3 forward = Vector3.ProjectOnPlane(ColiseumMap.Spawn(!cyan) - position, Vector3.up).normalized;
+        if (MatchSeats == 4)
+            position += Vector3.Cross(Vector3.up, forward) * (index < 2 ? -1.65f : 1.65f);
+        return new SpawnPoint { position = position, rotation = Quaternion.LookRotation(forward) };
+    }
+
+    public void OnPrefabInstantiated(GameObject instance, PlayerID player, SceneID scene) =>
+        instance.GetComponent<BoundaryPlayerState>().AssignSeat(Seat(player));
+}

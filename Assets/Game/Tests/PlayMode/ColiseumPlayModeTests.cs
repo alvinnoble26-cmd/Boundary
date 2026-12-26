@@ -56,9 +56,16 @@ public sealed class ColiseumPlayModeTests
         return (IEnumerator)method.Invoke(null, null);
     }
 
+    [UnityTest] public IEnumerator SkinsButtonOpensAscentGalleryWithAudio() => Run("SkinsButtonOpensAscentGalleryWithAudio");
     [UnityTest] public IEnumerator MenuOpensWithoutLegacyFlash() => Run("MenuOpensWithoutLegacyFlash");
 
 #if !BOUNDARY_LEGACY_METROPOLIS
+    [UnityTest] public IEnumerator DysonTeamPractice() => Run("DysonTeamPractice");
+    [UnityTest] public IEnumerator RiftTeamPractice() => Run("RiftTeamPractice");
+    [UnityTest] public IEnumerator RiftRingRound() => Run("RiftRingRound");
+    [UnityTest] public IEnumerator ResultRequeuesOnceWithModeSizeAndFreshAttempt() => Run("ResultRequeuesOnceWithModeSizeAndFreshAttempt");
+    [UnityTest] public IEnumerator TeamModeMenu() => Run("TeamModeMenu");
+    [UnityTest] public IEnumerator TeamVictorySplitScreen() => Run("TeamVictorySplitScreen");
     [UnityTest] public IEnumerator TouchMovementAndJumps() => Run("TouchMovementAndJumps");
     [UnityTest] public IEnumerator FighterMovementTuning() => Run("FighterMovementTuning");
     [UnityTest] public IEnumerator ArenaDashSpeedAndDurations() => Run("ArenaDashSpeedAndDurations");
@@ -82,35 +89,49 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator SingularityBlocksLane() => Run("SingularityBlocksLane");
     [UnityTest, Ignore("Parry is retired in Coliseum.")] public IEnumerator ParryReflectsOrb() => Run("ParryReflectsOrb");
     [UnityTest] public IEnumerator SwordContestAndCrescent() => Run("SwordContestAndCrescent");
+    [UnityTest, Timeout(180000)] public IEnumerator RiftSearchCpuFallback() => Run("RiftSearchCpuFallback");
     [UnityTest, Timeout(180000)] public IEnumerator RandomSearchCpuFallback() => Run("RandomSearchCpuFallback");
     [UnityTest] public IEnumerator RenderedTransitAndTargets() => Run("RenderedTransitAndTargets");
     [UnityTest,Timeout(900000)] public IEnumerator RenderedObjectiveDuel() => Run("RenderedObjectiveDuel");
+    [UnityTest] public IEnumerator OperatorCanGrabAndRelease() => Run("OperatorCanGrabAndRelease");
     [UnityTest] public IEnumerator TimedRescuePods() => Run("TimedRescuePods");
     [UnityTest] public IEnumerator PoolingAndLightingProfile() => Run("PoolingAndLightingProfile");
     [UnityTest] public IEnumerator ModularTerrainProfile() => Run("ModularTerrainProfile");
     [UnityTest] public IEnumerator RenderedSlabLanding() => Run("RenderedSlabLanding");
+    [UnityTest] public IEnumerator FlareOnlyBreaksOwnDeckWhenAimingDown() => Run("FlareOnlyBreaksOwnDeckWhenAimingDown");
     [UnityTest] public IEnumerator StructuralCollisionAudit() => Run("StructuralCollisionAudit");
     [UnityTest] public IEnumerator FirstMenuTutorialWalksThroughLoadoutAndPractice() => Run("FirstMenuTutorialWalksThroughLoadoutAndPractice");
-    [UnityTest] public IEnumerator StarTutorialCompletesOnARealFumbleAndScore() => Run("StarTutorialCompletesOnARealFumbleAndScore");
+    [UnityTest] public IEnumerator QuickDysonLessonExplainsLockedAbilities() => Run("QuickDysonLessonExplainsLockedAbilities");
+    [UnityTest, Timeout(170000)] public IEnumerator RiftLessonRestartsClockAfterEqualizer() => Run("RiftLessonRestartsClockAfterEqualizer");
+    [UnityTest] public IEnumerator StarTutorialCompletesAfterTwoDysonGoals() => Run("StarTutorialCompletesAfterTwoDysonGoals");
     [UnityTest] public IEnumerator EquippedSkinColorsTheBlockArmsAndBow() => Run("EquippedSkinColorsTheBlockArmsAndBow");
     [UnityTest] public IEnumerator DamageFumblesStarAwayFromImpact() => Run("DamageFumblesStarAwayFromImpact");
     [UnityTest] public IEnumerator MovingStarRelease() => Run("MovingStarRelease");
     [UnityTest] public IEnumerator PointBlankStarRebounds() => Run("PointBlankStarRebounds");
     [UnityTest] public IEnumerator SolarBlasterCarriesBeyondOneStationDiameter() => Run("SolarBlasterCarriesBeyondOneStationDiameter");
     [UnityTest] public IEnumerator MissedBowShotBouncesOnce() => Run("MissedBowShotBouncesOnce");
+    [UnityTest] public IEnumerator BlasterTracksOnlyCurrentCarrier() => Run("BlasterTracksOnlyCurrentCarrier");
     [UnityTest] public IEnumerator StarBowCatchDrawAndReturn() => Run("StarBowCatchDrawAndReturn");
     [UnityTest] public IEnumerator DysonSpawnsOnDistantRoofsAtDifferentHeights() => Run("DysonSpawnsOnDistantRoofsAtDifferentHeights");
     [UnityTest] public IEnumerator TurtleWinsInArena() => Run("TurtleWinsInArena");
     [UnityTest] public IEnumerator SunDuckerWinsInArena() => Run("SunDuckerWinsInArena");
     [UnityTest] public IEnumerator StripesWinsFromDyson() => Run("StripesWinsFromDyson");
+    [UnityTest] public IEnumerator BurponautWinsInArena() => Run("BurponautWinsInArena");
+    [UnityTest] public IEnumerator FlipshredWinsInArena() => Run("FlipshredWinsInArena");
+    [UnityTest] public IEnumerator SolmoltWinsInArena() => Run("SolmoltWinsInArena");
     [UnityTest] public IEnumerator StarBallRound() => Run("StarBallRound");
     [UnityTest] public IEnumerator KeyboardGrabsAndThrowsStarBall() => Run("KeyboardGrabsAndThrowsStarBall");
     [UnityTest] public IEnumerator UnderstructureRespawnsOnAReachableDeck() => Run("UnderstructureRespawnsOnAReachableDeck");
     [UnityTest] public IEnumerator SliceLaunchesRubbleAndCutsPanels() => Run("SliceLaunchesRubbleAndCutsPanels");
     [UnityTest] public IEnumerator FullPoolKeepsFloorIntact() => Run("FullPoolKeepsFloorIntact");
     [UnityTest] public IEnumerator ForceScaledDebris() => Run("ForceScaledDebris");
+    [UnityTest] public IEnumerator GravityWellShredsExposedWallsButStopsAtCover() => Run("GravityWellShredsExposedWallsButStopsAtCover");
+    [UnityTest] public IEnumerator BuildingCladdingMatchesHeadlessPanelIdsAndMovesWithTheCut() => Run("BuildingCladdingMatchesHeadlessPanelIdsAndMovesWithTheCut");
+    [UnityTest] public IEnumerator SeveredTowerDropsTexturedPlatforms() => Run("SeveredTowerDropsTexturedPlatforms");
+    [UnityTest] public IEnumerator SouthCourtHasBreakableAlloyAndClearSkybridge() => Run("SouthCourtHasBreakableAlloyAndClearSkybridge");
+    [UnityTest] public IEnumerator InfillTowersHaveDestructibleBodies() => Run("InfillTowersHaveDestructibleBodies");
     [UnityTest] public IEnumerator GravityWellBendsAnAirborneStarBall() => Run("GravityWellBendsAnAirborneStarBall");
-    [UnityTest] public IEnumerator FlareConsumesDebrisAndGlassFloorClears() => Run("FlareConsumesDebrisAndGlassFloorClears");
+    [UnityTest] public IEnumerator FlareBlastsDebrisAndGlassFloorClears() => Run("FlareBlastsDebrisAndGlassFloorClears");
     [UnityTest] public IEnumerator GlassOrbitAndBeamCarving() => Run("GlassOrbitAndBeamCarving");
     [UnityTest] public IEnumerator LoadoutAndLiveHud() => Run("LoadoutAndLiveHud");
     [UnityTest] public IEnumerator GrappleRejectsBeyondArenaEdge() => Run("GrappleRejectsBeyondArenaEdge");
@@ -130,7 +151,17 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator EchoRecallAndTimeout() => Run("EchoRecallAndTimeout");
     [UnityTest] public IEnumerator ReservedFieldsAndWormholeAnchor() => Run("ReservedFieldsAndWormholeAnchor");
     [UnityTest, Timeout(300000)] public IEnumerator DefendedDistrictDuel() => Run("DefendedDistrictDuel");
+    [UnityTest, Timeout(21600000)] public IEnumerator AutonomousScoringMatrix() => Run("AutonomousScoringMatrix");
+    [UnityTest, Timeout(21600000)] public IEnumerator WestRoofScoringMatrix() => Run("WestRoofScoringMatrix");
     [UnityTest, Timeout(320000)] public IEnumerator CpuScoresFromNativeSpawn() => Run("CpuScoresFromNativeSpawn");
+    [UnityTest] public IEnumerator PracticePilotScoresAcrossStation() => Run("PracticePilotScoresAcrossStation");
+    [UnityTest] public IEnumerator RecoverFromLowStationDeck() => Run("RecoverFromLowStationDeck");
+    [UnityTest] public IEnumerator BotClimbsFromEastPromenade() => Run("BotClimbsFromEastPromenade");
+    [UnityTest] public IEnumerator CarrierClearsBrokenWestBridgeAndScores() => Run("CarrierClearsBrokenWestBridgeAndScores");
+    [UnityTest] public IEnumerator CarrierClearsMissingJunctionAndScores() => Run("CarrierClearsMissingJunctionAndScores");
+    [UnityTest] public IEnumerator CarrierTestsDoubleGapAndScores() => Run("CarrierTestsDoubleGapAndScores");
+    [UnityTest] public IEnumerator CarrierEscapesSeveredWestBridge() => Run("CarrierEscapesSeveredWestBridge");
+    [UnityTest] public IEnumerator CarrierWalksIntactWestBridge() => Run("CarrierWalksIntactWestBridge");
     [UnityTest, Timeout(320000)] public IEnumerator AutonomousOverthrowAndRematch() => Run("AutonomousOverthrowAndRematch");
     [UnityTest] public IEnumerator TerritoryAndUniversalKit() => Run("TerritoryAndUniversalKit");
 #endif
@@ -141,7 +172,7 @@ public sealed class ColiseumPlayModeTests
     [UnityTest, Timeout(180000)] public IEnumerator BoardRideFullOrbitAndDisembark() => Run("Bus");
     [UnityTest, Timeout(125000)] public IEnumerator ClimbRoofAndJumpOnMovingCoach() => Run("Roof");
     [UnityTest, Timeout(175000)] public IEnumerator SphereExpressBoardsAndDisembarksAtBothStations() => Run("Express");
-    [UnityTest, Timeout(180000)] public IEnumerator ClimbBothSkybridgeStairsAndCrossTheHighSpan() => Run("Stairs");
+    [UnityTest, Timeout(180000)] public IEnumerator RideInnerLiftAndCrossToSouthCourt() => Run("Stairs");
     [UnityTest, Timeout(295000)] public IEnumerator AllDevicesAndContinuousCrossTierChain() => Run("Devices");
     [UnityTest] public IEnumerator RailBoostMatchesMovementSpeed() => Run("RailBoostMatchesMovementSpeed");
     [UnityTearDown] public IEnumerator RestoreScene() => Run("CleanUp");

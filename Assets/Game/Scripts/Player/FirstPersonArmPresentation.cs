@@ -34,6 +34,11 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
     private bool hollowActive;
     private Vector3 hollowWorldTarget;
     private string skinId = "beard";
+    private bool fitted;
+    private Material gauntletMaterial;
+    private Transform leftGlove, rightGlove;
+    private PlayerAbilities fighter;
+    private int gauntletStage = -1;
     private GameObject heldBullseyeKnife;
     private Transform bullseyeKnifeGrip;
     private Vector3 bullseyeKnifeLongAxis = Vector3.up;
@@ -51,16 +56,69 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
 
     public void SetSkin(string value)
     {
-        skinId = value == "turtle" || value == "sun_ducker" || value == "stripes" ? value : "beard";
+        string next = value == "turtle" || value == "sun_ducker" || value == "stripes" ||
+            HasGauntlets(value) ? value : "beard";
+        if (fitted && skinId == next && arm && secondArm) return;
+        skinId = next;
+        if (!fighter) fighter = GetComponentInParent<PlayerAbilities>();
         EnsureArm();
         EnsureSecondArm();
         ApplyArmSkin(armRenderer.material,skinId);
         ApplyArmSkin(secondArmRenderer.material,skinId);
+        if (HasGauntlets(next) && !gauntletMaterial)
+            gauntletMaterial = new Material(Resources.Load<Shader>("Boundary/StarBowSurface"));
+        if (gauntletMaterial)
+        {
+            gauntletMaterial.SetFloat("_SrgbInk", 1f);
+            gauntletMaterial.SetFloat("_Veins", next == "solmolt" ? 1f : 0f);
+            gauntletMaterial.SetFloat("_Load", 1);
+            gauntletStage = -1;
+        }
+        FitGauntlet(arm, ref rightGlove, next, gauntletMaterial, Vector3.right);
+        FitGauntlet(secondArm, ref leftGlove, next, gauntletMaterial, Vector3.right);
+        fitted = true;
+    }
+
+    internal static bool HasGauntlets(string id) =>
+        id == "burponaut" || id == "flipshred" || id == "solmolt";
+
+    // The ability rig reaches along local X, and the blaster along local Z.
+    // Align in the block's unscaled coordinate system so its authored reach,
+    // blade sockets and grapple origin remain exactly the same.
+    internal static void FitGauntlet(Transform block, ref Transform glove, string id, Material finish, Vector3 reach)
+    {
+        if (glove)
+        {
+            glove.gameObject.SetActive(false);
+            Destroy(glove.gameObject);
+            glove = null;
+        }
+        var asset = HasGauntlets(id) ? Resources.Load<GameObject>("Boundary/SolarBlaster/" + id + "Arm") : null;
+        block.GetComponent<MeshRenderer>().enabled = !asset;
+        if (!asset) return;
+        glove = Instantiate(asset, block, false).transform;
+        glove.name = "Gauntlet";
+        Vector3 front = glove.Find("ForwardAxis").localPosition;
+        Vector3 up = glove.Find("UpAxis").localPosition;
+        glove.localRotation = Quaternion.LookRotation(reach, Vector3.up) *
+            Quaternion.Inverse(Quaternion.LookRotation(front, up));
+        var renderer = glove.GetComponentInChildren<MeshRenderer>(true);
+        renderer.gameObject.layer = block.gameObject.layer;
+        renderer.sharedMaterial = finish;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+    }
+
+    private void OnDestroy()
+    {
+        if (gauntletMaterial) Destroy(gauntletMaterial);
     }
 
     internal static void ApplyArmSkin(Material material, string skinId)
     {
         material.color = skinId == "turtle" ? new Color(.16f,.55f,.20f) :
+            skinId == "burponaut" ? new Color(1f,.49f,.08f) :
+            skinId == "flipshred" ? new Color(.98f,.94f,.84f) :
+            skinId == "solmolt" ? new Color(.075f,.066f,.15f) :
             skinId == "sun_ducker" ? Color.black : Color.white;
         material.mainTexture = skinId == "stripes" ? SkinAssetCatalog.Load()?.stripesBodyMaterial?.mainTexture : null;
     }
@@ -416,6 +474,11 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
         if (arm == null)
             return;
 
+        if (skinId == "solmolt" && fighter && gauntletStage != fighter.SolmoltStage)
+        {
+            gauntletStage = fighter.SolmoltStage;
+            gauntletMaterial.SetFloat("_Load",gauntletStage == 0 ? -.55f : gauntletStage == 1 ? .24f : 1f);
+        }
         if (starActive)
         {
             if (arm.gameObject.activeSelf) arm.gameObject.SetActive(false);

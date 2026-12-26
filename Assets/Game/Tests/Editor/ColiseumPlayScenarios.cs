@@ -5,6 +5,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
@@ -117,6 +118,11 @@ public static partial class ColiseumPlayScenarios
         }
         for (int i = 0; i < 4; i++)
         {
+            if (i == 2)
+            {
+                for (int r = 183; r < 216; r++) Support(P(180,r,12), "South court crossing", 5);
+                continue;
+            }
             float yaw = i * 90;
             Quaternion rotation = Quaternion.Euler(0, yaw, 0);
             Vector3 origin = P(yaw, 206, 12);
@@ -152,8 +158,8 @@ public static partial class ColiseumPlayScenarios
         }
         foreach (bool inside in new[] { true, false })
         {
-            Support(ColiseumSkybridge.Lobby(inside), "Lift lobby", 5);
-            Support(inside ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate, "Lift threshold", 5);
+            if (inside) Support(ColiseumSkybridge.Lobby(true), "Lift lobby", 5);
+            Support(inside ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate, "Bridge threshold", 5);
         }
         Vector3 hub = new Vector3(32, ColiseumLandmarks.StationFloor, -105);
         for (int distance = -30; distance <= 30; distance++)
@@ -412,25 +418,41 @@ public static partial class ColiseumPlayScenarios
         }
     }
 
-    private static IEnumerator StartHost(bool photograph = false, bool liveCombat = false, AbilityId[] tactical = null, bool autonomous=false, bool fromTouchMenu=false, bool tutorial=false)
+    private static IEnumerator StartHost(bool photograph = false, bool liveCombat = false, AbilityId[] tactical = null, bool autonomous=false, bool fromTouchMenu=false, bool tutorial=false, bool rift=false, bool teams=false, bool quickLesson=false)
     {
         if (Application.isBatchMode) Assert.Ignore("CPU Practice uses the graphical Boot → Menu → Game host.");
         yield return EnterPracticeMenu();
+        if (tutorial && !GameObject.Find("Canvas/MainMenu"))
+        {
+            // A preceding test may have ended in code entry or on a result card.
+            GameManager.I.ClearLastResult();
+            yield return SceneManager.LoadSceneAsync("Menu");
+            yield return Until(() => GameObject.Find("Canvas/MainMenu"), "Home not restored", 8);
+        }
         if (tactical != null)
         {
             LoadoutManager.I.Clear();
             foreach (AbilityId id in tactical) LoadoutManager.I.Toggle(id);
         }
         startedPractice = true;
-        if (tutorial)
+        if (tutorial && (rift || quickLesson))
+        {
+            yield return Until(() => GameObject.Find("EZ Tutorial Entry/Tutorial"), "Home tutorial unavailable", 5);
+            GameObject.Find("EZ Tutorial Entry/Tutorial").GetComponent<Button>().onClick.Invoke();
+            GameObject.Find(rift ? "EZ First Match/Choices/Learn Rift" : "EZ First Match/Choices/Learn Dyson")
+                .GetComponent<Button>().onClick.Invoke();
+        }
+        else if (tutorial)
         {
             PracticeModePanel.Show();
             Assert.IsNull(GameObject.Find("Practice Mode/Tutorial"), "Ordinary Practice must not show Tutorial");
             GameObject.Find("Practice Mode/Back").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
             yield return null;
+            yield return Until(() => GameObject.Find("EZ Tutorial Entry/Tutorial"), "Home tutorial button did not appear", 5);
             var homeTutorial = GameObject.Find("EZ Tutorial Entry/Tutorial");
             Assert.NotNull(homeTutorial, "The Home tutorial entry was not installed");
             homeTutorial.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            GameObject.Find("EZ First Match/Choices/Menu tour").GetComponent<Button>().onClick.Invoke();
             Assert.NotNull(GameObject.Find("EZ Tutorial Walkthrough/Tutorial safe area/Escape Tutorial"));
             UnityEngine.UI.Button GuideButton(string path) => GameObject.Find(path)?.GetComponent<UnityEngine.UI.Button>();
             const string continueGuide = "EZ Tutorial Walkthrough/Tutorial safe area/Continue Tutorial";
@@ -473,6 +495,49 @@ public static partial class ColiseumPlayScenarios
             var tutorialButton = GameObject.Find("Practice Mode/Tutorial");
             Assert.NotNull(tutorialButton, "Practice tutorial button is missing");
             tutorialButton.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        }
+        else if (teams && autonomous && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BOUNDARY_CPU_MATRIX")))
+        {
+            typeof(GameManager).GetMethod("PlayCpuMatch", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).Invoke(GameManager.I, new object[] {rift, true});
+        }
+        else if (rift || teams)
+        {
+            yield return Until(() => EZRunner.Main && EZRunner.Main.enabled,"Menu styling did not finish",8);
+            var menu=(RectTransform)GameObject.Find("Canvas").transform.Find("MuiltiplayerMenu");
+            foreach (Transform child in menu.parent)
+                if (child.name == "MainMenu" || child.name == "StartMenu") child.gameObject.SetActive(false);
+            menu.gameObject.SetActive(true);
+            EZLayouts.Apply(menu);
+            menu.Find(rift ? "Grab" : "Dyson").GetComponent<Button>().onClick.Invoke();
+            menu.Find("PracticeButton").GetComponent<Button>().onClick.Invoke();
+            if (teams)
+            {
+                Assert.IsTrue(GameObject.Find("Practice Mode/CPU").GetComponent<Button>().interactable);
+                yield return new WaitForSecondsRealtime(.45f);
+                var output=Path.Combine(Application.dataPath,"../Artifacts/ColiseumCaptures");
+                Directory.CreateDirectory(output);
+                ScreenCapture.CaptureScreenshot(Path.Combine(output,rift ? "rift-practice.png" : "dyson-practice.png"));
+                yield return new WaitForEndOfFrame();
+                yield return null;
+                var settings = InputSystem.settings;
+                var focus = settings.editorInputBehaviorInPlayMode;
+                var background = settings.backgroundBehavior;
+                var device = InputSystem.AddDevice<Touchscreen>();
+                try
+                {
+                    settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+                    settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                    yield return TapMenu(device,"Practice Mode/CPU 2v2");
+                }
+                finally
+                {
+                    InputSystem.RemoveDevice(device);
+                    settings.editorInputBehaviorInPlayMode = focus;
+                    settings.backgroundBehavior = background;
+                }
+            }
+            else GameObject.Find("Practice Mode/CPU").GetComponent<Button>().onClick.Invoke();
         }
         else if (!fromTouchMenu) GameManager.I.PlayCpuPractice();
         PlayerMovement cpu = null;

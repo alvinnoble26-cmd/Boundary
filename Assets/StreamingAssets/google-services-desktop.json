@@ -24,7 +24,12 @@
         "appinvite_service": {
           "status": 1
         }
-      }
+      },
+      "oauth_client": [
+        {
+          "client_id": "173209892767-ian17ctmnqfk75qqfef6ga9552c0u63d.apps.googleusercontent.com"
+        }
+      ]
     }
   ],
   "configuration_version": "1"

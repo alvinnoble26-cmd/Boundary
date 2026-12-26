@@ -19,7 +19,9 @@ public class FirebaseManager : MonoBehaviour
     public bool IsReady => CurrentUser != null && Db != null;
 
     private Task initialAuthRead;
+#if !UNITY_IOS || UNITY_EDITOR
     private Task<FirebaseUser> signInTask;
+#endif
     private const string RecordResultUrl =
         "https://us-central1-entropy-7c113.cloudfunctions.net/recordMatchResult";
     private const string VerifyPurchaseUrl =
@@ -30,14 +32,14 @@ public class FirebaseManager : MonoBehaviour
     private const string PendingSkinSyncPreferenceKey = "entropy.selectedSkin.pendingSync";
 
     public string SelectedSkin { get; private set; } = "beard";
-    public bool OwnsSunDucker { get; private set; }
-    public bool OwnsTurtle { get; private set; }
-    public bool OwnsStripes { get; private set; }
+    private readonly HashSet<string> ownedSkins = new();
+    private int skinSelectionRevision;
+    public bool OwnsSunDucker => IsOwnedSkin("sun_ducker");
+    public bool OwnsTurtle => IsOwnedSkin("turtle");
+    public bool OwnsStripes => IsOwnedSkin("stripes");
     public event Action SkinDataChanged;
 #if UNITY_EDITOR
-    private bool editorSunDuckerPreview;
-    private bool editorTurtlePreview;
-    private bool editorStripesPreview;
+    private readonly HashSet<string> editorPreviews = new();
     private bool editorSkinSelectionActive;
 #endif
     private bool hasPendingSkinSync;
@@ -94,6 +96,12 @@ public class FirebaseManager : MonoBehaviour
             Debug.LogWarning("[FirebaseManager] Firestore settings were already locked. Continuing.");
         }
 
+#if UNITY_IOS && !UNITY_EDITOR
+        initialAuthRead = Task.Run(() => { _ = Auth.CurrentUser; });
+        await initialAuthRead;
+        Application.deepLinkActivated += EntropyGoogleURL;
+        OpenAccount(false);
+#else
         try
         {
             FirebaseUser user = await EnsureSignedInAsync();
@@ -105,7 +113,104 @@ public class FirebaseManager : MonoBehaviour
         {
             Debug.LogError("[FirebaseManager] Could not initialize player account: " + e);
         }
+#endif
     }
+
+#if UNITY_IOS && !UNITY_EDITOR
+    private delegate void AccountCallback(int result);
+    private delegate void NameCallback(int index, IntPtr name);
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern IntPtr UnityGetGLViewController();
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern void EntropyAccount(IntPtr parent, int settings, AccountCallback callback);
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern void EntropyGoogleURL(string url);
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    internal static extern void EntropyPrepareRoster(string lobby, string seat);
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern void EntropyRoster(IntPtr parent, string lobby, string seat, NameCallback publish);
+
+    internal static void ShowMatchNames(bool playing, string lobby, string seat)
+    {
+        Array.Clear(matchNames, 0, matchNames.Length);
+        EntropyRoster(UnityGetGLViewController(), playing ? lobby ?? "" : "", playing ? seat ?? "" : "", ReceiveName);
+    }
+
+    [AOT.MonoPInvokeCallback(typeof(NameCallback))]
+    private static void ReceiveName(int index, IntPtr name)
+    {
+        // The account service accepts only ASCII letters, digits and underscores.
+        string value = System.Runtime.InteropServices.Marshal.PtrToStringAnsi(name);
+        if (index == -1) localName = value;
+        else if ((uint)index < matchNames.Length) matchNames[index] = value;
+    }
+
+    private string previousUid;
+    internal void OpenAccount(bool settings)
+    {
+        previousUid = CurrentUser?.UserId;
+        EntropyAccount(UnityGetGLViewController(), settings ? 1 : 0, AccountFinished);
+    }
+
+    [AOT.MonoPInvokeCallback(typeof(AccountCallback))]
+    private static void AccountFinished(int result)
+    {
+        if (I != null) I.FinishAccountAsync();
+    }
+
+    private async void FinishAccountAsync()
+    {
+        FirebaseUser user = CurrentUser;
+        if (user == null) { OpenAccount(false); return; }
+        if (previousUid != user.UserId)
+        {
+            ownedSkins.Clear();
+            SaveSelectedSkinLocally("beard", false, true);
+        }
+        try
+        {
+            await EnsurePlayerProfileAsync(user);
+            await RefreshSkinDataAsync();
+        }
+        catch (Exception)
+        {
+            Debug.LogWarning("[Account] Profile unavailable. Retry when connected.");
+            OpenAccount(true);
+            return;
+        }
+        if (CurrentUser?.UserId != user.UserId) return;
+        if (GameManager.I.State == GameManager.GameState.Boot)
+            GameManager.I.EnterAccountMenu();
+        else if (previousUid != user.UserId)
+            UnityEngine.SceneManagement.SceneManager.LoadScene(GameManager.I.menuSceneName);
+    }
+
+    private void OnDestroy()
+    {
+        if (I == this) Application.deepLinkActivated -= EntropyGoogleURL;
+    }
+#endif
+
+    private static string localName = "";
+    private static readonly string[] matchNames = new string[4];
+
+    internal static string FighterName(BoundaryPlayerState fighter)
+    {
+        if (fighter.IsCpu) return "CPU";
+        if (fighter.isOwner) return string.IsNullOrEmpty(localName) ? "You" : localName;
+        int index = RosterIndex(fighter.Seat);
+        if (index >= 0) return string.IsNullOrEmpty(matchNames[index]) ? "Guest" : matchNames[index];
+        // Legacy duels have no signed seat. The service omits the caller.
+        if (GameManager.I && !GameManager.I.TeamMatch)
+            return !string.IsNullOrEmpty(matchNames[0]) ? matchNames[0] :
+                !string.IsNullOrEmpty(matchNames[1]) ? matchNames[1] : "Guest";
+        return "Guest";
+    }
+
+    private static int RosterIndex(int seat) => seat switch
+    {
+        1 => 0, -1 => 1, 2 => 2, -2 => 3, _ => -1
+    };
 
     public async Task<FirebaseUser> EnsureSignedInAsync()
     {
@@ -126,10 +231,15 @@ public class FirebaseManager : MonoBehaviour
         FirebaseUser user = CurrentUser;
         if (user != null) return user;
 
+#if UNITY_IOS && !UNITY_EDITOR
+        // Only Continue as guest may create a new anonymous identity.
+        return null;
+#else
         if (signInTask == null || signInTask.IsFaulted || signInTask.IsCanceled)
             signInTask = SignInGuestAsync();
 
         return await signInTask;
+#endif
     }
 
     private async Task<FirebaseUser> SignInGuestAsync()
@@ -159,7 +269,7 @@ public class FirebaseManager : MonoBehaviour
             await profile.SetAsync(new Dictionary<string, object>
             {
                 { "uid", user.UserId },
-                { "accountType", user.IsAnonymous ? "guest" : "apple" },
+                { "accountType", user.IsAnonymous ? "guest" : "registered" },
                 { "wins", 0 },
                 { "losses", 0 },
                 { "matchesPlayed", 0 },
@@ -181,7 +291,7 @@ public class FirebaseManager : MonoBehaviour
             Dictionary<string, object> updates = new Dictionary<string, object>
             {
                 { "lastSeenAt", FieldValue.ServerTimestamp },
-                { "accountType", user.IsAnonymous ? "guest" : "apple" }
+                { "accountType", user.IsAnonymous ? "guest" : "registered" }
             };
 
             if (!snapshot.ContainsField("uid"))
@@ -207,8 +317,13 @@ public class FirebaseManager : MonoBehaviour
         }
     }
 
+    // A profile read or write may finish after another equip or an account switch.
+    private static bool CurrentSkinRequest(string owner, string active, int request, int latest) =>
+        !string.IsNullOrEmpty(owner) && owner == active && request == latest;
+
     public async Task RefreshSkinDataAsync()
     {
+        int revision = skinSelectionRevision;
         FirebaseUser user = await EnsureSignedInAsync();
         if (user == null || Db == null) return;
 
@@ -218,33 +333,21 @@ public class FirebaseManager : MonoBehaviour
             ? profileSnapshot.GetValue<string>("selectedSkin") : "beard";
         remoteSelected = NormalizeSkinId(remoteSelected);
 
-        DocumentSnapshot paid = await profile.Collection("skins").Document("sun_ducker")
-            .GetSnapshotAsync();
-        OwnsSunDucker = paid.Exists && paid.ContainsField("owned") &&
-                         paid.GetValue<bool>("owned");
-        DocumentSnapshot turtle = await profile.Collection("skins").Document("turtle")
-            .GetSnapshotAsync();
-        OwnsTurtle = turtle.Exists && turtle.ContainsField("owned") &&
-                     turtle.GetValue<bool>("owned");
-        DocumentSnapshot stripes = await profile.Collection("skins").Document("stripes")
-            .GetSnapshotAsync();
-        OwnsStripes = stripes.Exists && stripes.ContainsField("owned") &&
-                     stripes.GetValue<bool>("owned");
-#if UNITY_EDITOR
-        if (editorSunDuckerPreview)
-        {
-            OwnsSunDucker = true;
-        }
-        if (editorTurtlePreview)
-        {
-            OwnsTurtle = true;
-        }
-        if (editorStripesPreview) OwnsStripes = true;
-#endif
+        // Read the owner's collection once rather than serializing one request per card.
+        QuerySnapshot inventory = await profile.Collection("skins").GetSnapshotAsync();
+        if (!CurrentSkinRequest(user.UserId, CurrentUser?.UserId, revision, skinSelectionRevision)) return;
+        ownedSkins.Clear();
+        foreach (DocumentSnapshot item in inventory.Documents)
+            if (item.ContainsField("owned") && item.GetValue<bool>("owned") &&
+                SkinAssetCatalog.Normalize(item.Id) == item.Id)
+                ownedSkins.Add(item.Id);
         string selected = hasPendingSkinSync ? SelectedSkin : remoteSelected;
 #if UNITY_EDITOR
-        if (editorSkinSelectionActive)
-            selected = SelectedSkin;
+        if (editorSkinSelectionActive && editorPreviews.Contains(SelectedSkin))
+        {
+            SkinDataChanged?.Invoke();
+            return;
+        }
 #endif
         if (!IsOwnedSkin(selected))
         {
@@ -258,6 +361,7 @@ public class FirebaseManager : MonoBehaviour
             {
                 await profile.UpdateAsync(new Dictionary<string, object>
                     { { "selectedSkin", selected } });
+                if (!CurrentSkinRequest(user.UserId, CurrentUser?.UserId, revision, skinSelectionRevision)) return;
                 hasPendingSkinSync = false;
             }
             catch (Exception e)
@@ -267,39 +371,21 @@ public class FirebaseManager : MonoBehaviour
             }
         }
 
-        SaveSelectedSkinLocally(selected, hasPendingSkinSync, true);
+        if (CurrentSkinRequest(user.UserId, CurrentUser?.UserId, revision, skinSelectionRevision))
+            SaveSelectedSkinLocally(selected, hasPendingSkinSync, true);
     }
 
 #if UNITY_EDITOR
-    public void PreviewSunDuckerInEditor()
-    {
-        editorSunDuckerPreview = true;
-        editorSkinSelectionActive = true;
-        OwnsSunDucker = true;
-        SelectedSkin = "sun_ducker";
-        Debug.Log("[SkinShop] Sun Ducker preview enabled for this Editor run. " +
-                  "No purchase or Firestore entitlement was created.");
-        SkinDataChanged?.Invoke();
-    }
+    public void PreviewSunDuckerInEditor() => PreviewSkinInEditor("sun_ducker");
+    public void PreviewTurtleInEditor() => PreviewSkinInEditor("turtle");
+    public void PreviewStripesInEditor() => PreviewSkinInEditor("stripes");
 
-    public void PreviewStripesInEditor()
+    internal void PreviewSkinInEditor(string skinId)
     {
-        editorStripesPreview = true;
+        if (NormalizeSkinId(skinId) != skinId || skinId == "beard") return;
+        editorPreviews.Add(skinId);
         editorSkinSelectionActive = true;
-        OwnsStripes = true;
-        SelectedSkin = "stripes";
-        Debug.Log("[SkinShop] Stripes preview enabled for this Editor run. No purchase was created.");
-        SkinDataChanged?.Invoke();
-    }
-
-    public void PreviewTurtleInEditor()
-    {
-        editorTurtlePreview = true;
-        editorSkinSelectionActive = true;
-        OwnsTurtle = true;
-        SelectedSkin = "turtle";
-        Debug.Log("[SkinShop] Turtle preview enabled for this Editor run. " +
-                  "No purchase or Firestore entitlement was created.");
+        SelectedSkin = skinId;
         SkinDataChanged?.Invoke();
     }
 #endif
@@ -308,30 +394,16 @@ public class FirebaseManager : MonoBehaviour
     {
         skinId = NormalizeSkinId(skinId);
 #if UNITY_EDITOR
-        if (skinId == "sun_ducker" && editorSunDuckerPreview)
+        if (editorPreviews.Contains(skinId))
         {
-            editorSkinSelectionActive = true;
-            SelectedSkin = "sun_ducker";
-            SkinDataChanged?.Invoke();
-            return true;
-        }
-        if (skinId == "stripes" && editorStripesPreview)
-        {
-            editorSkinSelectionActive = true;
-            SelectedSkin = "stripes";
-            SkinDataChanged?.Invoke();
-            return true;
-        }
-        if (skinId == "turtle" && editorTurtlePreview)
-        {
-            editorSkinSelectionActive = true;
-            SelectedSkin = "turtle";
-            SkinDataChanged?.Invoke();
+            PreviewSkinInEditor(skinId);
             return true;
         }
 #endif
         if (!IsOwnedSkin(skinId)) return false;
 
+        string account = CurrentUser?.UserId;
+        int revision = ++skinSelectionRevision;
         SaveSelectedSkinLocally(skinId, true, true);
 
         try
@@ -340,11 +412,14 @@ public class FirebaseManager : MonoBehaviour
             if (user == null || Db == null)
             {
                 Debug.LogWarning("[FirebaseManager] Skin equipped locally; cloud sync will retry later.");
-                return true;
+                return account == CurrentUser?.UserId && revision == skinSelectionRevision;
             }
 
-            await Db.Collection("players").Document(user.UserId).UpdateAsync(
+            if (!CurrentSkinRequest(account, user.UserId, revision, skinSelectionRevision) ||
+                account != CurrentUser?.UserId) return false;
+            await Db.Collection("players").Document(account).UpdateAsync(
                 new Dictionary<string, object> { { "selectedSkin", skinId } });
+            if (!CurrentSkinRequest(account, CurrentUser?.UserId, revision, skinSelectionRevision)) return false;
             SaveSelectedSkinLocally(skinId, false, false);
         }
         catch (Exception e)
@@ -353,13 +428,16 @@ public class FirebaseManager : MonoBehaviour
                              e.Message);
         }
 
-        return true;
+        return account == CurrentUser?.UserId && revision == skinSelectionRevision;
     }
 
     public async Task<bool> VerifyAppleSkinPurchaseAsync(string receipt, string productId, string appleJws = null)
     {
         if ((string.IsNullOrWhiteSpace(receipt) && string.IsNullOrWhiteSpace(appleJws)) || string.IsNullOrWhiteSpace(productId)) return false;
+        string account = CurrentUser?.UserId;
+        if (string.IsNullOrEmpty(account)) return false;
         string token = await GetIdTokenAsync();
+        if (account != CurrentUser?.UserId) return false;
         string escaped = (receipt ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"")
             .Replace("\n", "\\n").Replace("\r", "\\r");
         string escapedJws = (appleJws ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"")
@@ -384,10 +462,10 @@ public class FirebaseManager : MonoBehaviour
                 return false;
             }
         }
+        if (account != CurrentUser?.UserId) return false;
         await RefreshSkinDataAsync();
-        return productId == SkinPurchaseManager.StripesProductId ? OwnsStripes :
-            productId == SkinPurchaseManager.TurtleProductId ? OwnsTurtle :
-            productId == SkinPurchaseManager.SunDuckerProductId && OwnsSunDucker;
+        // An Editor preview must never satisfy StoreKit confirmation.
+        return account == CurrentUser?.UserId && ownedSkins.Contains(SkinAssetCatalog.SkinForProduct(productId));
     }
 
     public async Task DeletePlayerAccountAsync()
@@ -408,28 +486,31 @@ public class FirebaseManager : MonoBehaviour
                     request.responseCode + " " + request.downloadHandler.text);
         }
 
-        OwnsSunDucker = false;
-        OwnsTurtle = false;
-        OwnsStripes = false;
+        ownedSkins.Clear();
+#if UNITY_EDITOR
+        editorPreviews.Clear();
+        editorSkinSelectionActive = false;
+#endif
         SaveSelectedSkinLocally("beard", false, true);
         Auth?.SignOut();
+#if !UNITY_IOS || UNITY_EDITOR
         signInTask = null;
         FirebaseUser replacement = await EnsureSignedInAsync();
         await EnsurePlayerProfileAsync(replacement);
         await RefreshSkinDataAsync();
+#else
+        OpenAccount(false);
+#endif
     }
 
-    private static string NormalizeSkinId(string skinId)
-    {
-        return skinId == "sun_ducker" || skinId == "turtle" || skinId == "stripes" ? skinId : "beard";
-    }
+    private static string NormalizeSkinId(string skinId) => SkinAssetCatalog.Normalize(skinId);
 
-    private bool IsOwnedSkin(string skinId)
+    internal bool IsOwnedSkin(string skinId)
     {
-        return skinId == "beard" ||
-               (skinId == "sun_ducker" && OwnsSunDucker) ||
-               (skinId == "turtle" && OwnsTurtle) ||
-               (skinId == "stripes" && OwnsStripes);
+#if UNITY_EDITOR
+        if (editorPreviews.Contains(skinId)) return true;
+#endif
+        return skinId == "beard" || ownedSkins.Contains(skinId);
     }
 
     private void SaveSelectedSkinLocally(string skinId, bool pendingSync, bool notify)

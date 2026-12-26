@@ -1,0 +1,326 @@
+"use strict";
+
+const {randomInt, randomUUID, createHash} = require("node:crypto");
+const {road, shop, choices, skins, mastery} = require("./ascent.json");
+const teams = require("./team-match");
+const packs = new Map([500,2600,5300].map(n => ["com.alvin.entropy.shards." + n,n]));
+const wallet = (db,uid) => db.collection("ascentPlayers").doc(uid);
+const dayOf = ms => new Date(ms).toISOString().slice(0,10);
+const pair = (db,players,day) => db.collection("ascentPairs").doc(day + "-" +
+  createHash("sha256").update(JSON.stringify([...players].sort())).digest("hex"));
+const inventory = [...road.filter(x => !["Shards","Capsule"].includes(x.name)), ...shop, ...choices, ...mastery];
+function equippedLook(p) {
+  const item = p?.equipped;
+  return item && Array.isArray(p.owned) && p.owned.includes(item) &&
+    inventory.some(x => x.id === item) ? item : "";
+}
+const originals = skins.filter(x => x.amount > 0);
+const capsuleSkins = originals.filter(x => !x.at);
+const priced = [...shop,...originals];
+const maxTrophies = road.at(-1).at;
+const fresh = () => ({earned:0,paid:0,trophies:0,boxes:0,choices:0,owned:[],equipped:"",
+  token:randomUUID(),remaining:[5,3,1,1],lots:[],review:false,capsuleVersion:2,
+  mastery:{dyson:0,rift:0,recovery:0}});
+function check(ok) { if (!ok) throw new Error("Invalid Ascent operation"); }
+
+// A free capsule rolls once at settlement. Animation, acknowledgements and retries
+// cannot alter the outcome. The skin roll is independent of the Shard tier.
+function draw(p,random=randomInt,alreadyOwned=new Set(),id="") {
+  const roll = random(100);
+  const tier = roll < 55 ? 0 : roll < 82 ? 1 : roll < 94 ? 2 : roll < 99 ? 3 : 4;
+  const shards = [10,20,50,125,500][tier];
+  let skin = "";
+  if (random(100) === 0) {
+    const pool = capsuleSkins.filter(x => !alreadyOwned.has(x.id) && !p.owned.includes(x.id));
+    if (pool.length) {
+      skin = pool[random(pool.length)].id;
+      p.owned.push(skin);
+    }
+  }
+  // Existing balances survive upgrades. Never promise more choices than remain.
+  if (++p.boxes % 10 === 0 && p.choices < choices.filter(x => !p.owned.includes(x.id)).length)
+    p.choices++;
+  return {id,tier,shards,skin};
+}
+
+function crossed(from,to) {
+  let low=0,high=road.length;
+  while(low<high) {
+    const mid=(low+high)>>1;
+    if(road[mid].at<=from) low=mid+1;
+    else high=mid;
+  }
+  const rewards=[];
+  while(low<road.length && road[low].at<=to) rewards.push(road[low++]);
+  return rewards;
+}
+
+function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned}={}) {
+  const trophies = Math.max(0,Math.min(won ? 10 : 3,maxTrophies-p.trophies));
+  const nodes = crossed(p.trophies,p.trophies+trophies);
+  const grants = nodes.map(x => x.id);
+  const match = round <= 20 ? (won ? 9 : 5) : 0;
+  const daily = round === 1 ? 20 : round === 2 ? 10 : 0;
+  let milestones = 0;
+  const capsules = [];
+  const priorChoices = p.choices;
+  function capsule() {
+    const result = draw(p,random,alreadyOwned,slot+"-"+capsules.length);
+    capsules.push(result);
+    if (result.skin) grants.push(result.skin);
+  }
+  if (round === 3) capsule();
+  for (const item of nodes) {
+    if (item.name === "Shards") milestones += item.amount;
+    else if (item.name === "Capsule") capsule();
+    else if (!p.owned.includes(item.id)) p.owned.push(item.id);
+    if (item.skin && !p.owned.includes(item.skin)) {
+      p.owned.push(item.skin);
+      grants.push(item.skin);
+    }
+  }
+  const contributions = [];
+  if (mode && won) contributions.push(mode);
+  if (mode === "dyson" && recovery) contributions.push("recovery");
+  for (const key of contributions) {
+    const reward = mastery.find(x => x.key === key);
+    p.mastery[key] = Math.min(reward.amount,p.mastery[key]+1);
+    if (p.mastery[key] === reward.amount && !p.owned.includes(reward.id)) {
+      p.owned.push(reward.id);
+      grants.push(reward.id);
+    }
+  }
+  const drops = capsules.map(x => x.shards);
+  const shards = match + daily + milestones + drops.reduce((a,b) => a+b,0);
+  p.trophies += trophies;
+  p.earned += shards;
+  return {trophies,won,match,daily,milestones,shards,drops,capsules,grants,
+    choiceCredits:p.choices-priorChoices,masteryVersion:1,contributions};
+}
+
+const skinCollection = (db,uid) => db.collection("players").doc(uid).collection("skins");
+async function readSkins(tx,db,uid) {
+  const records = await tx.get(skinCollection(db,uid));
+  return new Set(records.docs.filter(doc => doc.get("owned") === true &&
+    skins.some(x => x.id === doc.id)).map(doc => doc.id));
+}
+
+function persistSkin(tx,db,uid,id,source,now) {
+  // Merge to retain original StoreKit receipt data, even on a milestone unlock.
+  tx.set(skinCollection(db,uid).doc(id),{owned:true,ascentOwned:true,ascentSource:source,
+    ascentEarnedAt:now},{merge:true});
+}
+
+function enqueue(tx,ref,capsules,ended) {
+  for (const c of capsules)
+    tx.create(ref.collection("capsules").doc(c.id),{...c,ended});
+}
+
+// Version one had a single saved reveal. Preserve its credit and synthesize only
+// the visual receipt. Previously crossed new random nodes are never rerolled.
+function migrate(tx,db,ref,p,now) {
+  if (p.capsuleVersion === 2) return [];
+  if (p.trophies > maxTrophies) {
+    p.trophyOverflow = p.trophies-maxTrophies;
+    p.trophies = maxTrophies;
+  }
+  p.mastery ??= {dyson:0,rift:0,recovery:0};
+  // The earlier road ended at 20k even though historical trophies kept growing.
+  for (const node of crossed(20000,p.trophies))
+    if (node.name !== "Capsule" && node.name !== "Shards" && !p.owned.includes(node.id))
+      p.owned.push(node.id);
+  for (const x of skins) if (x.at && x.at<=p.trophies && !p.owned.includes(x.id)) {
+    p.owned.push(x.id);
+    persistSkin(tx,db,ref.id,x.id,"road",now);
+  }
+  const prior = (p.reveal?.drops || []).map((shards,i) => ({
+    id:p.reveal.slot+"-"+i,shards,tier:shards <= 10 ? 0 : shards <= 20 ? 1 : 2,skin:""
+  }));
+  enqueue(tx,ref,prior,0);
+  p.capsuleVersion = 2;
+  return prior;
+}
+
+// v23 runs one scored duel per allocation, including Play Again. Never read client result documents.
+async function settle(db,body,key,now=Date.now()) {
+  const {slot,side,ended,inputs,interrupted,recoveries=0} = body;
+  check(Number.isInteger(recoveries) && recoveries >= 0 && recoveries <= 3);
+  check(typeof slot === "string" && /^[A-Za-z0-9]{20}$/.test(slot) &&
+    [1,-1].includes(side) && Number.isSafeInteger(ended) && typeof interrupted === "boolean" &&
+    Number.isInteger(inputs) && inputs >= 0 && inputs <= 3 && typeof key === "string" && key.length === 64);
+  const ref = teams.queue(db).collection("servers").doc(slot);
+  return db.runTransaction(async tx => {
+    const s = (await tx.get(ref)).data();
+    check(teams.compatible(s) && s.match === slot && s.ascentKey === key && s.requestId &&
+      s.seats.length === 2 && s.players.length === 2 && s.players[0] !== s.players[1] &&
+      new Set(s.seats).size === 2 && s.seats.every(x => /^[a-f0-9]{48}$/.test(x)) &&
+      ["dyson","rift"].includes(s.mode));
+    if (s.ascentSettled) return {ok:true};
+    check(s.active && s.state === "ready" && ended >= s.created && ended <= s.deadline &&
+      ended <= now + 5000 && now-ended < 120000);
+    const day = dayOf(ended);
+    const counter = pair(db,s.players,day);
+    const refs = s.players.map(uid => wallet(db,uid));
+    const days = refs.map(r => r.collection("days").doc(day));
+    const [count,...docs] = await tx.getAll(counter,...refs,...days);
+    const used = count.get("count") || 0;
+    const reason = interrupted ? "Interrupted duel" : inputs !== 3 ? "Both players must participate" :
+      used >= 10 ? "Pair limit reached" : "";
+    const players = docs.slice(0,2).map(d => d.data() || fresh());
+    // Only a free draw needs to look up the user's separately restored Apple inventory.
+    const known = await Promise.all(players.map((p,i) =>
+      !reason && (docs[i+2].get("count")===2 ||
+        crossed(p.trophies,p.trophies+10).some(x => x.name==="Capsule"))
+        ? readSkins(tx,db,s.players[i]) : null));
+    if (!reason) tx.set(counter,{count:used+1});
+    for (const [i,r] of refs.entries()) {
+      const p = players[i];
+      migrate(tx,db,r,p,now);
+      const round = (docs[i+2].get("count") || 0)+1;
+      const delta = reason ? {trophies:0,shards:0,drops:[],grants:[]} :
+        award(p,side === (i ? -1 : 1),round,randomInt,{mode:s.mode,slot,
+          recovery:!!(recoveries & (1 << i)),alreadyOwned:known[i] || new Set()});
+      if (!reason) tx.set(days[i],{count:round});
+      p.last = {slot,ended,reason,...delta,left:10-used-(reason ? 0 : 1)};
+      if (delta.drops.length) {
+        p.reveal = {slot,drops:delta.drops,capsules:delta.capsules};
+        enqueue(tx,r,delta.capsules,ended);
+      }
+      for (const grant of delta.grants) {
+        const skin = skins.find(x => x.id === grant);
+        if (skin) persistSkin(tx,db,r.id,grant,skin.at ? "road" : "capsule",ended);
+        if (mastery.some(x => x.id === grant))
+          tx.create(r.collection("unlocks").doc(grant),{version:1,slot,ended});
+      }
+      tx.set(r,p);
+      tx.create(r.collection("ledger").doc(slot),{...p.last,version:1,day,mode:s.mode,source:"duel"});
+    }
+    tx.update(ref,{ascentSettled:true});
+    return {ok:true};
+  });
+}
+
+function allowed(p,amount,known=new Set(),now=Date.now()) {
+  // Count simultaneous purchase requests from other devices against available
+  // inventory. A cancelled store sheet must not block the player indefinitely.
+  let reserved = 0;
+  for (const n of packs.values()) {
+    const intent = p.intents?.[n];
+    if (intent?.holdUntil > now) reserved += n * intent.held;
+  }
+  const need = priced.reduce((n,x) => n+(p.owned.includes(x.id) || known.has(x.id) ? 0 : x.amount),0)
+    -p.earned-p.paid-reserved;
+  return !p.review && need > 0 && amount-need <= 499;
+}
+async function account(db,uid,b,linked=false,sales=false) {
+  const ref = wallet(db,uid);
+  const day = dayOf(Date.now());
+  return db.runTransaction(async tx => {
+    const [doc,daily] = await tx.getAll(ref,ref.collection("days").doc(day));
+    const p = doc.data() || fresh();
+    let receipt = p.last;
+    if (b.slot && /^[A-Za-z0-9]{20}$/.test(b.slot))
+      receipt = (await tx.get(ref.collection("ledger").doc(b.slot))).data();
+    const inbox = ref.collection("capsules");
+    const [known,unopened] = await Promise.all([readSkins(tx,db,uid),
+      tx.get(inbox.orderBy("ended").limit(25))]);
+    // Even a player with a large backlog can open the current match's capsule
+    // directly from the result card. Never resurrect an acknowledged receipt.
+    const recent = unopened.size>24 && receipt?.capsules?.length ?
+      (await tx.getAll(...receipt.capsules.map(c=>inbox.doc(c.id)))).filter(d=>d.exists) : [];
+    const upgrading = p.capsuleVersion !== 2;
+    const pending = [...migrate(tx,db,ref,p,Date.now()),...unopened.docs.map(d => d.data())];
+    if (recent.length) {
+      const ids = new Set(recent.map(d=>d.id));
+      const normal = pending.filter(c => !ids.has(c.id));
+      // Reserve space for both a road and a daily capsule from the same match.
+      normal.splice(24-recent.length,0,...recent.map(d=>d.data()));
+      pending.splice(0,pending.length,...normal);
+    }
+    if (b.action === "opened") {
+      check(typeof b.id === "string" && /^[A-Za-z0-9]{20}-[0-9]+$/.test(b.id));
+      tx.delete(inbox.doc(b.id));
+    } else if (b.action === "buy" || b.action === "choose") {
+      const free = b.action === "choose";
+      const item = (free ? choices : priced).find(x => x.id === b.id);
+      check(item && b.version === 1 && b.price === item.amount);
+      if (!p.owned.includes(item.id) && !known.has(item.id)) {
+        check(free ? p.choices > 0 : p.earned+p.paid >= item.amount);
+        if (free) p.choices--;
+        const earned = Math.min(p.earned,item.amount);
+        const paid = item.amount-earned;
+        p.earned -= earned;
+        p.paid -= paid;
+        let rest = paid;
+        const lots = [];
+        for (const lot of p.lots) {
+          const used = Math.min(rest,lot.left);
+          if (used) lots.push({id:lot.id,used});
+          lot.left -= used;
+          rest -= used;
+        }
+        check(!rest);
+        p.lots = p.lots.filter(x => x.left);
+        p.owned.push(item.id);
+        if (originals.includes(item)) persistSkin(tx,db,uid,item.id,"shards",Date.now());
+        tx.create(ref.collection("ledger").doc("item-"+item.id),
+          {version:1,source:b.action,id:item.id,earned:-earned,paid:-paid,lots,time:Date.now()});
+      }
+    } else if (b.action === "equip") {
+      check(b.id === "" || (p.owned.includes(b.id) && inventory.some(x => x.id === b.id)));
+      p.equipped = b.id;
+    } else if (b.action === "intent") {
+      check(sales && linked && packs.has(b.id) && allowed(p,packs.get(b.id),known));
+      // A pending Ask to Buy can finish after another pack has already been requested.
+      p.intents ??= {};
+      const request = p.intents[packs.get(b.id)] ??= {created:Date.now(),count:0};
+      request.count++;
+      const now = Date.now();
+      request.held = (request.holdUntil > now ? request.held : 0)+1;
+      request.holdUntil = now+120000;
+    } else check(b.action === "read");
+    if (!doc.exists || upgrading || (b.action !== "read" && b.action !== "opened")) tx.set(ref,p);
+    const {lots,intents,last,...view} = p;
+    view.owned = [...new Set([...p.owned,...known])];
+    view.pending = pending.filter(c => b.action !== "opened" || c.id !== b.id).slice(0,24);
+    return {...view,last:receipt || null,daily:daily.get("count") || 0,
+      offers:sales && linked ? [...packs].filter(([,n]) => allowed(p,n,known)).map(([id]) => id) : []};
+  });
+}
+
+// Caller supplies only a verified Apple transaction. Refunds refer to the original lot.
+async function apple(db,uid,t,environment) {
+  const amount = packs.get(t.productId);
+  check(amount && t.bundleId === "com.alvin.entropy" && t.environment === environment &&
+    t.type === "Consumable" && t.quantity === 1 && /^\d+$/.test(t.transactionId) && t.appAccountToken);
+  const order = db.collection("ascentOrders").doc(t.transactionId);
+  return db.runTransaction(async tx => {
+    const old = (await tx.get(order)).data();
+    if (old) check(old.uid === uid && old.product === t.productId);
+    const r = wallet(db,uid);
+    const p = (await tx.get(r)).data();
+    check(p && p.token === t.appAccountToken.toLowerCase());
+    if (old?.reversed || (old && !t.revocationDate)) return {ok:true};
+    const entry = {uid,product:t.productId,version:1,time:Date.now(),reversed:!!t.revocationDate};
+    if (t.revocationDate) {
+      const left = p.lots.find(x => x.id === t.transactionId)?.left || 0;
+      p.lots = p.lots.filter(x => x.id !== t.transactionId);
+      p.paid -= left;
+      if (old && left < amount) p.review = true;
+      entry.paid = -left;
+    } else {
+      const request = p.intents?.[amount];
+      check(request?.count > 0 && t.purchaseDate >= request.created-60000);
+      if (request.held > 0) request.held--;
+      if (--request.count === 0) delete p.intents[amount];
+      p.paid += amount;
+      p.lots.push({id:t.transactionId,left:amount});
+      entry.paid = amount;
+    }
+    tx.set(order,entry);
+    tx.create(r.collection("ledger").doc((entry.reversed?"refund-":"apple-")+order.id),entry);
+    tx.set(r,p);
+    return {ok:true};
+  });
+}
+module.exports = {settle,account,apple,award,draw,fresh,pair,allowed,equippedLook};

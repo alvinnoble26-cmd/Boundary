@@ -31,6 +31,10 @@ public partial class Cam : NetworkBehaviour
 
     internal Ray CrosshairRay()
     {
+        // FixedUpdate can turn the parent body between the rendered frame and
+        // pointer-up. Aim at the crosshair the owner actually saw.
+        if (isReady && localBodyFilter && localBodyFilter.TryGetRenderedRay(out var rendered))
+            return rendered;
         var view = GameplayCamera;
         return view ? view.ViewportPointToRay(new Vector3(.5f, .5f, 0f)) :
             new Ray(transform.position, transform.forward);
@@ -222,6 +226,7 @@ public partial class Cam : NetworkBehaviour
             BoundaryMatchController.Instance.ClashOutcome==0)
         {
             EndVoidShot();
+            wallRunCameraRoll = 0f;
             if (GameplayCamera) GameplayCamera.fieldOfView = ControlLayoutSettings.LoadCameraFieldOfView();
             var ship=BoundaryMatchController.Instance.Stars.ship;
             var landing=respawnState.RespawnSite;
@@ -903,9 +908,18 @@ public sealed class LocalPlayerCameraBodyFilter : MonoBehaviour
         new Dictionary<Renderer, ShadowCastingMode>();
     private Camera ownerCamera;
     private bool filterApplied;
+    private Ray renderedRay;
+    private int renderedFrame = -2;
+
+    internal bool TryGetRenderedRay(out Ray ray)
+    {
+        ray = renderedRay;
+        return renderedFrame >= Time.frameCount - 1;
+    }
 
     public void Initialize(Camera camera)
     {
+        if (ownerCamera != camera) renderedFrame = -2;
         ownerCamera = camera;
     }
 
@@ -932,6 +946,7 @@ public sealed class LocalPlayerCameraBodyFilter : MonoBehaviour
 
     private void OnDisable()
     {
+        renderedFrame = -2;
         RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
         RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
         RestoreOwnerCameraFilter();
@@ -940,7 +955,11 @@ public sealed class LocalPlayerCameraBodyFilter : MonoBehaviour
     private void OnBeginCameraRendering(ScriptableRenderContext context, Camera renderingCamera)
     {
         if (renderingCamera == ownerCamera)
+        {
+            renderedRay = renderingCamera.ViewportPointToRay(new Vector3(.5f, .5f, 0f));
+            renderedFrame = Time.frameCount;
             ApplyOwnerCameraFilter();
+        }
     }
 
     private void OnEndCameraRendering(ScriptableRenderContext context, Camera renderingCamera)

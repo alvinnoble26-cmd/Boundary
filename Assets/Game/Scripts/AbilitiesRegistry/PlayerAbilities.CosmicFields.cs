@@ -187,7 +187,7 @@ public partial class PlayerAbilities
     {
         float normalized = Mathf.Clamp01(holdSeconds / GravityWellMaxHold);
         float expFactor = (Mathf.Exp(3.25f * normalized) - 1f) / (Mathf.Exp(3.25f) - 1f);
-        return Mathf.Lerp(12f, 36f, expFactor);
+        return Mathf.Lerp(18f, 54f, expFactor);
     }
 
     internal bool TryGetGravityWell(out CosmicFieldState well) => cosmicFields.TryGetValue(GravityWellSlot, out well);
@@ -223,7 +223,7 @@ public partial class PlayerAbilities
             well.velocity = direction.normalized;
             well.second = new CosmicAttachment { point = gravityWellTarget };
             cosmicFields[GravityWellSlot] = well;
-            city?.FireGravityWell(fieldCaster, fieldOpponent, well, gravityWellTarget,
+            city?.FireGravityWell(fieldCaster, well, gravityWellTarget,
                 GravityWellDamage((float)(well.launchTime - well.started)), now);
             return;
         }
@@ -231,10 +231,16 @@ public partial class PlayerAbilities
             gravityWellTarget = fieldOpponent.transform.position + Vector3.up * .5f;
         if (GravityWellPosition(well, now) != center) return;
         BoundaryMatchController.Instance?.PullFreeStarIntoWell(fieldCaster, center, Time.fixedDeltaTime);
-        if (!well.paired && now >= nextWellCapture)
+        if (city && now >= nextWellCapture && (!well.paired || nextWellCapture == well.started))
         {
+            bool firstPulse = nextWellCapture == well.started;
             nextWellCapture = now + .10;
-            city?.CaptureGravityWell(fieldCaster, center, now);
+            city.CaptureGravityWell(fieldCaster, center, now);
+            if (firstPulse)
+            {
+                city.ImplodeStructure(center, well.direction);
+                city.CaptureGravityWell(fieldCaster, center, now);
+            }
         }
     }
 
@@ -273,7 +279,7 @@ public partial class PlayerAbilities
     {
         if (fieldCaster == null) fieldCaster = GetComponent<BoundaryPlayerState>();
         if (fieldMovement == null) fieldMovement = GetComponent<PlayerMovement>();
-        if (fieldOpponent != null && (!fieldOpponent.isSpawned || !fieldOpponent.isActiveAndEnabled))
+        if (fieldOpponent != null && (!fieldOpponent.isSpawned || !fieldOpponent.isActiveAndEnabled || !fieldCaster.IsOpponent(fieldOpponent)))
         { fieldOpponent = null; opponentKit = null; }
         if (fieldOpponent == null && BoundaryPlayerState.TryGetOpponent(fieldCaster, out fieldOpponent))
             opponentKit = fieldOpponent.GetComponent<PlayerAbilities>();
@@ -305,10 +311,14 @@ public partial class PlayerAbilities
         {
             if (field.first.TryResolve(transform, foe, out var a) && field.second.TryResolve(transform, foe, out var b))
             {
-                if (foe != null && CosmicFieldRules.SegmentDistance(foe.position, a, b) <= ColiseumCosmicAbility.MagnetarHitRadius)
-                    HitField(fieldOpponent, 22f, aim * 13f);
+                var targets = BoundaryPlayerState.Fighters;
+                for (int i = 0; i < targets.Count; i++)
+                    if (fieldCaster.IsOpponent(targets[i]) && CosmicFieldRules.SegmentDistance(
+                        targets[i].transform.position, a, b) <= ColiseumCosmicAbility.MagnetarHitRadius)
+                        HitField(targets[i], 22f, aim * 13f);
                 BoundaryMatchController.Instance?.StarImpulse(fieldCaster, a, (b - a).normalized,
                     (b - a).magnitude, ColiseumCosmicAbility.MagnetarStarRadius, 35f);
+                CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Hollow,a,b-a,7f,58f,(b-a).magnitude);
                 CosmicSurge(a, b);
             }
             cosmicFields.Remove(key);
@@ -341,7 +351,11 @@ public partial class PlayerAbilities
     [TargetRpc]
     private void ConfirmCosmicCooldown(PlayerID recipient, int slot, float duration)
     {
-        if (slot >= 0 && slot < 3) cooldownVisuals[slot]?.BeginCooldown(duration);
+        if (slot >= 0 && slot < 3)
+        {
+            BoundaryHUD.ActionHint(this, null);
+            cooldownVisuals[slot]?.BeginCooldown(duration);
+        }
     }
 
     private void AdvanceDomainRecovery()
@@ -484,10 +498,18 @@ public partial class PlayerAbilities
         if (age >= lifetime)
         {
             cosmicFields.Remove(key);
-            if (field.ability == AbilityId.WhiteDwarf && distance <= 18f + storedEnergy[key])
-                HitField(victim, 36f + storedEnergy[key], delta.normalized * 38f + Vector3.up * 8f, field.reversed);
-            if (field.ability == AbilityId.AccretionJet && CityFractureRules.IsInsideJetRadius(delta))
-                HitField(victim, 38f, Vector3.down * 34f);
+            var source = field.reversed ? fieldOpponent : fieldCaster;
+            var targets = BoundaryPlayerState.Fighters;
+            for (int i = 0; source && i < targets.Count; i++)
+            {
+                var target = targets[i];
+                if (!source.IsOpponent(target)) continue;
+                var offset = target.transform.position - center;
+                if (field.ability == AbilityId.WhiteDwarf && offset.magnitude <= 18f + storedEnergy[key])
+                    HitField(target, 36f + storedEnergy[key], offset.normalized * 38f + Vector3.up * 8f, field.reversed);
+                if (field.ability == AbilityId.AccretionJet && CityFractureRules.IsInsideJetRadius(offset))
+                    HitField(target, 38f, Vector3.down * 34f);
+            }
             if (field.ability == AbilityId.AccretionJet || field.ability == AbilityId.WhiteDwarf)
             {
                 var kind=field.ability==AbilityId.AccretionJet ? CityImpactKind.Jet : CityImpactKind.Dwarf;

@@ -55,10 +55,11 @@ internal sealed class CityPlaytestRunner : ICallbacks
     public static void RetestColiseumExpress() => StartRun("coliseum-express",
         new[] { "ColiseumPlayModeTests.SphereExpressBoardsAndDisembarksAtBothStations" }, TestMode.PlayMode);
 
-    [MenuItem("Boundary/Playtest/Retest Coliseum Stairs Transfers and Clearances")]
+    [MenuItem("Boundary/Playtest/Retest Coliseum Skybridge Transfers and Clearances")]
     public static void RetestColiseumConnections() => StartRun("coliseum-connections", new[]
     {
-        "ColiseumPlayModeTests.ClimbBothSkybridgeStairsAndCrossTheHighSpan",
+        "ColiseumPlayModeTests.RideInnerLiftAndCrossToSouthCourt",
+        "ColiseumPlayModeTests.SouthCourtHasBreakableAlloyAndClearSkybridge",
         "ColiseumPlayModeTests.EverySpokeAtriumAndMonolithHasCameraClearance",
         "ColiseumPlayModeTests.SphereExpressBoardsAndDisembarksAtBothStations"
     }, TestMode.PlayMode);

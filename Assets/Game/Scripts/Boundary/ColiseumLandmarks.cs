@@ -18,7 +18,9 @@ public static class ColiseumLandmarks
     public static void Build(ColiseumGeometry geo)
     {
         geo.SetLandmarkLights(Eye, Station);
+        geo.BeginTower();
         CyanTower(geo);
+        geo.EndTower();
         geo.BuildStation(SphereStation);
         if (geo.Visuals) AddRadiance(geo);
         geo.BuildStation(g=>Walkway(g,ReturnWalk));
@@ -61,10 +63,10 @@ public static class ColiseumLandmarks
             Vector3 d = Tower(hull[i].x*widths[j+1], levels[j+1], hull[i].y*depths[j+1]);
             Vector3 outward = ((hull[i].x+hull[next].x)*Right + (hull[i].y+hull[next].y)*Face);
             FaceQuad(g,a,b,c,d,outward, i == 2 || i == 6 ? ColiseumFinish.Slate : ColiseumFinish.Obsidian,true);
-            if (g.Visuals) g.Beam(a,d,0.27f,ColiseumFinish.Edge);
+            if (g.DrawFacade) g.Beam(a,d,0.27f,ColiseumFinish.Edge);
             if (j == levels.Length-2) FaceTri(g,d,c,Tower(0,119f,0),outward,ColiseumFinish.Obsidian,true);
         }
-        if (!g.Visuals) return;
+        if (!g.DrawFacade) return;
 
         TowerUndercroft(g, rotation);
 
@@ -538,8 +540,7 @@ public static class ColiseumLandmarks
         foreach (var path in StationGalleries) Walkway(g, path);
         var connectors = SkybridgeConnectors();
         foreach (var path in connectors) Walkway(g, path, joinsSkybridge: true);
-        if (!g.RendersCity) return;
-
+        // Trusses also classify baked station triangles on a dedicated server.
         WalkwayCladding(g, ReturnWalk);
         foreach (var path in AdditionalApproaches) WalkwayCladding(g, path);
         foreach (var path in StationGalleries) WalkwayCladding(g, path);
@@ -706,7 +707,7 @@ public static class ColiseumLandmarks
                     g.Beam(low, to + trussShoulder, .38f, ColiseumFinish.Edge);
                 }
             }
-            if (Mathf.Abs(line[i].y - line[i - 1].y) > 1f)
+            if (g.RendersCity && Mathf.Abs(line[i].y - line[i - 1].y) > 1f)
             {
                 Trace(a, d);
                 Trace(c, b);
@@ -740,6 +741,7 @@ public static class ColiseumLandmarks
             a = d;
             b = c;
         }
+        if (!g.RendersCity) return;
         Face(b, a, a + drop, b + drop);
         Cladding(triangles, ColiseumFinish.Obsidian);
         Cladding(traces, ColiseumFinish.Cyan);
@@ -780,6 +782,7 @@ public static class ColiseumLandmarks
 
         void Face(Vector3 first, Vector3 second, Vector3 third, Vector3 fourth, List<int> indices = null)
         {
+            if (!g.RendersCity) return;
             int start = vertices.Count;
             vertices.Add(first);
             vertices.Add(second);

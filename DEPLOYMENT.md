@@ -152,3 +152,77 @@ does not grant read access. Find Match uses the same version check before
 ticket creation. These fields enforce compatibility, not binary attestation.
 Coliseum results remain server-authoritative and bypass legacy client result
 writes. Do not migrate legacy lobbies or reuse their endpoints.
+
+## Team play on the isolated v23 route
+
+Keep 1.16/v21 and the existing 1.17/v22 route intact. The new client and server
+must ship together. The candidate uses a distinct protocol `coliseum-teams-1`
+and a separate Edgegap version `v23` for both sizes. It retains the
+working tree's 1.17 client version until release preparation. Never point an
+old queue or room at this build. New server-only Firestore documents under
+`coliseumQueues/coliseum-teams-1` need no client grants. The authenticated
+`teamMatch` function owns room membership, leases, queue selection and starts.
+Only the room owner may start a full private room. Each server allocation has
+two or four slots supplied via the hidden `BOUNDARY_SEATS` environment variable.
+The Edgegap v2 deployment request uses `environment_variables` for the roster
+and mode. A server may reach ready without them and reject every player.
+Verify authenticated joins and replicated movement before opening the queue.
+Every human has a distinct 48-character credential. Public 2v2 can reserve
+trailing slots with the literal `cpu`, which cannot authenticate. The server
+document's `players` contains only human UIDs in seat order. The length of
+`seats` determines match size. Enable this allocator only with a CPU-aware
+v23 build. Existing all-human reservations and client payloads are unchanged.
+PurrNet verifies the credential before
+spawning. Seat order alternates Cyan and Orange. Carriers use individual signed
+seat numbers. Scoring uses the sign alone. Each side shares a first-to-two
+Dyson score. Allies cannot damage each other. A leaver drops the ball, play
+continues and a returning player with the original credential keeps the same
+seat. Clients cannot publish results.
+
+The isolated v23 route requires a matched Rift Rings client and
+server. Its director adds a server-owned ring snapshot and dropped-ring list.
+Never mix earlier development binaries with this candidate. The released
+v21 and v22 protocols, RPCs, saves and routes are unchanged. Team tickets,
+rooms and allocations carry a mode of `dyson` (default) or `rift`. A code
+join inherits the host's mode. Only the allocator sets `BOUNDARY_MODE=rift`
+on dedicated servers. Clients never send pickup, inventory or victory claims.
+
+The queue and private rooms use 15-second membership leases. A public match
+starts when all slots fill. Dyson and Rift Rings match separately at either size.
+In public 2v2, after 90 seconds for the oldest live ticket, the allocator keeps the waiting
+humans and fills open seats with server-controlled CPUs. It never replaces
+departures during play. Public 1v1 keeps its local CPU fallback at two minutes.
+A private room stays open for up to ten minutes. Start requires the
+owner and a full, live roster in the same transaction. A reserved server wins
+a simultaneous cancellation. The pool is limited to four active servers.
+After provisioning, duplicate reservations are blocked for 30 seconds to
+allow connection. Play Again returns to mode selection for a new allocation.
+
+On 2026-12-25 the owner approved the isolated rollout with separate Mac clients
+and a local build record. `entropy/v23` runs the Linux AMD64 image tagged
+`teams-v23-1.17-b29-20261225-065810`. Only `teamMatch`, `provisionTeamMatch`
+and `cleanupTeamMatches` were deployed. The released routes, Firestore rules
+and App Store build were unchanged. Physical-device validation remains a
+release check. When stopping test deployments early, allow the scheduled
+cleanup to release their reservations after the ten-minute allocation window.
+
+Local validation uses Firebase Auth and Firestore emulators on loopback ports
+19099 and 18080 with project `demo-boundary-dyson`. Set `GCLOUD_PROJECT`,
+`FIREBASE_AUTH_EMULATOR_HOST` and `FIRESTORE_EMULATOR_HOST` accordingly and run
+`node --test functions/team-match.test.cjs`. The provider is simulated.
+Run `python3 tools/test-team-loopback.py /path/to/Boundary.app` on a macOS
+development build for server, two-client, four-client, CPU fill, departure and
+reconnect checks. Add `--humans 2 --rendered` to check both the winning and
+losing views of a split-screen 2v2 finish. Credentials are generated for each local run.
+Use `--rift --rendered` for four clients, `--rift --size 2` for a duel and
+`--rift --humans 2` for a mixed team test. With `--rift --rejoin-only`, the
+second Cyan player disconnects carrying seven rings and rejoins in the same
+seat. Check that the inventory is empty and all seven rings are on the deck.
+See [Rift Rings](Docs/RIFT_RINGS.md) for the scoring and manual checks.
+
+Validate both modes, duplicate joins, leaving and concurrent starts on staging
+before publishing a Linux server image, creating the new version, or deploying
+`teamMatch`, `provisionTeamMatch` and `cleanupTeamMatches`. Test four separate
+devices, including a mid-round disconnect and rejoin. Roll back by disabling
+new allocations, draining the new pool and returning to the previous client
+and its unchanged endpoints. No old documents or images need migration.

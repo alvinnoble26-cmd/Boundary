@@ -1,0 +1,662 @@
+import SwiftUI
+import AuthenticationServices
+import CryptoKit
+internal import FirebaseAuth
+import GoogleSignIn
+import DeclaredAgeRange
+import PermissionKit
+
+// Hosted by UnityFramework. Only a completion signal crosses into Unity.
+private typealias Completion = @convention(c) (Int32) -> Void
+@MainActor private var active: AccountSession?
+
+@_cdecl("EntropyAccount")
+@MainActor public func presentAccount(_ controller: UnsafeMutableRawPointer, _ settings: Int32,
+                                    _ completion: @escaping @convention(c) (Int32) -> Void) {
+    guard active == nil else { return }
+    let parent = Unmanaged<UIViewController>.fromOpaque(controller).takeUnretainedValue()
+    let session = AccountSession()
+    active = session
+    session.finish = completion
+    let host = UIHostingController(rootView: AccountView(model: session))
+    session.host = host
+    host.modalPresentationStyle = .fullScreen
+    host.isModalInPresentation = true
+    parent.present(host, animated: false) {
+        session.run {
+            if settings != 0 {
+                session.screen = .manage
+                if !session.guest {
+                    let body = try await session.api("status")
+                    session.name = body["name"] as? String ?? ""
+                }
+            }
+            else { try await session.restore() }
+        }
+    }
+}
+
+@_cdecl("EntropyGoogleURL")
+@MainActor public func handleAccountURL(_ value: UnsafePointer<CChar>) {
+    if let url = URL(string:String(cString:value)) { _ = GIDSignIn.sharedInstance.handle(url) }
+}
+
+private enum Screen: String {
+    case loading = "Connecting", welcome = "Welcome", email = "Log in", register = "Create account"
+    case newEmail = "Sign up with email", returningEmail = "Log in with email"
+    case verify = "Check your inbox", recover = "Reset password", choose = "Choose a username"
+    case manage = "Your account", remove = "Delete account", change = "Change email"
+    case age = "Your age range", blocked = "Account unavailable", consent = "Parent approval"
+    case retry = "Unable to connect"
+}
+private struct Notice: LocalizedError {
+    let errorDescription: String?
+    init(_ text:String) { errorDescription = text }
+}
+
+@MainActor private final class AccountSession: NSObject, ObservableObject,
+    ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    weak var host: UIViewController?
+    var finish: Completion?
+    @Published var screen = Screen.loading
+    @Published var email = ""
+    @Published var password = ""
+    @Published var confirm = ""
+    @Published var name = ""
+    @Published var message = ""
+    @Published var busy = false
+    @Published var agreed = false
+    var user: User? { Auth.auth().currentUser }
+    var guest: Bool { user?.isAnonymous == true }
+    var provider: String { user?.providerData.first?.providerID ?? "" }
+    private var nonce = ""
+    private var appleResult: CheckedContinuation<(AuthCredential,String),Error>?
+    private var approvalTask: Task<Void,Never>?
+    private let update = "Entropy Zero adds optional email, Google and Apple accounts and usernames visible to other players."
+    private let approved = "entropy.accountApproval.v1"
+    private let requested = "entropy.accountRequest.v1"
+
+    func run(_ work: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        message = ""
+        Task {
+            defer { busy = false }
+            do { try await work() }
+            catch {
+                if screen == .loading { screen = .retry }
+                if let note = error as? Notice { message = note.localizedDescription }
+                else if let e = error as? ASAuthorizationError {
+                    message = e.code == .canceled ? "Sign-in canceled." : "Check your Apple Account in Settings and try again."
+                }
+                else if let e = error as? GIDSignInError, e.code == .canceled { message = "Sign-in canceled." }
+                else {
+                    switch AuthErrorCode(rawValue:(error as NSError).code) {
+                    case .credentialAlreadyInUse, .emailAlreadyInUse, .accountExistsWithDifferentCredential:
+                        message = "Use Log in for an existing account. Guest progress won’t merge."
+                    case .weakPassword: message = "Try a longer, stronger password."
+                    case .tooManyRequests: message = "Too many attempts. Try again later."
+                    case .invalidEmail: message = "Check the email address."
+                    case .wrongPassword, .invalidCredential, .userNotFound:
+                        message = "Check your sign-in details or reset your password."
+                    default: message = "Couldn’t finish. Check your connection and try again."
+                    }
+                }
+            }
+        }
+    }
+
+    func go(_ next:Screen) {
+        password = ""; confirm = ""; message = ""; screen = next
+    }
+
+    func close(_ code:Int32) {
+        currentHandle = guest ? "" : name
+        approvalTask?.cancel()
+        host?.dismiss(animated:false) { [self] in active = nil; finish?(code) }
+    }
+
+    func restore() async throws {
+        go(.loading)
+        if UserDefaults.standard.bool(forKey:"entropy.ageRestricted.v1") { go(.blocked); return }
+        if #available(iOS 26.2, *) {
+            let service = AgeRangeService.shared
+            if try await service.isEligibleForAgeFeatures {
+                guard let host else { throw Notice("Try again.") }
+                let response = try await service.requestAgeRange(ageGates:13,16,18,in:host)
+                guard case .sharing(let range) = response, let lower = range.lowerBound, lower >= 13
+                else { go(.blocked); return }
+                let defaults = UserDefaults.standard
+                var parental = false
+                if #available(iOS 26.4, *) {
+                    let features = try await service.requiredRegulatoryFeatures
+                    parental = features.contains(.significantAppChangeRequiresParentalConsent)
+                    if features.contains(.significantAppChangeRequiresAdultNotification),
+                       !defaults.bool(forKey:"entropy.accountNotice.v1") {
+                        guard let scene = host.view.window?.windowScene else { throw Notice("Retry the age check.") }
+                        try await service.showSignificantUpdateAcknowledgment(in:scene,updateDescription:update)
+                        defaults.set(true, forKey:"entropy.accountNotice.v1")
+                    }
+                } else { parental = range.activeParentalControls.contains(.significantAppChangeApprovalRequired) }
+                if parental && !defaults.bool(forKey:approved) {
+                    go(.consent)
+                    approvalTask?.cancel()
+                    approvalTask = Task { [weak self] in
+                        for await reply in AskCenter.shared.responses(for:SignificantAppUpdateTopic.self) {
+                            guard let self, reply.question.id.uuidString == defaults.string(forKey:self.requested) else { continue }
+                            defaults.removeObject(forKey:self.requested)
+                            if case .approval = reply.choice.answer {
+                                defaults.set(true,forKey:self.approved)
+                                defaults.set(true,forKey:"entropy.eligible.v1")
+                                if !self.busy { self.run { try await self.restore() } }
+                            } else { self.message = "Approval was declined." }
+                            break
+                        }
+                    }
+                    return
+                }
+                UserDefaults.standard.set(true,forKey:"entropy.eligible.v1")
+                try await resumeAccount()
+                return
+            }
+        }
+        if UserDefaults.standard.bool(forKey:"entropy.eligible.v1") { try await resumeAccount() }
+        else { go(.welcome) }
+    }
+
+    func ask() async throws {
+        if #available(iOS 26.2, *), let host {
+            let question = PermissionQuestion(significantAppUpdateTopic:SignificantAppUpdateTopic(description:update))
+            UserDefaults.standard.set(question.id.uuidString,forKey:requested)
+            try await AskCenter.shared.ask(question,in:host)
+            if UserDefaults.standard.bool(forKey:approved) { try await restore() }
+            else if UserDefaults.standard.string(forKey:requested) != nil {
+                message = "Request sent. Waiting for approval."
+            }
+        }
+    }
+
+    func resumeAccount() async throws {
+        guard let user, !user.isAnonymous else { go(.welcome); return }
+        do { try await user.reload() }
+        catch {
+            if [.userNotFound,.userDisabled,.userTokenExpired,.invalidUserToken].contains(AuthErrorCode(rawValue:(error as NSError).code)) {
+                try await signOut(); return
+            }
+            throw error
+        }
+        if provider == "password" && !user.isEmailVerified { go(.verify); return }
+        let result = try await api("status")
+        name = result["name"] as? String ?? ""
+        if name.isEmpty { go(.choose) } else { close(1) }
+    }
+
+    var pending: Screen = .welcome
+    func begin(_ next:Screen) {
+        pending = next
+        if UserDefaults.standard.bool(forKey:"entropy.eligible.v1") { go(next) }
+        else { go(.age) }
+    }
+    func eligible(_ allowed:Bool) {
+        guard allowed else {
+            UserDefaults.standard.set(true,forKey:"entropy.ageRestricted.v1")
+            go(.blocked); return
+        }
+        UserDefaults.standard.set(true,forKey:"entropy.eligible.v1")
+        go(pending)
+    }
+    func playGuest() async throws {
+        if user == nil { _ = try await Auth.auth().signInAnonymously() }
+        guard guest else { throw Notice("Sign out first.") }
+        close(1)
+    }
+    func signOut() async throws {
+        try Auth.auth().signOut()
+        GIDSignIn.sharedInstance.signOut()
+        email = ""; name = ""; agreed = false
+        currentHandle = ""
+        approvalTask?.cancel()
+        for key in [approved, requested, "entropy.eligible.v1", "entropy.accountNotice.v1"] {
+            UserDefaults.standard.removeObject(forKey:key)
+        }
+        try await restore()
+    }
+
+    func api(_ action:String, extra:[String:Any] = [:]) async throws -> [String:Any] {
+        guard let user else { throw Notice("Please log in again.") }
+        let route = action == "delete" ? "deletePlayerAccount" : "playerAccount"
+        var request = URLRequest(url:URL(string:"https://us-central1-entropy-7c113.cloudfunctions.net/" + route)!)
+        request.timeoutInterval = 45
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + (try await user.getIDToken(forcingRefresh:true)), forHTTPHeaderField:"Authorization")
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        var payload = extra
+        payload["action"] = action
+        if action == "claim" { payload["name"] = name; payload["terms"] = "accounts-v1" }
+        request.httpBody = try JSONSerialization.data(withJSONObject:payload)
+        let (data,response) = try await URLSession.shared.data(for:request)
+        let body = try JSONSerialization.jsonObject(with:data) as? [String:Any] ?? [:]
+        switch body["error"] as? String {
+        case "taken": throw Notice("That username is taken. Choose another.")
+        case "invalidName": throw Notice("Use 3–16 letters, numbers or underscores. Start with a letter and keep it appropriate.")
+        case "deleting": go(.remove); throw Notice("Your deletion was interrupted. Please retry.")
+        default: break
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200, body["error"] == nil
+        else { throw Notice("Couldn’t confirm the account. Please retry.") }
+        return body
+    }
+
+    func claim() async throws {
+        guard agreed else { throw Notice("Review and accept the terms first.") }
+        let result = try await api("claim")
+        guard let saved = result["name"] as? String, !saved.isEmpty else { throw Notice("Retry saving your name.") }
+        name = saved
+        close(1)
+    }
+
+    func authenticate(_ method:String, creating:Bool) async throws {
+        guard !creating || agreed else { throw Notice("Review and accept the terms first.") }
+        let credential:AuthCredential
+        switch method {
+        case "password":
+            email = email.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !email.isEmpty && !password.isEmpty else { throw Notice("Enter your email and password.") }
+            if creating {
+                guard password.count >= 12 else { throw Notice("Use at least 12 characters.") }
+                guard confirm == password else { throw Notice("Passwords don’t match.") }
+            }
+            credential = EmailAuthProvider.credential(withEmail:email,password:password)
+        case "apple.com": credential = try await apple().0
+        default: credential = try await google()
+        }
+        if creating, let user, user.isAnonymous {
+            _ = try await user.link(with:credential)
+        } else if creating && method == "password" {
+            _ = try await Auth.auth().createUser(withEmail:email,password:password)
+        } else {
+            _ = try await Auth.auth().signIn(with:credential)
+        }
+        go(.loading)
+        if creating && method == "password" {
+            go(.verify)
+            try await user?.sendEmailVerification()
+        } else { try await resumeAccount() }
+    }
+
+    func google() async throws -> AuthCredential {
+        guard let host, Bundle.main.object(forInfoDictionaryKey:"GIDClientID") as? String != nil
+        else { throw Notice("Google sign-in isn’t configured for this build.") }
+        let result = try await GIDSignIn.sharedInstance.signIn(withPresenting:host)
+        guard let token = result.user.idToken?.tokenString else { throw Notice("Please retry Google sign-in.") }
+        return GoogleAuthProvider.credential(withIDToken:token,accessToken:result.user.accessToken.tokenString)
+    }
+
+    func apple() async throws -> (AuthCredential,String) {
+        nonce = UUID().uuidString + UUID().uuidString
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        request.requestedScopes = [.email]
+        request.nonce = SHA256.hash(data:Data(nonce.utf8)).map { String(format:"%02x",$0) }.joined()
+        let controller = ASAuthorizationController(authorizationRequests:[request])
+        controller.delegate = self
+        controller.presentationContextProvider = self
+        return try await withCheckedThrowingContinuation { appleResult = $0; controller.performRequests() }
+    }
+    func presentationAnchor(for controller:ASAuthorizationController) -> ASPresentationAnchor {
+        host!.view.window!
+    }
+    func authorizationController(controller:ASAuthorizationController,didCompleteWithError error:Error) {
+        appleResult?.resume(throwing:error); appleResult = nil
+    }
+    func authorizationController(controller:ASAuthorizationController,didCompleteWithAuthorization authorization:ASAuthorization) {
+        defer { appleResult = nil; nonce = "" }
+        guard let id = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let token = id.identityToken, let code = id.authorizationCode else {
+            appleResult?.resume(throwing:Notice("Please retry Apple sign-in.")); return
+        }
+        appleResult?.resume(returning:(OAuthProvider.appleCredential(withIDToken:String(decoding:token,as:UTF8.self),
+            rawNonce:nonce,fullName:nil),String(decoding:code,as:UTF8.self)))
+    }
+
+    func reauthenticate(deleting:Bool) async throws {
+        guard let user else { throw Notice("Sign in again.") }
+        if !user.isAnonymous {
+            switch provider {
+            case "apple.com":
+                let (credential, code) = try await apple()
+                _ = try await user.reauthenticate(with:credential)
+                if deleting { try await Auth.auth().revokeToken(withAuthorizationCode:code) }
+            case "google.com":
+                _ = try await user.reauthenticate(with:google())
+                if deleting { try await GIDSignIn.sharedInstance.disconnect() }
+            default:
+                _ = try await user.reauthenticate(with:EmailAuthProvider.credential(withEmail:user.email ?? "",password:password))
+            }
+        }
+        if deleting {
+            guard try await api("delete")["deleted"] as? Bool == true else { throw Notice("Please retry deletion.") }
+            try await signOut()
+            message = "Account deleted. Apple purchase history stays with Apple."
+        } else {
+            try await user.sendEmailVerification(beforeUpdatingEmail:email)
+            go(.manage); message = "Check your new inbox to confirm the change."
+        }
+    }
+}
+
+private struct IdentityButton: UIViewRepresentable {
+    let apple: Bool
+    let action: () -> Void
+    func makeUIView(context:Context) -> UIControl {
+        let button: UIControl
+        if apple { button = ASAuthorizationAppleIDButton(type:.continue,style:.white) }
+        else {
+            let google = GIDSignInButton()
+            google.style = .wide
+            button = google
+        }
+        button.addAction(UIAction { _ in action() }, for:.touchUpInside)
+        return button
+    }
+    func updateUIView(_ view:UIControl,context:Context) {}
+}
+
+private struct AccountView: View {
+    @ObservedObject var model: AccountSession
+    private let ice = Color(red:0.41,green:0.94,blue:1)
+    private let ink = Color(red:0.025,green:0.036,blue:0.092)
+    @State private var loginWarning = false
+    var body:some View {
+        GeometryReader { geo in
+            ZStack {
+                LinearGradient(colors:[ink,Color(red:0.11,green:0.045,blue:0.23),ink],
+                    startPoint:.bottomLeading,endPoint:.topTrailing).ignoresSafeArea()
+                Canvas { context,size in
+                    for i in 1...135 {
+                        let dot = CGRect(x:CGFloat(i*7919%997)/997*size.width,
+                            y:CGFloat(i*3571%991)/991*size.height,width:i%7==0 ? 2:1,height:i%7==0 ? 2:1)
+                        context.fill(Path(ellipseIn:dot),with:.color(.white.opacity(0.42)))
+                    }
+                }.ignoresSafeArea()
+                HStack(spacing:0) {
+                    if geo.size.width > 610 {
+                        VStack(spacing:10) {
+                            ZStack {
+                                Circle().stroke(.purple.opacity(0.5),lineWidth:18).blur(radius:16)
+                                Circle().fill(ink).overlay(Circle().stroke(ice,lineWidth:2))
+                                    .shadow(color:ice,radius:9)
+                                Ellipse().stroke(.white.opacity(0.9),lineWidth:2).frame(height:26)
+                                    .scaleEffect(x:1.42,y:1).rotationEffect(.degrees(-23))
+                            }.frame(width:min(geo.size.height*0.34,168),height:min(geo.size.height*0.34,168))
+                            Text("ENTROPY").font(.system(size:27,weight:.black,design:.rounded)).tracking(3)
+                            Text("ZERO").font(.headline).tracking(9).foregroundColor(ice)
+                        }.frame(maxWidth:.infinity).accessibilityElement(children:.combine)
+                    }
+                    ScrollView {
+                        VStack(spacing:12) {
+                            if geo.size.width <= 610 { Text("ENTROPY ZERO").tracking(4).font(.caption.bold()).foregroundColor(ice) }
+                            Text(model.screen.rawValue).font(.system(.title2,design:.rounded).bold())
+                            if model.busy { ProgressView().tint(ice) }
+                            if !model.message.isEmpty {
+                                Text(model.message).foregroundColor(.yellow).font(.callout)
+                            }
+                            content
+                            HStack(spacing:22) {
+                                Link("Privacy",destination:URL(string:"https://entropy-7c113.web.app/privacy")!)
+                                Link("Terms",destination:URL(string:"https://entropy-7c113.web.app/terms")!)
+                                Link("Help",destination:URL(string:"https://entropy-7c113.web.app/support")!)
+                            }.font(.footnote).frame(minHeight:38)
+                        }.padding(20).frame(maxWidth:440)
+                            .background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:26))
+                            .overlay(RoundedRectangle(cornerRadius:26).stroke(.white.opacity(0.16)))
+                            .padding(.vertical,12).padding(.horizontal,8)
+                            .frame(maxWidth:.infinity,minHeight:geo.size.height)
+                    }.id(model.screen).frame(maxWidth:geo.size.width > 610 ? min(geo.size.width*0.57,500) : .infinity)
+                }.padding(.horizontal,8)
+            }
+        }.preferredColorScheme(.dark).foregroundColor(.white).tint(ice)
+            .multilineTextAlignment(.center).disabled(model.busy)
+            .alert("Leave this guest profile?",isPresented:$loginWarning) {
+                Button("Log in",role:.destructive) { model.begin(.email) }
+                Button("Cancel",role:.cancel) {}
+            } message: { Text("Logging into another account replaces this guest session. To keep this progress, choose Create account instead.") }
+    }
+
+    func primary(_ title:String, danger:Bool = false, _ action:@escaping ()->Void) -> some View {
+        Button(action:action) {
+            Text(title).font(.headline).frame(maxWidth:.infinity,minHeight:48)
+                .background(danger ? Color.red : ice,in:RoundedRectangle(cornerRadius:13))
+                .foregroundColor(danger ? Color.white : ink)
+        }
+    }
+    func link(_ title:String,_ action:@escaping ()->Void) -> some View {
+        Button(action:action) { Text(title).font(.subheadline.bold()).foregroundColor(ice).frame(minHeight:38) }
+    }
+    var agreement:some View {
+        Toggle("I agree to the Terms and acknowledge the Privacy Policy.",isOn:$model.agreed)
+            .font(.footnote).multilineTextAlignment(.leading)
+    }
+    var email:some View {
+        TextField("Email address",text:$model.email).keyboardType(.emailAddress)
+            .textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .padding(13).background(ink,in:RoundedRectangle(cornerRadius:12))
+    }
+    var password:some View {
+        SecureField("Password",text:$model.password)
+            .textContentType(model.screen == .newEmail ? .newPassword:.password)
+            .padding(13).background(ink,in:RoundedRectangle(cornerRadius:12))
+    }
+    @ViewBuilder var content:some View {
+        switch model.screen {
+        case .loading: EmptyView()
+        case .welcome:
+            Text("Keep your progress across devices.").font(.subheadline).foregroundColor(.white.opacity(0.82))
+            primary("Create account") { model.begin(.register) }
+            link("Log in") { if model.guest { loginWarning = true } else { model.begin(.email) } }
+            Divider()
+            link("Continue as guest") {
+                if UserDefaults.standard.bool(forKey:"entropy.eligible.v1") {
+                    model.run { try await model.playGuest() }
+                } else { model.begin(.loading) }
+            }
+            if model.guest { link("Manage guest data") { model.begin(.manage) } }
+        case .age:
+            Text("Choose your age range. We only save eligibility on this device.").font(.callout)
+            ForEach(["Under 13","13–15","16–17","18+"],id:\.self) { range in
+                link(range) {
+                    model.eligible(range != "Under 13")
+                    if model.screen == .loading { model.run { try await model.playGuest() } }
+                }
+            }
+        case .blocked:
+            Text("Age eligibility couldn’t be confirmed. Contact support for help or to request deletion.")
+        case .consent:
+            Text("A parent or guardian must approve this account update.")
+            primary("Request approval") { model.run { try await model.ask() } }
+        case .retry:
+            primary("Retry") { model.run { try await model.restore() } }
+            if model.user != nil && !model.guest { link("Sign out") { model.run { try await model.signOut() } } }
+        case .email, .register:
+            providers
+        case .returningEmail, .newEmail:
+            credentials
+        case .recover:
+            email
+            primary("Send reset link") { model.run {
+                try await Auth.auth().sendPasswordReset(withEmail:model.email)
+                model.go(.returningEmail); model.message = "If the account exists, check your inbox."
+            } }
+            link("Back") { model.go(.email) }
+        case .verify:
+            Text("Open the link sent to " + (model.user?.email ?? "your email") + ", then return here.")
+            primary("I verified my email") { model.run {
+                try await model.resumeAccount()
+                if model.screen == .verify { model.message = "Verification hasn’t reached us yet." }
+            } }
+            link("Resend verification") { model.run {
+                try await model.user?.sendEmailVerification(); model.message = "Verification sent."
+            } }
+            exitOptions
+        case .choose:
+            Text("Other players can see this name. Avoid real names and contact information.").font(.callout)
+            TextField("Username",text:$model.name).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(13).background(ink,in:RoundedRectangle(cornerRadius:12))
+            Text("3–16 letters, digits or underscores. Start with a letter.").font(.footnote)
+            agreement
+            primary("Save and play") { model.run { try await model.claim() } }
+            exitOptions
+        case .manage, .remove, .change:
+            management
+        }
+    }
+    @ViewBuilder var providers:some View {
+        let create = model.screen == .register
+        if create { agreement }
+        else { Text("First time with Google or Apple? Continuing creates a profile. Review the terms and privacy policy below.").font(.footnote) }
+        ForEach(["apple.com","google.com"],id:\.self) { method in
+            IdentityButton(apple:method == "apple.com") {
+                model.run { try await model.authenticate(method,creating:create) }
+            }.frame(height:48).id(method + model.screen.rawValue)
+        }
+        primary("Continue with email") {
+            model.go(create ? .newEmail : .returningEmail)
+        }
+        link("Back") { model.go(.welcome) }
+    }
+    @ViewBuilder var credentials:some View {
+        let create = model.screen == .newEmail
+        email
+        password
+        if create {
+            SecureField("Confirm password",text:$model.confirm).textContentType(.newPassword)
+                .padding(13).background(ink,in:RoundedRectangle(cornerRadius:12))
+            Text("Use at least 12 characters.").font(.footnote)
+            if !model.agreed { agreement }
+        }
+        primary(create ? "Create with email" : "Log in with email") {
+            model.run { try await model.authenticate("password",creating:create) }
+        }
+        if !create { link("Forgot password?") { model.go(.recover) } }
+        link("Back") { model.go(create ? .register : .email) }
+    }
+    @ViewBuilder var exitOptions:some View {
+        if !model.guest { link("Sign out") { model.run { try await model.signOut() } } }
+        link("Delete account") { model.go(.remove) }
+    }
+    @ViewBuilder var management:some View {
+        if model.screen == .manage {
+            if !model.name.isEmpty { Text("@" + model.name).font(.title3.bold()).foregroundColor(ice) }
+            Text(model.guest ? "Guest profile" : model.user?.email ?? "Linked account")
+            if model.guest { primary("Save guest progress") { model.begin(.register) } }
+            if model.provider == "password" {
+                link("Change email") { model.go(.change) }
+                link("Reset password") { model.run {
+                    try await Auth.auth().sendPasswordReset(withEmail:model.user?.email ?? "")
+                    model.message = "Check your email for a reset link."
+                } }
+            }
+            exitOptions
+            primary("Back to game") { model.run {
+                if model.guest { model.close(1) } else { try await model.resumeAccount() }
+            } }
+        } else {
+            let deleting = model.screen == .remove
+            if deleting {
+                Text("Permanently delete this account, username and progress? Apple purchases can be restored. Limited transaction and backup records may remain.").font(.callout)
+            } else { email }
+            if model.provider == "password" { password }
+            primary(deleting ? "Permanently delete" : "Verify new email",danger:deleting) {
+                model.run { try await model.reauthenticate(deleting:deleting) }
+            }
+            link("Cancel") { model.go(.manage) }
+        }
+    }
+}
+
+// One authenticated roster read per scene. A seat is sent only to our backend.
+@MainActor private var currentHandle = ""
+@MainActor private var rosterButton: UIButton?
+// Overlap the name lookup with network connection so a fast round can show
+// both names immediately. A canceled connection cannot populate a later one.
+@MainActor private var pendingRoster: (lobby:String,seat:String,uid:String,read:Task<[[String:Any]]?,Never>)?
+
+@_cdecl("EntropyPrepareRoster")
+@MainActor public func prepareRoster(_ lobbyValue:UnsafePointer<CChar>,_ seatValue:UnsafePointer<CChar>) {
+    pendingRoster?.read.cancel()
+    pendingRoster = nil
+    let lobby = String(cString:lobbyValue), seat = String(cString:seatValue)
+    guard !seat.isEmpty || !lobby.isEmpty, let uid = Auth.auth().currentUser?.uid else { return }
+    pendingRoster = (lobby,seat,uid,Task { @MainActor in
+        let result = try? await AccountSession().api("players",extra:["seat":seat,"lobby":lobby])
+        return result?["names"] as? [[String:Any]]
+    })
+}
+
+@_cdecl("EntropyRoster")
+@MainActor public func showRoster(_ parent:UnsafeMutableRawPointer,_ lobbyValue:UnsafePointer<CChar>,
+                                 _ seatValue:UnsafePointer<CChar>,
+                                 _ publish:@escaping @convention(c) (Int32,UnsafePointer<CChar>) -> Void) {
+    currentHandle.withCString { publish(-1,$0) }
+    rosterButton?.removeFromSuperview()
+    rosterButton = nil
+    let lobby = String(cString:lobbyValue), seat = String(cString:seatValue)
+    let pending = pendingRoster
+    pendingRoster = nil
+    guard !seat.isEmpty || !lobby.isEmpty else { pending?.read.cancel(); return }
+    let host = Unmanaged<UIViewController>.fromOpaque(parent).takeUnretainedValue()
+    let button = UIButton(type:.system)
+    rosterButton = button
+    let context:[String:Any] = ["lobby":lobby, "seat":seat]
+    Task {
+        var list: [[String:Any]]?
+        if let pending, pending.lobby == lobby, pending.seat == seat, pending.uid == Auth.auth().currentUser?.uid {
+            list = await pending.read.value
+        }
+        if list == nil && rosterButton === button {
+            let response = try? await AccountSession().api("players", extra:context)
+            list = response?["names"] as? [[String:Any]]
+        }
+        guard let names = list, rosterButton === button else { return }
+        var remaining = names
+        @MainActor func refresh() {
+            guard rosterButton === button else { return }
+            for index in 0..<4 {
+                let name = remaining.first { ($0["index"] as? Int) == index }?["name"] as? String ?? ""
+                name.withCString { publish(Int32(index),$0) }
+            }
+            let display = remaining.compactMap { $0["name"] as? String }
+            if display.isEmpty { button.removeFromSuperview(); return }
+            button.configuration = .tinted()
+            button.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+            button.layer.cornerRadius = 12
+            button.tintColor = .white
+            button.setImage(UIImage(systemName:"flag"), for:.normal)
+            button.accessibilityLabel = "Report player"
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.accessibilityHint = "Report and block a player name"
+            button.showsMenuAsPrimaryAction = true
+            button.menu = UIMenu(title:"Player names",children:remaining.compactMap { entry -> UIAction? in
+                guard let name = entry["name"] as? String, let index = entry["index"] as? Int else { return nil }
+                return UIAction(title:"Report and block " + name,attributes:.destructive) { _ in
+                    Task {
+                        var request = context
+                        request["index"] = index; request["name"] = name
+                        if let result = try? await AccountSession().api("report",extra:request), result["reported"] as? Bool == true {
+                            remaining.removeAll { $0["name"] as? String == name }
+                            refresh()
+                        } else { button.setImage(UIImage(systemName:"exclamationmark.triangle"),for:.normal) }
+                    }
+                }
+            })
+        }
+        guard !names.isEmpty else { return }
+        host.view.addSubview(button)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        let safe = host.view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([button.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-8),
+            button.topAnchor.constraint(equalTo:safe.topAnchor,constant:4),
+            button.widthAnchor.constraint(equalToConstant:44),
+            button.heightAnchor.constraint(equalToConstant:40)])
+        refresh()
+    }
+}

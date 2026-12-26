@@ -73,6 +73,7 @@ public partial class PlayerAbilities
         fieldMovement.rb.position = position;
         fieldMovement.rb.angularVelocity = Vector3.zero;
         teleport.RestoreCityPortalMomentum(entryVelocity);
+        CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Attract,position,Vector3.up,7f,36f);
         EndEcho(true, now);
         return true;
     }

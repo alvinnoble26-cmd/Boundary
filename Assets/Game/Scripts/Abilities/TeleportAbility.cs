@@ -47,9 +47,17 @@ public class TeleportAbility : MonoBehaviour, IAbility
     private GameObject teleportMagicCircleInstance;
     private LineRenderer[] windupRibbons;
     private Material teleportFlashMaterial;
+    private static readonly int MoltDissolve = Shader.PropertyToID("_MoltDissolve");
+    private MeshRenderer[] moltParts;
+    private MaterialPropertyBlock moltBlock;
+    private float reformAt = -1f;
+    private bool ShowsMoths => !Application.isBatchMode && playerAbilities &&
+        playerAbilities.EquippedSkinId == "solmolt";
 
     private static readonly Color TeleportCyan = new Color(0.05f, 0.9f, 1f, 0.92f);
     private static readonly Color TeleportMagenta = new Color(1f, 0.08f, 0.72f, 0.88f);
+    private static readonly Color EclipseGold = new Color(1f, .55f, .07f, .9f);
+    private static readonly Color EclipseJade = new Color(.04f, .88f, .61f, .9f);
     private const float AfterimageLifetime = 0.55f;
 
     public const float WindupDuration = 0.25f;
@@ -195,6 +203,17 @@ public class TeleportAbility : MonoBehaviour, IAbility
         windupBaseRotation = tiltVisual != null ? tiltVisual.localRotation : Quaternion.identity;
         windupPresentationActive = true;
         windupStartedAt = Time.time;
+        if (ShowsMoths)
+        {
+            EndMolt();
+            var body = tiltVisual ? tiltVisual.Find("EquippedSkin") : null;
+            if (body)
+            {
+                moltParts = body.GetComponentsInChildren<MeshRenderer>(true);
+                moltBlock ??= new MaterialPropertyBlock();
+            }
+            SkinCombatEffects.Moths(start + Vector3.up * PlayerMovement.ScaleDistance(.42f), false);
+        }
 
         if (!BoundarySkyline.Enabled && playerMovement != null && playerMovement.HasSimulationAuthority)
         {
@@ -208,8 +227,11 @@ public class TeleportAbility : MonoBehaviour, IAbility
             cameraController?.ShowTeleportArm();
         }
         SfxManager.PlayTeleportWindup(start);
-        windupStartVFX = SpawnVFX(teleportStartVFX, start, dir);
-        SpawnTeleportMagicCircle(start);
+        if (!ShowsMoths)
+        {
+            windupStartVFX = SpawnVFX(teleportStartVFX, start, dir);
+            SpawnTeleportMagicCircle(start);
+        }
         BeginFlashPresentation(start);
     }
 
@@ -265,10 +287,19 @@ public class TeleportAbility : MonoBehaviour, IAbility
             rb.angularVelocity = Vector3.zero;
         }
 
-        SpawnStartAfterimage();
-        ClearWindupPresentation();
-        SpawnVFX(teleportEndVFX, destination, dir);
-        SpawnDestinationBurst(destination);
+        bool moths = ShowsMoths;
+        if (!moths) SpawnStartAfterimage();
+        ClearWindupPresentation(moths);
+        if (moths)
+        {
+            SkinCombatEffects.Moths(destination + Vector3.up * PlayerMovement.ScaleDistance(.42f), true);
+            if (moltParts != null) reformAt = Time.time;
+        }
+        else
+        {
+            SpawnVFX(teleportEndVFX, destination, dir);
+            SpawnDestinationBurst(destination);
+        }
         var bank = ColiseumMap.Selected ? ColiseumAudio.Bank : null;
         if (bank && bank.wormholeArrival)
             ColiseumAudio.Play(bank.wormholeArrival, destination, 1f, null);
@@ -289,14 +320,17 @@ public class TeleportAbility : MonoBehaviour, IAbility
 
         Vector3 center = destination + Vector3.up * PlayerMovement.ScaleDistance(0.8f);
         Vector3 startCenter = start + Vector3.up * PlayerMovement.ScaleDistance(0.8f);
+        bool moths = ShowsMoths;
         ImpactJuice.Streak(startCenter, center, new Color(2.2f, 2.8f, 3f, 1f),
-            new Color(0.05f, 1.6f, 2.2f, 0.55f), 0.16f, 0.42f);
+            moths ? EclipseJade : new Color(0.05f, 1.6f, 2.2f, 0.55f), 0.16f, 0.42f);
         ImpactJuice.Streak(startCenter + Vector3.up * 0.25f, center + Vector3.up * 0.25f,
-            new Color(2.6f, 0.4f, 1.9f, 0.9f), new Color(1.6f, 0.1f, 1.2f, 0.4f), 0.07f, 0.3f);
-        ImpactJuice.Burst(center, new Color(0.1f, 1.9f, 2.6f, 1f), 3.2f, 0.36f, 28f);
+            moths ? EclipseGold * 2f : new Color(2.6f, 0.4f, 1.9f, 0.9f),
+            moths ? EclipseGold : new Color(1.6f, 0.1f, 1.2f, 0.4f), 0.07f, 0.3f);
+        ImpactJuice.Burst(center, moths ? EclipseJade : new Color(0.1f, 1.9f, 2.6f, 1f), 3.2f, 0.36f, 28f);
         ImpactJuice.GroundBurst(destination + Vector3.up * 0.05f, Vector3.up,
-            new Color(2.2f, 0.25f, 1.7f, 1f), 3.8f, 0.42f, 0f);
-        ImpactJuice.Sparks(center, Vector3.up, TeleportCyan * 2.6f, TeleportMagenta * 2.4f, 60, 18f, 179f,
+            moths ? EclipseGold : new Color(2.2f, 0.25f, 1.7f, 1f), 3.8f, 0.42f, 0f);
+        ImpactJuice.Sparks(center, Vector3.up, (moths ? EclipseJade : TeleportCyan) * 2.6f,
+            (moths ? EclipseGold : TeleportMagenta) * 2.4f, moths ? 20 : 60, 18f, 179f,
             0.09f, 0.45f);
         AbilitySfx.PlayWorldAccent(AbilityId.Teleport, true, destination, 0.65f, 0.8f);
 
@@ -326,17 +360,44 @@ public class TeleportAbility : MonoBehaviour, IAbility
 
     private void Update()
     {
+        if (reformAt >= 0f)
+        {
+            float t = (Time.time - reformAt) / .18f;
+            if (t >= 1f) EndMolt();
+            else SetMolt(Mathf.SmoothStep(.88f, 0f, t));
+        }
         if (!windupPresentationActive)
             return;
 
         float progress = Mathf.Clamp01((Time.time - windupStartedAt) / WindupDuration);
+        if (moltParts != null) SetMolt(Mathf.SmoothStep(0f, .88f, progress));
         if (tiltVisual != null)
             tiltVisual.localRotation = windupBaseRotation * Quaternion.Euler(0f, 360f * progress, 0f);
         UpdateFlashPresentation(progress);
     }
 
-    private void ClearWindupPresentation()
+    private void SetMolt(float amount)
     {
+        foreach (var part in moltParts)
+        {
+            if (!part) continue;
+            // Preserve the current match stage and every other body override.
+            part.GetPropertyBlock(moltBlock);
+            moltBlock.SetFloat(MoltDissolve, amount);
+            part.SetPropertyBlock(moltBlock);
+        }
+    }
+
+    private void EndMolt()
+    {
+        if (moltParts != null) SetMolt(0f);
+        moltParts = null;
+        reformAt = -1f;
+    }
+
+    private void ClearWindupPresentation(bool reform = false)
+    {
+        if (!reform) EndMolt();
         if (windupStartVFX != null)
             Destroy(windupStartVFX.gameObject);
         windupStartVFX = null;
@@ -460,6 +521,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
         line.numCornerVertices = 3;
         line.numCapVertices = 3;
         line.material = teleportFlashMaterial;
+        if (ShowsMoths) color = color == TeleportCyan ? EclipseJade : EclipseGold;
         line.startColor = color;
         line.endColor = new Color(color.r, color.g, color.b, 0f);
         return line;

@@ -36,6 +36,14 @@ public class GameManager : MonoBehaviour
 
     public MatchResult lastMatchResult { get; private set; } = MatchResult.None;
     public string lastEndReason { get; private set; } = "";
+    internal enum MatchEntry { Legacy, Public, Host, Guest }
+    internal MatchEntry Entry { get; private set; }
+    internal string LastHighlight { get; private set; } = "";
+    private string allocationOwner;
+    internal bool ResultOwnerChanged => Entry != MatchEntry.Legacy && allocationOwner != AscentClient.Uid;
+    internal event Action<MatchEntry, bool, int> RepeatOnline;
+    internal event Action PracticeStartFailed;
+
     public string RematchStatus { get; private set; } = "";
     public event Action<string> RematchStatusChanged;
 
@@ -111,7 +119,40 @@ public class GameManager : MonoBehaviour
     public bool IsPlayground => isPracticeMode && !IsCpuPractice;
     public bool LastMatchWasCpu { get; private set; }
     public bool LastMatchWasPlayground { get; private set; }
-    public int RequiredPlayerObjects => 2;
+    private int onlineCapacity = 2;
+    public int RequiredPlayerObjects => isPracticeMode ? onlineCapacity :
+        ColiseumAdmission.Capacity > 0 ? ColiseumAdmission.Capacity : onlineCapacity;
+    internal bool TeamMatch => RequiredPlayerObjects == 4;
+    internal bool TeamPractice => IsCpuPractice && TeamMatch;
+
+    internal bool RiftMatch { get; private set; } =
+        ColiseumAdmission.Capacity > 0 && System.Environment.GetEnvironmentVariable("BOUNDARY_MODE") == "rift";
+
+    internal void JoinAllocation(int size, string credential, string address, int port, bool queued, bool rift = false, bool hosting = false)
+    {
+        RiftMatch = rift;
+        onlineCapacity = size;
+        ColiseumAdmission.Credential = credential;
+        SetLobbyInfo("", "");
+        RememberAllocation(queued, hosting);
+        ConnectClientToServer(address, port, queued);
+    }
+
+    private void RememberAllocation(bool queued, bool hosting)
+    {
+        // A fresh online seat must never inherit the previous practice replay route.
+        LastMatchWasCpu = false;
+        LastMatchWasPlayground = false;
+        Entry = queued ? MatchEntry.Public : hosting ? MatchEntry.Host : MatchEntry.Guest;
+        allocationOwner = AscentClient.Uid;
+    }
+
+    private void ClearMatchContext()
+    {
+        Entry = MatchEntry.Legacy;
+        allocationOwner = null;
+        LastHighlight = "";
+    }
 
     private void Awake()
     {
@@ -149,6 +190,16 @@ public class GameManager : MonoBehaviour
             return;
         }
 
+#if UNITY_IOS && !UNITY_EDITOR
+        // FirebaseManager resumes Boot after the native account flow completes.
+        return;
+#else
+        EnterAccountMenu();
+#endif
+    }
+
+    internal void EnterAccountMenu()
+    {
         if (!IsNetworkRunning())
         {
             if (SceneManager.GetActiveScene().name != menuSceneName)
@@ -234,6 +285,7 @@ public class GameManager : MonoBehaviour
     {
         StopListeningForMatchResult();
 
+        ClearMatchContext();
         currentLobbyCode = lobbyCode;
         localLobbyRole = role;
         lastLobbyCode = lobbyCode;
@@ -400,6 +452,9 @@ public class GameManager : MonoBehaviour
 
         Debug.Log("[GameManager] Connecting client to " + address + ":" + port);
 
+#if UNITY_IOS && !UNITY_EDITOR
+        FirebaseManager.EntropyPrepareRoster(currentLobbyCode ?? "", ColiseumAdmission.Credential ?? "");
+#endif
         waitingForRandomOpponent = randomMatch;
         ConnectClient();
     }
@@ -607,6 +662,11 @@ private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
 {
     Debug.Log("[GameManager] sceneLoaded => " + scene.name);
 
+#if UNITY_IOS && !UNITY_EDITOR
+    if (!IsServerBuild())
+        FirebaseManager.ShowMatchNames(scene.name == gameSceneName && !isPracticeMode,
+            currentLobbyCode, ColiseumAdmission.Credential);
+#endif
     if (scene.name == gameSceneName)
     {
         Time.timeScale = 0f;
@@ -665,7 +725,12 @@ private IEnumerator WaitForBothLoadedPlayers()
         int connectedPlayers = net != null ? net.playerCount : 0;
         PlayerMovement[] players = FindObjectsByType<PlayerMovement>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
         bool opponentReady = !isPracticeMode;
-        if (IsCpuPractice)
+        if (ColiseumAdmission.CpuCount > 0 && net && net.isServer && !isPracticeMode)
+        {
+            int requiredHumans = requiredPlayers - ColiseumAdmission.CpuCount;
+            opponentReady = connectedPlayers >= requiredHumans && BoundaryCpuController.FillTeamSeats(net, requiredHumans);
+        }
+        else if (IsCpuPractice)
         {
             foreach (PlayerMovement player in players)
             {
@@ -689,15 +754,27 @@ private IEnumerator WaitForBothLoadedPlayers()
         }
         int loadedPlayers = players.Length;
 
-        if (opponentReady && connectedPlayers >= (isPracticeMode ? 1 : 2) && loadedPlayers >= requiredPlayers)
+        if (opponentReady && connectedPlayers >= (isPracticeMode ? 1 : requiredPlayers - ColiseumAdmission.CpuCount) &&
+            loadedPlayers >= requiredPlayers)
             break;
 
-        if (waitingForRandomOpponent && Time.realtimeSinceStartupAsDouble >= readyDeadline)
+        if (!isPracticeMode && net != null && net.isClient && !net.isServer &&
+            BoundaryMatchController.Instance && (BoundaryMatchController.Instance.Stars.active || BoundaryMatchController.Instance.Rings.active))
+            break; // Rejoining a started round after somebody else left.
+
+        if (!isPracticeMode && net != null && net.isClient && !net.isServer &&
+            Time.realtimeSinceStartupAsDouble >= readyDeadline)
         {
+            bool fallback = waitingForRandomOpponent && !TeamMatch && string.IsNullOrEmpty(ColiseumAdmission.Credential);
             waitingForRandomOpponent = false;
             roundStartGateRoutine = null;
             Time.timeScale = 1f;
-            yield return StartPracticeRoutine(true);
+            if (!fallback)
+            {
+                returnToServerSelector = true;
+                yield return DisconnectRoutine();
+            }
+            else yield return StartPracticeRoutine(true);
             yield break;
         }
 
@@ -705,6 +782,9 @@ private IEnumerator WaitForBothLoadedPlayers()
     }
 
     waitingForRandomOpponent = false;
+    // Run alongside the existing ready gate. Never hold the simulation for UI.
+    if (requiredPlayers == 2 && !IsPlayground && !IsStarTutorial && !IsServerBuild())
+        BoundaryHUD.ShowDuelOpening();
     yield return new WaitForSecondsRealtime(0.5f);
 
     if (SceneManager.GetActiveScene().name == gameSceneName)
@@ -850,20 +930,47 @@ private bool IsConnectedToServer()
         PlayPractice();
     }
 
-    public void PlayCpuPractice()
+    public void PlayCpuPractice() => PlayCpuMatch(false);
+
+    internal void PlayCpuMatch(bool rift, bool teams = false)
     {
         if (!isBusy)
-            StartCoroutine(StartPracticeRoutine(true));
+            StartCoroutine(StartPracticeRoutine(true, rift: rift, teams: teams));
     }
 
-    internal void PlayStarTutorial()
+    internal bool ExtendedStarLesson { get; private set; }
+
+    internal void PlayStarTutorial(bool rift = false, bool extended = false)
     {
-        if (!isBusy && ColiseumMap.Selected)
-            StartCoroutine(StartPracticeRoutine(true, tutorial: true));
+        if (isBusy || !ColiseumMap.Selected) return;
+        ExtendedStarLesson = extended;
+        StartCoroutine(StartPracticeRoutine(true, tutorial: true, rift: rift));
     }
 
-    private IEnumerator StartPracticeRoutine(bool cpu, bool tutorial = false)
+    internal void ReplayTutorial(bool versusCpu)
     {
+        if (!isBusy && IsCpuPractice && IsStarTutorial)
+            StartCoroutine(RestartLesson(versusCpu, RiftMatch));
+    }
+
+    private IEnumerator RestartLesson(bool versusCpu, bool rift)
+    {
+        ClearLastResult();
+        yield return DisconnectRoutine();
+        // Do not start another host until Menu completed its scene and network reset.
+        yield return null;
+        if (isBusy || State != GameState.Menu) yield break;
+        if (versusCpu) PlayCpuMatch(rift);
+        else PlayStarTutorial(rift, ExtendedStarLesson);
+    }
+
+    private IEnumerator StartPracticeRoutine(bool cpu, bool tutorial = false, bool rift = false, bool teams = false)
+    {
+        ClearMatchContext();
+        RiftMatch = cpu && rift;
+        onlineCapacity = cpu && teams && !tutorial ? 4 : 2;
+        ColiseumAdmission.Credential = null;
+        AscentClient.Slot = null;
         IsStarTutorial = tutorial;
         waitingForRandomOpponent = false;
         isBusy = true;
@@ -998,6 +1105,7 @@ private bool IsConnectedToServer()
         IsStarTutorial = false;
         isBusy = false;
         SetState(GameState.Menu);
+        PracticeStartFailed?.Invoke();
     }
 
     public void DisconnectToMenu()
@@ -1102,10 +1210,28 @@ private bool IsConnectedToServer()
 
     internal void EndConfirmedMatch(bool won, string reason, BoundaryPlayerState winner)
     {
+        if (isEndingGame) return;
+        // The original result line is unchanged. A new server may append one
+        // human-readable fact, so an older receiver can still display the text.
+        int split = reason?.IndexOf('\n') ?? -1;
+        LastHighlight = split > 0 ? reason.Substring(split + 1).Trim() : "";
+        if (split > 0) reason = reason.Substring(0, split);
         if (!winner) winner = ResolveLobbyWinner(won);
-        string skin = winner && winner.TryGetComponent(out PlayerAbilities abilities)
-            ? abilities.EquippedSkinId : null;
-        EndGameInternal(won ? MatchResult.Win : MatchResult.Loss, reason, winnerSkin: VictoryCinematic.AccentPath(skin) != null ? skin : "beard", winner: winner);
+        BoundaryPlayerState teammate = null;
+        if (winner && winner.Seat != 0 && TeamMatch)
+        {
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int i = 0; i < fighters.Count; i++)
+            {
+                var other = fighters[i];
+                if (!winner.IsAlly(other) || !other.isSpawned || other.gameObject.scene != winner.gameObject.scene) continue;
+                teammate = other;
+                if (Mathf.Abs(teammate.Seat) < Mathf.Abs(winner.Seat)) (winner, teammate) = (teammate, winner);
+                break;
+            }
+        }
+        EndGameInternal(won ? MatchResult.Win : MatchResult.Loss, reason,
+            winnerSkin: VictoryCinematic.SkinFor(winner), winner: winner, teammate: teammate);
     }
 
     private static BoundaryPlayerState ResolveLobbyWinner(bool won)
@@ -1126,7 +1252,7 @@ private bool IsConnectedToServer()
     private bool UsesServerDomainResult => ColiseumMap.Selected && !IsPlayground;
 
     private void EndGameInternal(MatchResult result, string reason, bool playgroundFall = false,
-        string winnerSkin = null, BoundaryPlayerState winner = null)
+        string winnerSkin = null, BoundaryPlayerState winner = null, BoundaryPlayerState teammate = null)
     {
         if (isEndingGame)
             return;
@@ -1156,7 +1282,7 @@ private bool IsConnectedToServer()
 
         if (!IsServerBuild())
         {
-            victoryCinematic = VictoryCinematic.TryBegin(transform, winnerSkin, menuSceneName, winner ? winner.transform : null);
+            victoryCinematic = VictoryCinematic.TryBegin(transform, winnerSkin, menuSceneName, winner ? winner.transform : null, teammate);
             if (!victoryCinematic && result == MatchResult.Win) SfxManager.PlayWin();
             pendingMenuReturn = StartCoroutine(ReturnToMenuAfterDelay(victoryCinematic));
         }
@@ -1220,6 +1346,7 @@ private bool IsConnectedToServer()
         IsCpuPractice = false;
 
         pendingMenuReturn = null;
+        ColiseumAdmission.Credential = null;
         SceneManager.LoadScene(menuSceneName);
     }
 
@@ -1232,6 +1359,7 @@ private bool IsConnectedToServer()
 
     public async void RequestPlayAgain()
     {
+        if (isBusy || State != GameState.Menu || lastMatchResult == MatchResult.None) return;
         if (LastMatchWasPlayground && lastMatchResult != MatchResult.None)
         {
             PlayPractice();
@@ -1240,7 +1368,18 @@ private bool IsConnectedToServer()
 
         if (LastMatchWasCpu && lastMatchResult != MatchResult.None)
         {
-            PlayCpuPractice();
+            PlayCpuMatch(RiftMatch,TeamMatch);
+            return;
+        }
+
+        if (Entry != MatchEntry.Legacy)
+        {
+            if (RepeatOnline == null) { SetRematchStatus("Reopen Play to start a new match."); return; }
+            var entry = ResultOwnerChanged ? MatchEntry.Legacy : Entry;
+            bool rift = RiftMatch;
+            int size = onlineCapacity;
+            ClearLastResult();
+            RepeatOnline.Invoke(entry, rift, size);
             return;
         }
 
@@ -1453,6 +1592,10 @@ private bool IsConnectedToServer()
 
     public void ClearLastResult()
     {
+        ClearMatchContext();
+        AscentClient.Slot = null;
+        ColiseumAdmission.Credential = null;
+        SetRematchStatus("");
         LastMatchWasCpu = false;
         LastMatchWasPlayground = false;
         lastMatchResult = MatchResult.None;

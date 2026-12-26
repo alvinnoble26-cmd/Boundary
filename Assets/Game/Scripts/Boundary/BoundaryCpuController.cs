@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// A local-host-only brain on the existing player prefab. Decision ticks are
+/// A server-only brain on the existing player prefab. Decision ticks are
 /// bounded to 10 Hz; normal PlayerMovement owns physics, jumping and forces.
 /// No NetworkBehaviour, RPC, extra client, service or downloaded model is added.
 /// </summary>
@@ -34,6 +34,10 @@ public sealed class BoundaryCpuController : MonoBehaviour
     private bool airEmergency, hasRecoveryLanding, recoveryWithinReach;
     private Vector3 detourLanding;
     private float detourUntil;
+    private Vector3 bridgeLanding;
+    private float bridgeLeapUntil;
+    private Vector3 bridgeAnchor;
+    private float bridgeArrivedAt, bridgePullAt;
     private float nextLandingScan, cityCruise, brakeFlight, followBrakeUntil;
     private Collider brakePad;
     private Vector3 localBrakePoint;
@@ -48,7 +52,10 @@ public sealed class BoundaryCpuController : MonoBehaviour
     private float stuckSince;
     private float lastUnstickAt;
     private Vector3 lastPosition, dropLanding;
-    private enum ObjectiveTask { Collect, Deliver, Defend }
+    private enum ObjectiveTask { Collect, Deliver, Defend, Support }
+    private int launchSample;
+    private float launchUntil, launchCost, nextLaunchScan, lastPassAt = -30f;
+    private Vector3 launchFoot, launchGoal, previousPass, previousRelease;
     private ObjectiveTask objectiveTask;
     private Vector3 navigationGoal, lastRouteProgressPosition;
     private float progressAt, nextSelfPass, nextRecoveryGrapple, objectiveRange, bestObjectiveRange;
@@ -101,6 +108,13 @@ public sealed class BoundaryCpuController : MonoBehaviour
         NetworkManager net = NetworkManager.main;
         if (game == null || !game.IsCpuPractice || net == null || !net.isServer || !net.isClient ||
             human == null || !human.isOwner || human.IsCpuControlled) return false;
+        if (game.TeamPractice)
+        {
+            if (!human.isSpawned) return false;
+            var owner=human.GetComponent<BoundaryPlayerState>();
+            if (owner.Seat==0) owner.AssignSeat(0);
+            return FillTeamSeats(net,1);
+        }
         BoundaryCpuController existing = FindFirstObjectByType<BoundaryCpuController>();
         if (existing != null)
             return existing.initialized && existing.movement.isSpawned &&
@@ -124,11 +138,44 @@ public sealed class BoundaryCpuController : MonoBehaviour
             return false;
         }
 
+        return Spawn(net, data, human, cpuSpawnPoint.position, cpuSpawnPoint.rotation, -1);
+    }
+
+    internal static bool FillTeamSeats(NetworkManager net, int humans)
+    {
+        if (!net.isServer || ColiseumAdmission.MatchCpus == 0 ||
+            humans != ColiseumAdmission.MatchSeats - ColiseumAdmission.MatchCpus) return false;
+        var fighters = BoundaryPlayerState.Fighters;
+        PlayerMovement template = null;
+        int occupied = 0;
+        for (int i = 0; i < fighters.Count; i++)
+        {
+            var player = fighters[i];
+            if (!player || !player.isSpawned || player.Seat == 0 || player.gameObject.scene != SceneManager.GetActiveScene()) continue;
+            int index = (Mathf.Abs(player.Seat) - 1) * 2 + (player.Seat < 0 ? 1 : 0);
+            if (index < humans && player.hasOwner && !player.IsCpu)
+                template = player.GetComponent<PlayerMovement>();
+            else if (index < humans || !player.IsCpu) return false;
+            occupied |= 1 << index;
+        }
+        int humanMask = (1 << humans) - 1;
+        if ((occupied & humanMask) != humanMask || !template ||
+            !net.prefabProvider.TryGetPrefabData(template.prefabId, out PrefabData data)) return false;
+        for (int i = humans; i < ColiseumAdmission.MatchSeats; i++)
+        {
+            if ((occupied & (1 << i)) != 0) continue;
+            var spawn = ColiseumAdmission.SpawnForSeat(i);
+            if (!Spawn(net, data, template, spawn.position, spawn.rotation, i)) return false;
+        }
+        return true;
+    }
+
+    private static bool Spawn(NetworkManager net, PrefabData data, PlayerMovement human,
+        Vector3 position, Quaternion rotation, int seat)
+    {
         // Populate the immutable deck graph during opponent setup so the first combat frame stays smooth.
         if (BoundarySkyline.IsColiseum)
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(ColiseumCpuRoute).TypeHandle);
-        Vector3 position = cpuSpawnPoint.position;
-        Quaternion rotation = cpuSpawnPoint.rotation;
 
         // Instantiate directly so configuration happens before network callbacks.
         // Retain the registered prefab's complete identity layout and references.
@@ -144,7 +191,9 @@ public sealed class BoundaryCpuController : MonoBehaviour
         NetworkIdentity.Spawn(cpu, data.prefab, net);
         // The project's host spawn rules initially assign the local player.
         // CPU-marked setup callbacks ignore that transient ownership.
-        cpu.GetComponent<NetworkIdentity>().RemoveOwnership(propagateToChildren: true);
+        if (controller.movement.hasOwner)
+            cpu.GetComponent<NetworkIdentity>().RemoveOwnership(propagateToChildren: true);
+        if (seat >= 0) controller.state.AssignSeat(seat);
         Debug.Log("[CPU] Beard opponent spawned with " + string.Join(", ", System.Array.ConvertAll(controller.loadout, AbilityRegistry.DisplayName)));
         return true;
     }
@@ -194,6 +243,23 @@ public sealed class BoundaryCpuController : MonoBehaviour
         if (!initialized || !movement.HasSimulationAuthority || Time.time < nextThinkAt) return;
         nextThinkAt = Time.time + ThinkInterval;
         BoundaryMatchController match = BoundaryMatchController.Instance;
+        if (state.Seat != 0)
+        {
+            BoundaryPlayerState.TryGetOpponent(state, out var target);
+            // Intercept an enemy carrier even when their teammate is closer.
+            if (match && match.Stars.carrier * state.Seat < 0)
+            {
+                var fighters = BoundaryPlayerState.Fighters;
+                for (int i = 0; i < fighters.Count; i++)
+                    if (state.IsOpponent(fighters[i]) && match.CarryingStar(fighters[i])) { target = fighters[i]; break; }
+            }
+            if (opponent != target)
+            {
+                opponent = target;
+                opponentMovement = target ? target.GetComponent<PlayerMovement>() : null;
+                opponentAbilities = target ? target.GetComponent<PlayerAbilities>() : null;
+            }
+        }
         if (opponent == null || state.State == BoundaryKnockoutState.Consumed ||
             (opponent.State == BoundaryKnockoutState.Consumed && match && !match.OverthrowActive) || match == null || match.Phase == BoundaryPhase.Waiting ||
             GameManager.I == null || GameManager.I.State != GameManager.GameState.Playing)
@@ -253,10 +319,25 @@ public sealed class BoundaryCpuController : MonoBehaviour
             if (match.OverthrowActive)
             {
                 var stars = match.Stars;
+                bool collectingRings = match.Rings.active;
                 bool carry = match.CarryingStar(state);
+                bool teamShot = !carry && match.TeamShotInFlight(state);
+                if (bridgePullAt > 0)
+                {
+                    if (!stars.active || stars.energized || stars.bubble || stars.carrier != 0 ||
+                        Time.time - bridgePullAt > .55f) bridgePullAt = 0;
+                    else if (Time.time >= bridgePullAt &&
+                             BridgeCable(match, bridgeAnchor, out var cable))
+                    {
+                        Face(cable);
+                        abilities.CpuUseAbility(4, cable);
+                        bridgePullAt = 0;
+                    }
+                }
+                if (!carry) bridgeArrivedAt = 0;
                 // Keep footing on the firing deck during a shot and ignition. Chasing a
                 // projectile across a gap can strand the CPU below the next pickup.
-                if ((stars.energized || (!carry && stars.carrier == 0 && Time.time < watchShotUntil)) &&
+                if ((stars.energized || teamShot || (!carry && stars.carrier == 0 && Time.time < watchShotUntil)) &&
                     movement.IsStableGrounded)
                 {
                     movement.SetCpuInput(Vector3.zero, false);
@@ -266,7 +347,11 @@ public sealed class BoundaryCpuController : MonoBehaviour
                 var task=carry ? ObjectiveTask.Deliver : stars.carrier!=0 ? ObjectiveTask.Defend : ObjectiveTask.Collect;
                 Vector3 goal=task==ObjectiveTask.Deliver ? stars.ship : task==ObjectiveTask.Collect ? stars.ball :
                     enemyPosition + Vector3.ClampMagnitude(enemyVelocity*.35f,5f);
-                if (task == ObjectiveTask.Defend && distance > 12f)
+                if (collectingRings) goal = match.RingGoal(position);
+                if (teamShot) task = ObjectiveTask.Support;
+                else if (state.Seat != 0 && !carry)
+                    ChooseTeamRole(match, position, enemyPosition, visible, ref goal, ref task);
+                if (task == ObjectiveTask.Defend && !collectingRings && distance > 12f)
                 {
                     Vector3 lane = Vector3.ProjectOnPlane(stars.ship - enemyPosition, Vector3.up);
                     Vector3 intercept = goal + Vector3.ClampMagnitude(lane, 7f);
@@ -278,6 +363,10 @@ public sealed class BoundaryCpuController : MonoBehaviour
                 {
                     detourUntil = 0;
                     dropUntil = 0;
+                    launchUntil = 0;
+                    launchSample = 0;
+                    if (carry && state.IsCpu && GameManager.I.IsCpuPractice && GameManager.I.LocalMatchesStarted <= 1)
+                        nextStarShotAt = Time.time + .25f;
                 }
                 objectiveTask = task;
                 float range = Vector3.Distance(position, goal);
@@ -289,7 +378,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                 }
                 navigationGoal=goal;
                 objectiveRange=range;
-                if (!carry && stars.carrier == 0 && range < StarMatchState.PickupRadius && Time.time >= watchShotUntil)
+                if (!collectingRings && task == ObjectiveTask.Collect && stars.carrier == 0 && range < StarMatchState.PickupRadius && Time.time >= watchShotUntil)
                     match.ServerStarAction(state, false, Vector3.forward, false);
                 if (carry && Time.time >= nextStarShotAt)
                 {
@@ -318,7 +407,44 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     }
 #endif
                 }
-                if (stars.active)
+                if (carry && Time.time < watchShotUntil && movement.IsStableGrounded)
+                {
+                    movement.SetCpuInput(Vector3.zero, false);
+                    return;
+                }
+                if (carry && Time.time >= watchShotUntil && BridgeEscape(match, goal))
+                {
+                    movement.SetCpuInput(Vector3.zero, false);
+                    return;
+                }
+                if (carry && Time.time >= watchShotUntil && movement.IsStableGrounded &&
+                    !movement.MovementSuppressed && detourUntil == 0)
+                {
+                    // The current firing position always gets the first attempt. If
+                    // blocked, test one reachable alternative per decision interval.
+                    if (Time.time >= nextLaunchScan)
+                    {
+                        nextLaunchScan = Time.time + .2f;
+                        ScoutLaunch(match, goal, enemyPosition, visible);
+                    }
+                    if (Time.time < launchUntil)
+                    {
+                        if (!SupportedRoutePoint(launchFoot) || (launchGoal - goal).sqrMagnitude > 16f)
+                            launchUntil = 0;
+                        else
+                        {
+                            goal = launchFoot;
+                            range = Vector3.Distance(movement.TransitPhysicsFeet, goal);
+                            if (range < .95f)
+                            {
+                                // Settle inherited motion before taking the planned shot.
+                                movement.SetCpuInput(Vector3.zero, false);
+                                return;
+                            }
+                        }
+                    }
+                }
+                if (stars.active || collectingRings)
                 {
                     Vector3 toward=Vector3.ProjectOnPlane(goal-position,Vector3.up).normalized;
                     bool approach=range<19 && Mathf.Abs(goal.y-position.y)<6 &&
@@ -345,12 +471,12 @@ public sealed class BoundaryCpuController : MonoBehaviour
                         }
                     }
                 }
-                if (stars.active && !movement.MovementSuppressed)
+                if ((stars.active || collectingRings) && !movement.MovementSuppressed)
                 {
                     var foot=movement.TransitPhysicsFeet;
                     // A carrier can take a nearby pad if its opposite landing
                     // shortens the route to the objective.
-                    if (range > 16f && Mathf.Abs(foot.y - ColiseumVortex.LandingY) < 2f)
+                    if (range > 16f && Time.time >= launchUntil && Mathf.Abs(foot.y - ColiseumVortex.LandingY) < 2f)
                     {
                         const ColiseumDeviceKind jumpPad = ColiseumDeviceKind.JumpPad;
                         for (int i = 0; i < ColiseumMobility.Count(jumpPad); i++)
@@ -366,12 +492,15 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     }
                     // When a broken route strands a carrier, pass to supported ground,
                     // then use the normal empty-handed traversal kit to follow the ball.
-                    bool ballInReach = task == ObjectiveTask.Collect && CanReelStar(stars, position) &&
+                    bool ballInReach = !collectingRings && task == ObjectiveTask.Collect && CanReelStar(stars, position) &&
                         range > StarMatchState.PickupRadius &&
                         range < GrappleAbility.MaximumRange && abilities.CpuAbilityReady(AbilityId.Grapple) &&
                         !Physics.Linecast(position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.EyeHeight),
                             goal, 1 << 3, QueryTriggerInteraction.Ignore);
-                    if (Time.time >= watchShotUntil && detourUntil == 0 && (ballInReach || Time.time-progressAt>(task == ObjectiveTask.Deliver ? 7f : 2.5f)) && Time.time>nextRecoveryGrapple)
+                    float stuckAfter = task == ObjectiveTask.Deliver ? 7f :
+                        ColiseumCpuRoute.TurningOntoEastRamp(foot, goal) ? 6f : 2.5f;
+                    if (Time.time >= watchShotUntil && Time.time >= launchUntil && detourUntil == 0 &&
+                        (ballInReach || Time.time - progressAt > stuckAfter) && Time.time > nextRecoveryGrapple)
                     {
                         nextRecoveryGrapple=Time.time+1.5f;
                         bestObjectiveRange=range;
@@ -394,7 +523,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                         }
                     }
                 }
-                if (stars.active && !stars.bubble && position.y-goal.y>7 && position.y>16 && Time.time>=nextDropProbe && Time.time>dropUntil)
+                if ((stars.active || collectingRings) && !stars.bubble && position.y-goal.y>7 && position.y>16 && Time.time>=nextDropProbe && Time.time>dropUntil)
                 {
                     nextDropProbe=Time.time+1f;
                     float bestDrop=float.PositiveInfinity;
@@ -544,6 +673,27 @@ public sealed class BoundaryCpuController : MonoBehaviour
             bestNeedsJump=stuck && travel.sqrMagnitude>4;
             requestBrake=false;
         }
+        // A shattered skybridge panel removes the midpoint used by deck
+        // steering. Commit to the far lip instead of reversing in midair.
+        if (followObjectiveRoute && objectiveTask == ObjectiveTask.Deliver && movement.IsStableGrounded &&
+            Time.time >= nextJumpAt && Time.time >= bridgeLeapUntil && !movement.MovementSuppressed &&
+            TryBridgeLeap(movement.TransitPhysicsFeet, navigationGoal, out bridgeLanding, out var duration, out var runUp))
+        {
+            best = Vector3.ProjectOnPlane(bridgeLanding - position, Vector3.up).normalized;
+            cityCruise = Mathf.Min(movement.maxSpeed, 17f);
+            if (!runUp) bridgeLeapUntil = Time.time + duration;
+            bestNeedsJump = !runUp;
+            stuck = false;
+            detourUntil = 0;
+        }
+        if (Time.time < bridgeLeapUntil && SupportedRoutePoint(bridgeLanding))
+        {
+            Vector3 travel = Vector3.ProjectOnPlane(bridgeLanding - position, Vector3.up);
+            best = travel.normalized;
+            cityCruise = Mathf.Min(movement.maxSpeed, Mathf.Clamp(
+                travel.magnitude / Mathf.Max(.2f, bridgeLeapUntil - Time.time) + 2f, 3f, 20f));
+            requestBrake = false;
+        }
         selectedDirection = best;
         Vector3 facing = match.OverthrowActive && objectiveTask != ObjectiveTask.Defend && best.sqrMagnitude > .01f
             ? best : toEnemy.sqrMagnitude > .01f ? toEnemy : best;
@@ -574,13 +724,109 @@ public sealed class BoundaryCpuController : MonoBehaviour
         if (BoundarySkyline.Enabled && !movement.MovementSuppressed)
             stick = BoundaryCpuRules.CitySteeringStick(best, cityCruise, movement.rb.linearVelocity, movement.acceleration);
         movement.SetCpuInput(stick, jump);
-        // Preserve the station approach instead of dashing off a narrow connector to chase a distant rival.
-        bool collecting = match.OverthrowActive && objectiveTask == ObjectiveTask.Collect && match.Stars.bubble;
+        // Cover the pickup from the station. A ranged attack during the opening
+        // approach can fracture the only narrow connector under both teammates.
+        bool collecting = match.OverthrowActive && match.Stars.bubble &&
+            (objectiveTask == ObjectiveTask.Collect ||
+             (objectiveTask == ObjectiveTask.Support && (position - match.Stars.ball).sqrMagnitude > 30f * 30f));
         if ((!collecting || distance <= SliceAbility.Radius || airEmergency) &&
-            Time.time >= nextAbilityAt && Time.time >= watchShotUntil && !movement.MovementSuppressed && !match.CarryingStar(state))
+            !match.TeamShotInFlight(state) && Time.time >= nextAbilityAt && Time.time >= watchShotUntil && !movement.MovementSuppressed && !match.CarryingStar(state))
             ChooseAbility(enemyPosition, enemyVelocity, distance, match, safeRadius);
         // Ability aiming may rotate the movement basis; keep world steering stable.
         movement.SetCpuInput(stick, false);
+    }
+
+    private void ChooseTeamRole(BoundaryMatchController match, Vector3 position, Vector3 enemy, bool visible,
+        ref Vector3 goal, ref ObjectiveTask task)
+    {
+        var players = BoundaryPlayerState.Fighters;
+        BoundaryPlayerState ally = null;
+        for (int i = 0; i < players.Count; i++)
+        {
+            var p = players[i];
+            if (!state.IsAlly(p) || !p.isSpawned || p.Respawning || p.CurrentHealth <= 0 ||
+                p.gameObject.scene != gameObject.scene) continue;
+            ally = p;
+            break;
+        }
+        if (!ally) return;
+        var rings = match.Rings;
+        bool allyCarries = match.CarryingStar(ally);
+        if (!rings.active && match.Stars.carrier != 0 && !allyCarries) return;
+        Vector3 teammate = ally.transform.position;
+        if (!allyCarries && BoundaryCpuRules.IsPrimaryCollector(state.Seat, ally.Seat,
+            (position - goal).sqrMagnitude, (teammate - goal).sqrMagnitude)) return;
+        task = ObjectiveTask.Support;
+        if (rings.active)
+        {
+            // A second collector may still recover a different dropped ring.
+            if (match.LooseRingCount > 0 && (match.RingGoal(teammate) - goal).sqrMagnitude > 4f)
+            {
+                task = ObjectiveTask.Collect;
+                return;
+            }
+            if (visible && (rings.leader * state.Seat <= 0 || (enemy - teammate).sqrMagnitude < 18f * 18f))
+            {
+                task = ObjectiveTask.Defend;
+                goal = enemy;
+                return;
+            }
+        }
+        // Fan out across a visible passing lane while the other player collects.
+        Vector3 anchor = allyCarries ? teammate : goal;
+        Vector3 direction = Vector3.ProjectOnPlane((rings.active ? enemy : match.Stars.ship) - anchor, Vector3.up).normalized;
+        Vector3 side = Vector3.Cross(direction, Vector3.up) * (state.Seat < 0 ? -6f : 6f);
+        for (int i = 0; i < 2; i++, side = -side)
+        {
+            Vector3 probe = anchor + direction * (allyCarries ? 10f : 4f) + side;
+            if (TryFloor(probe, out var deck) && Mathf.Abs(deck.point.y - anchor.y) < 4f &&
+                !Physics.Linecast(anchor, deck.point + Vector3.up * 1.5f, 1 << 3, QueryTriggerInteraction.Ignore))
+            {
+                goal = deck.point;
+                return;
+            }
+        }
+        goal = visible ? enemy : teammate;
+    }
+
+    private void ScoutLaunch(BoundaryMatchController match, Vector3 target, Vector3 enemy, bool visible)
+    {
+        Vector3 feet = movement.TransitPhysicsFeet;
+        Vector3 toward = Vector3.ProjectOnPlane(target - feet, Vector3.up).normalized;
+        Vector3 flank = Vector3.Cross(toward, Vector3.up);
+        int sample = launchSample++ % 6;
+        Vector3 probe = sample switch
+        {
+            0 => ColiseumCpuRoute.NextDeckPoint(feet, target),
+            1 => feet + flank * 5f,
+            2 => feet - flank * 5f,
+            3 => feet + toward * 6f,
+            4 => feet + toward * 6f + flank * 5f,
+            _ => feet + toward * 6f - flank * 5f
+        };
+        if (!TryFloor(probe + Vector3.up * footOffset, out var deck)) return;
+        Vector3 point = deck.point;
+        float distance = Vector3.Distance(feet, point);
+        if (distance < 1.5f || distance > 9f || Mathf.Abs(feet.y - point.y) > 3f ||
+            !StarMatchState.FighterInArena(point) || !SupportedRoutePoint(Vector3.Lerp(feet, point, .33f)) ||
+            !SupportedRoutePoint(Vector3.Lerp(feet, point, .67f)) ||
+            Physics.CheckCapsule(point + Vector3.up * .6f, point + Vector3.up * 2.15f, .47f, 1 << 3, QueryTriggerInteraction.Ignore) ||
+            Physics.Linecast(feet + Vector3.up * 1.2f, point + Vector3.up * 1.2f, 1 << 3, QueryTriggerInteraction.Ignore)) return;
+        Vector3 release = point + Vector3.up * (footOffset + .5f);
+        Vector3 predicted = match.PredictDysonPosition(distance / 12f + Vector3.Distance(release, target) / CpuThrowSpeed);
+        bool clear = TryStarArc(release, predicted, false, out _, out float flight, true) ||
+            TryStarArc(release, predicted, true, out _, out flight, true);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (!clear) clear = TryVolley(match, release, predicted, out _, out _, out flight, true);
+#endif
+        if (!clear) return;
+        float cost = BoundaryCpuRules.LaunchCost(distance, flight, point.y - feet.y,
+            visible ? Vector3.Distance(point, enemy) : float.PositiveInfinity);
+        if (Time.time < launchUntil && cost > launchCost - .35f) return;
+        launchCost = cost;
+        launchFoot = point;
+        launchGoal = target;
+        launchUntil = Time.time + 1.4f;
     }
 
     private bool SupportedRoutePoint(Vector3 foot)
@@ -590,17 +836,122 @@ public sealed class BoundaryCpuController : MonoBehaviour
             hit.normal.y > .65f;
     }
 
-    // Keep the stationary opening ball on its station deck until a fighter
-    // reaches the same level or higher. Pulling it down drops it into the understructure.
+    // Once the station turn is blocked or both short landings are missing,
+    // a farther bay can still be reached by grappling after passing the Star.
+    private bool BridgeEscape(BoundaryMatchController match, Vector3 goal)
+    {
+        Vector3 inner = ColiseumSkybridge.DeckEnd(true), outer = ColiseumSkybridge.DeckEnd(false);
+        Vector3 junction = Vector3.Lerp(inner, outer, .31f);
+        if (goal.x >= inner.x || goal.y <= inner.y || (movement.TransitPhysicsFeet - junction).sqrMagnitude > 100f)
+        {
+            bridgeArrivedAt = 0;
+            return false;
+        }
+        if (bridgeArrivedAt == 0) bridgeArrivedAt = Time.time;
+        if (Time.time < bridgeLeapUntil || Time.time < nextSelfPass ||
+            movement.MovementSuppressed || !movement.IsStableGrounded ||
+            !abilities.CpuAbilityReady(AbilityId.Grapple)) return false;
+
+        Vector3 along = (inner - outer).normalized;
+        Vector3 side = Vector3.Cross(Vector3.up, along).normalized;
+        if (Time.time - bridgeArrivedAt < 3.5f &&
+            (SupportedRoutePoint(junction + along * 6.5f + side * 2f) ||
+             SupportedRoutePoint(junction + along * 10.5f + side * 3.4f))) return false;
+        Vector3 anchor = junction + along * 21.3f + side * 1.6f;
+        Vector3 catchDeck = junction + along * 23.5f - side * 1.6f;
+        Vector3 release = transform.position + Vector3.up * .5f;
+        if (!BridgeCable(match, anchor, out _) || !SupportedRoutePoint(catchDeck) ||
+            !TryClearStarThrow(release, catchDeck + Vector3.up * 1.1f, out var aim, out _) ||
+            !match.ServerStarAction(state, true, aim, false)) return false;
+
+        // Let the ball clear the cable first. Revalidate the surface and sightline
+        // before casting. A defender can still intercept or break the destination.
+        bridgeAnchor = anchor;
+        bridgePullAt = Time.time + .32f;
+        watchShotUntil = Time.time + StarMatchState.PickupCooldown;
+        nextAbilityAt = nextRecoveryGrapple = watchShotUntil;
+        nextSelfPass = Time.time + 6f;
+        return true;
+    }
+
+    private bool BridgeCable(BoundaryMatchController match, Vector3 anchor, out Vector3 direction)
+    {
+        Vector3 eye = transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.EyeHeight);
+        Vector3 toDeck = anchor - eye;
+        direction = toDeck.normalized;
+        if (!abilities.CpuAbilityReady(AbilityId.Grapple) || !GrappleAbility.IsColiseumAnchor(anchor) ||
+            toDeck.sqrMagnitude > GrappleAbility.MaximumRange * GrappleAbility.MaximumRange ||
+            !Physics.Raycast(eye, direction, out var hit, toDeck.magnitude + .5f, 1 << 3, QueryTriggerInteraction.Ignore) ||
+            hit.normal.y < .7f || (hit.point - anchor).sqrMagnitude > 1f ||
+            match.StarGrappleTarget(eye, direction, GrappleAbility.MaximumRange, out _) ||
+            Physics.CheckCapsule(anchor + Vector3.up * .65f, anchor + Vector3.up * 2f, .45f,
+                1 << 3, QueryTriggerInteraction.Ignore)) return false;
+        Vector3 lane = anchor + Vector3.up * 1.4f - eye;
+        return !Physics.SphereCast(eye, .45f, lane.normalized, out _, lane.magnitude,
+            1 << 3, QueryTriggerInteraction.Ignore);
+    }
+
+    private bool TryBridgeLeap(Vector3 feet, Vector3 goal, out Vector3 landing, out float flight, out bool runUp)
+    {
+        landing = default;
+        flight = 0;
+        runUp = false;
+        Vector3 inner = ColiseumSkybridge.DeckEnd(true);
+        if (goal.x >= inner.x || goal.y <= inner.y || feet.y < inner.y - 6f) return false;
+        Vector3 axis = ColiseumSkybridge.DeckEnd(false) - inner;
+        float t = Vector3.Dot(feet - inner, axis) / axis.sqrMagnitude;
+        Vector3 center = inner + axis * t;
+        Vector3 lateral = feet - center;
+        if (t < .10f || t > .37f || lateral.sqrMagnitude > 81f || Mathf.Abs(lateral.y) > .8f)
+            return false;
+        Vector3 forward = -axis.normalized;
+        if (lateral.sqrMagnitude > 25f)
+        {
+            // The station walkway meets the 31-panel span at 31%. If its
+            // junction is missing, cross diagonally to the next intact panel.
+            Vector3 junction = inner + axis * .31f;
+            Vector3 side = Vector3.Cross(Vector3.up, forward).normalized;
+            if ((feet - junction).sqrMagnitude > 81f || Vector3.Dot(side, lateral) < 4.5f ||
+                (SupportedRoutePoint(junction + side * 2.5f) && Time.time - progressAt < 1f)) return false;
+            landing = junction + side * 2f + forward * 6.5f;
+            if (!SupportedRoutePoint(landing) || !SupportedRoutePoint(landing - forward))
+            {
+                // The fight may also have broken the adjacent panel. Its inner
+                // neighbour can be reached from a running start on this walkway.
+                landing = junction + side * 3.4f + forward * 10.5f;
+                Vector3 heading = Vector3.ProjectOnPlane(landing - feet, Vector3.up).normalized;
+                runUp = Vector3.Dot(movement.rb.linearVelocity, heading) < 3f;
+                if (runUp && !SupportedRoutePoint(feet + heading * .65f)) return false;
+            }
+        }
+        else
+        {
+            if (SupportedRoutePoint(feet + forward * 2.2f)) return false;
+            landing = Vector3.Lerp(feet, center, .55f) + forward * 9.5f;
+        }
+        // One panel spans ~5.3 m. Require solid deck on both sides of the
+        // intended footfall and free space for the landing fighter.
+        if ((landing - feet).sqrMagnitude > 12f * 12f ||
+            !SupportedRoutePoint(landing) || !SupportedRoutePoint(landing - forward) ||
+            Physics.CheckCapsule(landing + Vector3.up * .65f, landing + Vector3.up * 2f, .45f,
+                1 << 3, QueryTriggerInteraction.Ignore)) return false;
+        float rise = movement.jumpForce / movement.rb.mass;
+        flight = 1.6f * rise / -PlayerMovement.GravityY;
+        return movement.maxSpeed * movement.ExternalSpeedMultiplier * flight > (landing - feet).magnitude + 2f &&
+               BrakeArcClear(transform.position, landing, flight, rise);
+    }
+
+    // Reach the inside of the station before reeling its opening ball. A pull
+    // from the narrow outside connector can send it over the edge of the deck.
     private static bool CanReelStar(StarMatchState stars, Vector3 fighterPosition) =>
-        !stars.bubble || (stars.ball.y - fighterPosition.y <= StarMatchState.PickupRadius &&
-            (stars.ball - fighterPosition).sqrMagnitude < GrappleAbility.MaximumRange * GrappleAbility.MaximumRange);
+        !stars.bubble || (Mathf.Abs(stars.ball.y - fighterPosition.y) < 4f &&
+            (stars.ball - fighterPosition).sqrMagnitude < 18f * 18f);
 
     private void TryRecoverObjective(Vector3 goal,bool carrying,BoundaryMatchController match)
     {
         Vector3 origin=transform.position+Vector3.up*PlayerMovement.ScaleDistance(HollowAbility.EyeHeight);
         Vector3 toGoal=goal-origin;
-        if (!carrying && match.Stars.carrier==0 && CanReelStar(match.Stars, transform.position) &&
+        if (objectiveTask == ObjectiveTask.Collect && !carrying && match.Stars.carrier==0 && CanReelStar(match.Stars, transform.position) &&
             toGoal.sqrMagnitude <= GrappleAbility.MaximumRange*GrappleAbility.MaximumRange &&
             abilities.CpuAbilityReady(AbilityId.Grapple) &&
             match.StarGrappleTarget(origin,toGoal.normalized,GrappleAbility.MaximumRange,out var target) &&
@@ -630,9 +981,14 @@ public sealed class BoundaryCpuController : MonoBehaviour
             if(carrying)
             {
                 Vector3 release = transform.position + Vector3.up * .5f;
-                if(Time.time<nextSelfPass || !TryClearStarThrow(release,landing,out var aim,out _)) continue;
+                if (Time.time < nextSelfPass || (Time.time - lastPassAt < 18 &&
+                    ((landing - previousPass).sqrMagnitude < 36f || (release - previousRelease).sqrMagnitude < 36f)) ||
+                    !TryClearStarThrow(release,landing,out var aim,out _)) continue;
                 if (match.ServerStarAction(state,true,aim,false))
                 {
+                    previousPass = landing;
+                    previousRelease = release;
+                    lastPassAt = Time.time;
                     nextSelfPass=Time.time+6;
                     watchShotUntil=Time.time+.25f;
                 }
@@ -659,17 +1015,19 @@ public sealed class BoundaryCpuController : MonoBehaviour
     // After releasing possession the CPU can tap the same permanent Slice as a player.
     // Estimate the ball at contact, then test the boosted arc against actual cover.
     private bool TryVolley(BoundaryMatchController match, Vector3 origin, Vector3 target,
-        out Vector3 aim, out Vector3 swing, out float flight)
+        out Vector3 aim, out Vector3 swing, out float flight, bool stationary = false)
     {
         aim = swing = default;
         flight = 0;
         if (!abilities.CpuAbilityReady(AbilityId.Slice)) return false;
         var flat = Vector3.ProjectOnPlane(target - origin, Vector3.up);
-        if (flat.sqrMagnitude < 16f || flat.sqrMagnitude > 205f * 205f) return false;
+        // A clear station-to-rooftop volley can span more than 205 units. Let the
+        // actual trajectory, city ceiling and cover decide whether it is playable.
+        if (flat.sqrMagnitude < 16f) return false;
         var toward = flat.normalized;
         var gravity = StarMatchState.BallGravity;
         float speed = CpuThrowSpeed;
-        var inherited = StarMatchState.InheritedMotion(movement.WorldVelocity);
+        var inherited = stationary ? Vector3.zero : StarMatchState.InheritedMotion(movement.WorldVelocity);
         float contact = CityCombatKit.ClashWindow;
         Vector3 launch = default, strike = default, velocity = default;
         float low = -0.45f, high = 1.55f;
@@ -680,7 +1038,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
             aim = heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch);
             launch = StarMatchState.BlasterImpulse(aim, speed) + inherited;
             strike = origin + aim * .86f + StarMatchState.BallisticDisplacement(launch,gravity,contact);
-            swing = (strike - transform.position).normalized;
+            swing = (strike - origin + Vector3.up * .5f).normalized;
             velocity = Vector3.ClampMagnitude(launch + gravity * contact + swing * 36f,65f);
             float forward = Vector3.Dot(velocity, toward);
             if (forward < 1f) { high = pitch; continue; }
@@ -715,12 +1073,12 @@ public sealed class BoundaryCpuController : MonoBehaviour
         return TryStarArc(origin,goal,true,out aim,out flight);
     }
 
-    private bool TryStarArc(Vector3 origin, Vector3 goal, bool high, out Vector3 aim, out float flight)
+    private bool TryStarArc(Vector3 origin, Vector3 goal, bool high, out Vector3 aim, out float flight, bool stationary = false)
     {
         var match = BoundaryMatchController.Instance;
         float speed = CpuThrowSpeed;
         if (!StarMatchState.TryBlasterAim(goal-origin,speed,out aim,out flight,high)) return false;
-        Vector3 motion = StarMatchState.InheritedMotion(movement.WorldVelocity);
+        Vector3 motion = stationary ? Vector3.zero : StarMatchState.InheritedMotion(movement.WorldVelocity);
         // Solve in the carrier frame, then check the resulting arc in the arena frame.
         for (int i = 0; i < 4 && motion.sqrMagnitude > .01f; i++)
         {
@@ -1213,7 +1571,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
                 case AbilityId.Magnetar:
                 case AbilityId.AccretionJet:
-                    Vector3 objective = match.Stars.carrier == 0 ? match.Stars.ball : match.Stars.ship;
+                    Vector3 objective = match.Rings.active ? match.RingGoal(transform.position) : match.Stars.carrier == 0 ? match.Stars.ball : match.Stars.ship;
                     bool contested = (target-objective).sqrMagnitude < 16f*16f;
                     if (!contested && (!seesOpponent || distance > 65f)) break;
                     aimPoint = contested ? objective : target + Vector3.ClampMagnitude(enemyVelocity*.45f,5f)
@@ -1278,7 +1636,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                 case AbilityId.Grapple:
                     var stars = match.Stars;
                     Vector3 toBall = stars.ball-origin;
-                    if (stars.active && !stars.energized && stars.carrier==0 && CanReelStar(stars, transform.position) &&
+                    if (objectiveTask == ObjectiveTask.Collect && stars.active && !stars.energized && stars.carrier==0 && CanReelStar(stars, transform.position) &&
                         toBall.sqrMagnitude > StarMatchState.PickupRadius * StarMatchState.PickupRadius &&
                         toBall.sqrMagnitude < GrappleAbility.MaximumRange * GrappleAbility.MaximumRange &&
                         match.StarGrappleTarget(origin,toBall.normalized,GrappleAbility.MaximumRange,out var pickup) &&

@@ -198,7 +198,7 @@ test("concurrent private requests are capped, failures and idle servers are recl
     const run=provision(doc.ref,async(path,opts)=>opts ? {request_id:"fake-"+i} :
       {status:"ready",version:i===0?"v21":"v22",fqdn:"test.invalid",
         ports:{gameport:{internal:7777,external:32000,protocol:"UDP"}}},async()=>{});
-    if (i===0) await assert.rejects(run,/Invalid v22 endpoint/);
+    if (i===0) await assert.rejects(run,/Invalid dedicated endpoint/);
     else await run;
     await doc.ref.update({idleUntil:0});
   }

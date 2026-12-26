@@ -52,7 +52,7 @@ public sealed class StripesSkinTests
         foreach (System.Type type in new[] { typeof(FirebaseManager), typeof(PlayerAbilities) })
         {
             MethodInfo normalize = type.GetMethod("NormalizeSkinId", BindingFlags.Static | BindingFlags.NonPublic);
-            foreach (string id in new[] { "stripes", "beard", "sun_ducker", "turtle" })
+            foreach (string id in new[] { "stripes", "beard", "sun_ducker", "turtle", "burponaut", "flipshred", "solmolt" })
                 Assert.That(normalize.Invoke(null, new object[] { id }), Is.EqualTo(id));
             Assert.That(normalize.Invoke(null, new object[] { "invalid" }), Is.EqualTo("beard"));
         }
@@ -76,7 +76,7 @@ public sealed class StripesSkinTests
             typeof(SkinShopUI).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(shop, null);
             TMPro.TMP_Text state = card.Find("StateButton").GetComponentInChildren<TMPro.TMP_Text>(true);
-            Assert.That(state.text, Is.EqualTo("$19.99"));
+            Assert.That(state.text, Is.EqualTo("$5.00"));
             Assert.That(card.Find("Preview/Live3DPreview").GetComponent<SkinPreview3D>(), Is.Not.Null);
             foreach (Camera camera in Resources.FindObjectsOfTypeAll<Camera>())
             {
@@ -100,7 +100,7 @@ public sealed class StripesSkinTests
         finally
         {
             RenderTexture.active = previous;
-            Object.DestroyImmediate(canvasHost);
+            CharacterSkinTests.DestroyPreviewTree(canvasHost);
             if (frame != null) Object.DestroyImmediate(frame);
         }
     }
@@ -129,10 +129,10 @@ public sealed class StripesSkinTests
             Assert.That(carousel, Is.Not.Null);
             RectTransform stripes = (RectTransform)panel.Find("StripesCard");
             Assert.That(EZSkinCarousel.Owns(stripes), Is.True,
-                "All four cards must be managed by the styling carousel.");
+                "All seven cards must be managed by the styling carousel.");
             int dots = 0;
             foreach (Transform child in panel) if (child.name == "EZ Dot") dots++;
-            Assert.That(dots, Is.EqualTo(4));
+            Assert.That(dots, Is.EqualTo(7));
             carousel.Focus(3);
             typeof(EZSkinCarousel).GetField("current", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(carousel, 3f);
@@ -153,7 +153,7 @@ public sealed class StripesSkinTests
         }
         finally
         {
-            Object.DestroyImmediate(canvasHost);
+            CharacterSkinTests.DestroyPreviewTree(canvasHost);
             Object.DestroyImmediate(firebaseHost);
             singleton.SetValue(null, previous);
         }

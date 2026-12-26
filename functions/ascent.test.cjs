@@ -1,0 +1,523 @@
+"use strict";
+const {test,after} = require("node:test");
+const assert = require("node:assert/strict");
+const a = require("./ascent");
+const catalog = require("./ascent.json");
+const {randomBytes} = require("node:crypto");
+const {initializeApp} = require("firebase-admin/app");
+const {getFirestore} = require("firebase-admin/firestore");
+const local = process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18183";
+const db = local && getFirestore(initializeApp({projectId:"demo-ascent-"+process.pid}));
+const integration = (name,fn) => test(name,{skip:!local},fn);
+after(async () => { if (db) await db.terminate(); });
+const id = () => randomBytes(10).toString("hex");
+const read = uid => a.account(db,uid,{action:"read"});
+const wallet = uid => db.collection("ascentPlayers").doc(uid);
+async function duel(players,extra={},ended=Date.now()) {
+  const teams = require("./team-match");
+  const ref = teams.queue(db).collection("servers").doc();
+  const key = randomBytes(32).toString("hex");
+  await ref.create({...teams.route,players,match:ref.id,mode:"dyson",seats:players.map(()=>randomBytes(24).toString("hex")),
+    ascentKey:key,active:true,state:"ready",requestId:id(),created:ended-10000,deadline:ended+100000,...extra});
+  const body = {slot:ref.id,ended,inputs:3,interrupted:false,side:1};
+  return (patch={},secret=key)=>a.settle(db,{...body,...patch},secret,ended+500);
+}
+
+test("one schedule, unique references and exact road budgets",()=>{
+  assert.deepEqual(catalog,require("../Assets/Game/Resources/Ascent.json"));
+  const {road,shop,choices,mastery,skins} = catalog;
+  assert.equal(new Set([...road,...shop,...choices,...mastery,...skins].map(x=>x.id)).size,493);
+  assert.ok(road.every((x,i)=>x.at>(road[i-1]?.at||0) && x.id==="road-"+x.at));
+  assert.equal(shop.reduce((n,x)=>n+x.amount,0),35300);
+  const p=a.fresh();
+  let shards=0;
+  for(let i=1;i<=5000;i++){
+    const receipt=a.award(p,true,21,()=>12);
+    shards+=receipt.milestones;
+    if(i===100) assert.deepEqual([shards,p.boxes,p.owned.length],[1000,24,10]);
+    assert.equal(p.owned.includes("turtle"),i>=2000);
+    assert.equal(p.owned.includes("solmolt"),i>=5000);
+  }
+  assert.deepEqual([shards,p.boxes,p.owned.length],[3850,353,37]);
+  assert.deepEqual(a.award(p,false,1).grants,[]);
+  assert.equal(p.trophies,50000);
+  assert.equal(a.award(p,true,2).trophies,0);
+});
+
+test("first session, round 20/21, and a 30 day economy",()=>{
+  const p=a.fresh();
+  for(let i=1;i<=3;i++) a.award(p,false,i);
+  assert.equal(p.trophies,9);
+  assert.ok(p.earned>=105 && p.earned<=595);
+  assert.equal(a.award(p,true,20).match,9);
+  assert.equal(a.award(p,true,21).match,0);
+  const q=a.fresh();
+  for(let d=0;d<30;d++) for(let r=1;r<=10;r++) a.award(q,r%2===0,r);
+  assert.deepEqual([q.trophies,q.boxes,q.choices],[1950,59,5]);
+  assert.ok(q.earned>=4740 && q.earned<=33650);
+});
+
+test("every free draw ticket, independent skin odds and duplicate protection",()=>{
+  const counts=[0,0,0,0,0], skins=new Set();
+  for (let tierTicket=0;tierTicket<100;tierTicket++) {
+    let hits=0;
+    for (let skinTicket=0;skinTicket<100;skinTicket++) {
+      const stream=[tierTicket,skinTicket,0];
+      const c=a.draw(a.fresh(),()=>stream.shift());
+      assert.equal(c.shards,[10,20,50,125,500][c.tier]);
+      if(skinTicket===0) counts[c.tier]++;
+      if(c.skin) {hits++; skins.add(c.skin);}
+    }
+    assert.equal(hits,1);
+  }
+  assert.deepEqual(counts,[55,27,12,5,1]);
+  assert.deepEqual([...skins],["sun_ducker"]);
+  const p=a.fresh();
+  const apple=new Set(["sun_ducker"]);
+  assert.equal(a.draw(p,()=>0,apple).skin,"");
+  assert.equal(a.draw(p,()=>0).skin,"sun_ducker");
+  assert.equal(a.draw(a.fresh(),()=>0,apple).skin,"");
+  for(let i=0;i<8;i++) a.draw(p,()=>1);
+  assert.equal(p.choices,1);
+});
+
+integration("two seats, concurrent retries, invalid authority and pair reset",async()=>{
+  const players=[id(),id()];
+  const now=Date.UTC(2026,11,25,23,59,58);
+  const send=await duel(players,{},now);
+  await assert.rejects(send({},"a".repeat(64)));
+  await Promise.all([send(),send(),send()]);
+  const [p,q]=await Promise.all(players.map(read));
+  assert.deepEqual([p.trophies,p.boxes,q.trophies,q.earned],[10,1,3,25]);
+  for(let i=1;i<=10;i++) await (await duel([...players].reverse(),{},now))({side:-1});
+  const cap=await read(players[0]);
+  assert.equal(cap.trophies,100);
+  assert.equal(cap.last.reason,"Pair limit reached");
+  await (await duel(players,{mode:"rift"},now+3000))();
+  assert.equal((await read(players[0])).last.daily,20);
+  await (await duel(players))({interrupted:true});
+  await (await duel(players))({inputs:1});
+  assert.equal((await read(players[0])).trophies,110);
+  await assert.rejects((await duel([...players,id(),id()]))());
+  await assert.rejects((await duel([players[0],players[0]]))());
+});
+
+integration("atomic store, choice, verified purchase, spent refund and replay",async()=>{
+  const uid=id(),p=a.fresh();
+  p.earned=100;p.choices=1;
+  await wallet(uid).create(p);
+  const buy={action:"buy",version:1,id:"icon-1",price:100};
+  await assert.rejects(a.account(db,uid,{...buy,price:0}));
+  await Promise.all([a.account(db,uid,buy),a.account(db,uid,buy)]);
+  await assert.rejects(a.account(db,uid,{...buy,id:"icon-2"}));
+  await a.account(db,uid,{action:"choose",version:1,id:"frame-1",price:0});
+  assert.equal((await read(uid)).choices,0);
+  const product="com.alvin.entropy.shards.500";
+  await assert.rejects(a.account(db,uid,{action:"intent",id:product},false,true));
+  await a.account(db,uid,{action:"intent",id:product},true,true);
+  const second=await a.account(db,uid,{action:"intent",id:"com.alvin.entropy.shards.2600"},true,true);
+  assert.equal(second.intents,undefined);
+  const t={productId:product,appAccountToken:p.token,quantity:1,type:"Consumable",bundleId:"com.alvin.entropy",
+    environment:"Sandbox",purchaseDate:Date.now(),transactionId:String(Date.now())};
+  await assert.rejects(a.apple(db,uid,t,"Production"));
+  await a.apple(db,uid,t,"Sandbox");
+  await a.apple(db,uid,t,"Sandbox");
+  await assert.rejects(a.apple(db,id(),t,"Sandbox"));
+  assert.equal((await read(uid)).paid,500);
+  await a.account(db,uid,{...buy,id:"icon-2"});
+  t.revocationDate=Date.now();
+  await a.apple(db,uid,t,"Sandbox");
+  await a.apple(db,uid,t,"Sandbox");
+  const end=await read(uid);
+  assert.deepEqual([end.earned,end.paid,end.review],[0,0,true]);
+});
+
+integration("code lobby binding, private environment and signed seat isolation",async t=>{
+  const db=getFirestore(initializeApp({projectId:"demo-ascent-room-"+process.pid},"rooms"));
+  t.after(()=>db.terminate());
+  const teams=require("./team-match"), routing=require("./coliseum-routing");
+  const u=id(),v=id(),host=id()+id().slice(0,12),guest=id()+id().slice(0,12);
+  const prior=process.env.ASCENT_REWARDS;
+  process.env.ASCENT_REWARDS="1";
+  try {
+    const send=(uid,action,code)=>teams.update(db,uid,{...teams.route,mode:"dyson",size:2,
+      action,attempt:uid===u?host:guest,code});
+    const {code}=await send(u,"host");
+    assert.equal((await send(v,"enter",code)).pairLeft,10);
+    assert.equal((await send(u,"start",code)).status,"starting");
+    const root=teams.queue(db);
+    const slot=(await root.collection("rooms").doc(code).get()).get("slot");
+    const ref=root.collection("servers").doc(slot);
+    let key;
+    await routing.provision(ref,async (path,options)=>{
+      if (options) {
+        const env=JSON.parse(options.body).environment_variables;
+        assert.ok(env.every(x=>x.is_hidden));
+        key=env.find(x=>x.key==="ASCENT_KEY").value;
+        assert.equal(env.find(x=>x.key==="ASCENT_SLOT").value,slot);
+        return {request_id:id()};
+      }
+      return {status:"ready",fqdn:"127.0.0.1",ports:{gameport:{internal:7777,external:19870,protocol:"UDP"}}};
+    },async()=>{},teams);
+    const r1=await send(u,"room",code),r2=await send(v,"room",code);
+    assert.notEqual(r1.seat,r2.seat);
+    assert.equal(r1.ascentSlot,slot);
+    assert.ok(!JSON.stringify([r1,r2]).includes(key));
+    await a.settle(db,{slot,ended:Date.now(),side:-1,inputs:3,interrupted:false},key);
+    assert.equal((await a.account(db,v,{action:"read"})).trophies,10);
+    await ref.update({active:false});
+  } finally {
+    if (prior===undefined) delete process.env.ASCENT_REWARDS;
+    else process.env.ASCENT_REWARDS=prior;
+  }
+});
+
+test("pack excess boundary, exact coverage and no spendable catalog",()=>{
+  const p=a.fresh();
+  p.earned=56799;
+  assert.equal(a.allowed(p,500),true);
+  assert.equal(a.allowed(p,2600),false);
+  p.earned++;
+  assert.equal(a.allowed(p,500),false);
+  p.earned=0;
+  p.owned=[...catalog.shop,...catalog.skins].map(x=>x.id);
+  assert.equal(a.allowed(p,500),false);
+});
+
+integration("signed-in clients cannot read or mutate private records",async()=>{
+  const project="demo-ascent-rules-"+process.pid;
+  const base="http://127.0.0.1:18183";
+  const rules=require("node:fs").readFileSync(require.resolve("../firestore.rules"),"utf8");
+  const response=await fetch(base+"/emulator/v1/projects/"+project+":securityRules",{
+    method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({rules:{files:[{name:"firestore.rules",content:rules}]}})
+  });
+  assert.equal(response.status,200,await response.text());
+  const encode=x=>Buffer.from(JSON.stringify(x)).toString("base64url");
+  const uid=id(), now=Math.floor(Date.now()/1000);
+  const token=encode({alg:"none",typ:"JWT"})+"."+encode({aud:project,sub:uid,user_id:uid,
+    exp:now+3600,iat:now,auth_time:now,iss:"https://securetoken.google.com/"+project,
+    firebase:{sign_in_provider:"anonymous",identities:{}}})+".";
+  const headers={Authorization:"Bearer "+token,"Content-Type":"application/json"};
+  const root=base+"/v1/projects/"+project+"/databases/(default)/documents/";
+  assert.equal((await fetch(root+"players/"+uid,{headers})).status,404);
+  for (const path of ["ascentPlayers/"+uid,"ascentPlayers/"+uid+"/ledger/event",
+    "ascentPlayers/"+uid+"/days/today","ascentPlayers/"+uid+"/capsules/receipt",
+    "ascentPlayers/"+uid+"/unlocks/mastery-1","ascentOrders/test","ascentPairs/test",
+    "coliseumQueues/coliseum-teams-1/servers/test"]) {
+    assert.equal((await fetch(root+path,{headers})).status,403,path);
+    assert.equal((await fetch(root+path,{headers,method:"PATCH",body:'{"fields":{"paid":{"integerValue":"500"}}}'})).status,403,path);
+  }
+});
+
+integration("audit reconstructs both buckets and catches drift and repeated receipts",async()=>{
+  const uid=id(),opponent=id();
+  for(let n=0;n<3;n++) await (await duel([uid,opponent]))({side:-1});
+  const snapshot=await a.account(db,uid,{action:"buy",id:"icon-1",price:100,version:1});
+  const ledger=(await wallet(uid).collection("ledger").get()).docs.map(d=>({...d.data(),eventId:d.id}));
+  const audit=require("./ascent-audit.cjs");
+  assert.equal(audit({snapshot,ledger}).icon,3);
+  assert.throws(()=>audit({snapshot:{...snapshot,paid:1},ledger}),/wallet mismatch/);
+  assert.throws(()=>audit({snapshot,ledger:[...ledger,ledger[0]]}),/duplicate/);
+});
+
+test("yearly budgets at the common drop floor and trophy cap",()=>{
+  const stock=[...catalog.shop,...catalog.skins].reduce((s,item)=>s+item.amount,0);
+  assert.equal(stock,56800);
+  for(const [rounds,wins,boxes,total] of [[10,5,513,45480],[20,12,718,76000],[20,20,718,87680]]) {
+    const p=a.fresh();
+    for(let day=0;day<365;day++)
+      for(let n=1;n<=rounds;n++) a.award(p,n<=wins,n,()=>12);
+    assert.deepEqual([p.boxes,p.choices,p.earned],[boxes,catalog.choices.length,total]);
+  }
+});
+
+integration("revocation before pending delivery and out-of-order pack approval",async()=>{
+  const uid=id(),productId="com.alvin.entropy.shards.500";
+  const p=await a.account(db,uid,{action:"intent",id:productId},true,true);
+  const t={appAccountToken:p.token,quantity:1,type:"Consumable",bundleId:"com.alvin.entropy",
+    environment:"Sandbox",productId,purchaseDate:Date.now(),transactionId:String(Date.now())+"13"};
+  await a.apple(db,uid,{...t,revocationDate:Date.now()},"Sandbox");
+  await a.apple(db,uid,t,"Sandbox");
+  assert.equal((await read(uid)).paid,0);
+  await a.account(db,uid,{action:"intent",id:productId},true,true);
+  await a.account(db,uid,{action:"intent",id:productId},true,true);
+  await Promise.all(["11","12"].map(suffix=>a.apple(db,uid,{...t,transactionId:t.transactionId+suffix},"Sandbox")));
+  assert.equal((await read(uid)).paid,1000);
+});
+
+integration("new account mastery is server-only, mode and seat scoped, capped and atomic",async()=>{
+  const [uid,other]=[id(),id()];
+  const bad=await duel([uid,other]);
+  await assert.rejects(bad({recoveries:4}));
+  await bad({interrupted:true,recoveries:3});
+  await assert.rejects(a.account(db,uid,{action:"equip",id:"mastery-1"}));
+  await assert.rejects(a.account(db,uid,{action:"buy",id:"mastery-1",price:3,version:1}));
+  for (let i=0;i<5;i++) {
+    const send=await duel([uid,other]);
+    await Promise.all([send({recoveries:1}),send({recoveries:1})]);
+  }
+  for (let i=0;i<3;i++) await (await duel([other,uid],{mode:"rift"}))({side:-1,recoveries:3});
+  const p=await read(uid),q=await read(other);
+  assert.deepEqual(p.mastery,{dyson:3,rift:3,recovery:5});
+  assert.deepEqual(q.mastery,{dyson:0,rift:0,recovery:0});
+  assert.equal((await wallet(uid).collection("unlocks").get()).size,3);
+  for (const x of catalog.mastery) {
+    assert.equal(p.owned.filter(id=>id===x.id).length,1);
+    assert.equal((await a.account(db,uid,{action:"equip",id:x.id})).equipped,x.id);
+  }
+  assert.equal((await a.account(db,other,{action:"read",mastery:{dyson:99}})).mastery.dyson,0);
+});
+
+integration("deferred opening survives more duels and duplicate acknowledgment never pays twice",async()=>{
+  const [uid,other]=[id(),id()];
+  for(let i=0;i<4;i++) await (await duel([uid,other]))();
+  const p=await read(uid);
+  assert.equal(p.pending.length,3); // 10, third daily match, 40
+  const c=p.pending[0];
+  const slot=c.id.split("-")[0];
+  const receipt=(await a.account(db,uid,{action:"read",slot})).last;
+  assert.equal(receipt.capsules[0].id,c.id);
+  const acknowledge={action:"opened",id:c.id,price:0,skin:"solmolt"};
+  await a.account(db,other,acknowledge);
+  assert.equal((await read(uid)).pending.length,3);
+  await Promise.all([a.account(db,uid,acknowledge),a.account(db,uid,acknowledge)]);
+  const q=await read(uid);
+  assert.equal(q.pending.length,2);
+  assert.deepEqual(q.owned,p.owned);
+  assert.equal(q.earned,p.earned);
+  assert.deepEqual((await a.account(db,uid,{action:"read",slot})).last,receipt);
+  await assert.rejects(a.account(db,uid,{action:"opened",id:"../other"}));
+});
+
+integration("legacy balances, Apple unlocks and earned road milestone survive migration",async()=>{
+  const uid=id();
+  const p=a.fresh();
+  delete p.mastery;
+  delete p.capsuleVersion;
+  Object.assign(p,{trophies:52010,earned:454,paid:80,choices:3,boxes:37,
+    reveal:{slot:id(),drops:[40]},owned:["road-20"]});
+  await wallet(uid).create(p);
+  const skin=db.collection("players").doc(uid).collection("skins").doc("turtle");
+  await skin.set({owned:true,transactionId:"existing",acquisitionType:"apple_iap"});
+  await Promise.all([read(uid),read(uid)]);
+  const q=await read(uid);
+  assert.deepEqual([q.trophies,q.trophyOverflow,q.earned,q.paid,q.choices,q.boxes],[50000,2010,454,80,3,37]);
+  assert.deepEqual(q.owned.sort(),["road-20","road-25000","road-30000","road-35000",
+    "road-40000","road-45000","road-50000","solmolt","turtle"]);
+  assert.equal(q.pending.length,1);
+  assert.equal(q.pending[0].shards,40);
+  assert.equal((await skin.get()).get("transactionId"),"existing");
+  assert.equal((await skin.get()).get("ascentOwned"),true);
+  await a.account(db,uid,{action:"opened",id:q.pending[0].id});
+  assert.equal((await read(uid)).pending.length,0);
+});
+
+integration("no paid character can be bought with either Shard balance or unlocked by choice",async()=>{
+  const uid=id(),p=a.fresh();
+  p.earned=50000; p.paid=50000; p.choices=10;
+  await wallet(uid).create(p);
+  for (const [id,previous] of [["stripes",5000],["burponaut",10000],["flipshred",15000]]) {
+    for (const price of [0,previous/2,previous]) {
+      await assert.rejects(a.account(db,uid,{action:"buy",id,price,version:1}));
+      await assert.rejects(a.account(db,uid,{action:"choose",id,price,version:1}));
+    }
+  }
+  const snapshot=await a.account(db,uid,{action:"read"},true,true);
+  assert.deepEqual(snapshot.offers,[]);
+  assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices,snapshot.owned],[50000,50000,10,[]]);
+  assert.equal((await wallet(uid).collection("ledger").get()).size,0);
+  const legacy=id();
+  await wallet(legacy).create({...a.fresh(),owned:["stripes","burponaut","flipshred"]});
+  assert.deepEqual((await read(legacy)).owned,["stripes","burponaut","flipshred"]);
+});
+
+integration("early unlocks charge once and leave both milestone badges free",async()=>{
+  const uid=id(),rival=id(),p=a.fresh();
+  p.earned=16500;
+  await wallet(uid).create(p);
+  const skins=db.collection("players").doc(uid).collection("skins");
+  const buy=(id,price)=>a.account(db,uid,{action:"buy",id,price,version:1});
+  await assert.rejects(buy("sun_ducker",2500));
+  await assert.rejects(buy("turtle",1499));
+  for (const [id,amount] of [["turtle",1500],["solmolt",15000]]) {
+    await Promise.all([buy(id,amount),buy(id,amount)]);
+    assert.equal((await skins.doc(id).get()).get("ascentSource"),"shards");
+  }
+  assert.equal((await read(uid)).earned,0);
+  assert.equal((await wallet(uid).collection("ledger").get()).size,2);
+  for (const [id,at] of [["turtle",20000],["solmolt",50000]]) {
+    await wallet(uid).update({trophies:at-1});
+    await (await duel([uid,rival]))();
+    const q=await read(uid);
+    assert.equal(q.owned.filter(x=>x===id).length,1);
+    assert.ok(q.owned.includes("road-"+at));
+    assert.ok(!q.last.grants.includes(id));
+    assert.equal((await skins.doc(id).get()).get("ascentSource"),"shards");
+    assert.equal((await buy(id,at===20000?1500:15000)).earned,q.earned);
+  }
+});
+
+integration("no debit after a free Road grant or restored Apple ownership",async()=>{
+  const uid=id(),p=a.fresh();
+  p.earned=17000;
+  p.trophies=19999;
+  await wallet(uid).create(p);
+  await (await duel([uid,id()]))();
+  const earned=(await read(uid)).earned;
+  const skin=db.collection("players").doc(uid).collection("skins").doc("solmolt");
+  await skin.create({owned:true,acquisitionType:"apple_iap",transactionId:"prior"});
+  for(const [id,price] of [["turtle",1500],["solmolt",15000]]) {
+    const q=await a.account(db,uid,{action:"buy",version:1,id,price});
+    assert.equal(q.earned,earned);
+    assert.ok(q.owned.includes(id));
+  }
+  assert.equal((await skin.get()).get("transactionId"),"prior");
+});
+
+integration("Shard prices, existing Apple inventory and automatic Road ownership",async()=>{
+  const uid=id(), rival=id(), p=a.fresh();
+  p.earned=20000;
+  p.trophies=19999;
+  await wallet(uid).create(p);
+  const skins=db.collection("players").doc(uid).collection("skins");
+  await skins.doc("stripes").create({owned:true,acquisitionType:"apple_iap"});
+  const buy={action:"buy",version:1,id:"sun_ducker",price:5000};
+  assert.ok((await read(uid)).owned.includes("stripes"));
+  await assert.rejects(a.account(db,uid,{...buy,id:"solmolt",price:0}));
+  await assert.rejects(a.account(db,uid,{...buy,id:"turtle",price:0}));
+  await assert.rejects(a.account(db,uid,{...buy,id:"burponaut"}));
+  await Promise.all([1,2].map(()=>a.account(db,uid,{...buy,id:"sun_ducker"})));
+  const q=await read(uid);
+  assert.equal(q.earned,15000);
+  assert.equal((await skins.doc("sun_ducker").get()).get("ascentSource"),"shards");
+  assert.ok(q.owned.includes("sun_ducker") && q.owned.includes("stripes"));
+  await (await duel([uid,rival]))();
+  assert.equal((await skins.doc("turtle").get()).get("ascentSource"),"road");
+  await wallet(uid).update({trophies:49999});
+  const final=await duel([uid,rival]);
+  await Promise.all([final(),final()]);
+  const r=await read(uid);
+  assert.equal(r.trophies,50000);
+  assert.equal(r.last.trophies,1);
+  assert.equal((await skins.doc("solmolt").get()).get("ascentSource"),"road");
+  assert.deepEqual(r.last.grants.filter(x=>x==="solmolt"),["solmolt"]);
+});
+
+test("choice credit never exceeds remaining designs and old balances are preserved",()=>{
+  const p=a.fresh();
+  p.owned=catalog.choices.slice(1).map(x=>x.id);
+  for(let i=0;i<30;i++) a.draw(p,()=>12);
+  assert.equal(p.choices,1);
+  p.choices--;
+  p.owned.push(catalog.choices[0].id);
+  for(let i=0;i<10;i++) a.draw(p,()=>12);
+  assert.equal(p.choices,0);
+  p.choices=17;
+  for(let i=0;i<10;i++) a.draw(p,()=>12);
+  assert.equal(p.choices,17);
+});
+
+integration("concurrent top-ups reserve inventory and stale holds expire without losing orders",async()=>{
+  const uid=id(),p=a.fresh();
+  p.earned=56799;
+  await wallet(uid).create(p);
+  const productId="com.alvin.entropy.shards.500";
+  const reserve=()=>a.account(db,uid,{action:"intent",id:productId},true,true);
+  const attempts=await Promise.allSettled([reserve(),reserve()]);
+  assert.equal(attempts.filter(x=>x.status==="fulfilled").length,1);
+  const state=(await wallet(uid).get()).data();
+  assert.equal(state.intents[500].count,1);
+  assert.equal(a.allowed(state,500),false);
+  assert.equal(a.allowed(state,500,new Set(),state.intents[500].holdUntil),true);
+  await a.apple(db,uid,{productId,appAccountToken:p.token,quantity:1,type:"Consumable",
+    bundleId:"com.alvin.entropy",environment:"Sandbox",purchaseDate:Date.now(),
+    transactionId:String(Date.now())+"501"},"Sandbox");
+  const q=await a.account(db,uid,{action:"read"},true,true);
+  assert.equal(q.paid,500);
+  assert.deepEqual(q.offers,[]);
+  const owner=id(), other=a.fresh();
+  other.earned=35299;
+  await wallet(owner).create(other);
+  const skins=db.collection("players").doc(owner).collection("skins");
+  for (const x of catalog.skins.filter(x=>x.amount)) await skins.doc(x.id).create({owned:true});
+  const ownerOffers=await a.account(db,owner,{action:"read"},true,true);
+  assert.deepEqual(ownerOffers.offers,[productId]);
+});
+
+integration("current receipt can be opened despite a long pending queue, with no lost older rewards",async()=>{
+  const uid=id(),p=a.fresh();
+  const w=wallet(uid);
+  await w.create(p);
+  const ended=Date.UTC(2026,11,24,9);
+  await w.collection("days").doc("2026-12-24").create({count:2});
+  const batch=db.batch();
+  for (let i=0;i<30;i++) {
+    const key=id()+"-0";
+    batch.create(w.collection("capsules").doc(key),{id:key,shards:10,tier:0,skin:"",ended:i+1});
+  }
+  await batch.commit();
+  await (await duel([uid,id()],{},ended))();
+  const view=await read(uid);
+  assert.equal(view.pending.length,24);
+  assert.equal(view.last.capsules.length,2);
+  const [current,second]=view.last.capsules.map(c=>c.id);
+  assert.ok(view.pending.some(x=>x.id===current));
+  assert.ok(view.pending.some(x=>x.id===second));
+  await a.account(db,uid,{action:"opened",id:current});
+  assert.equal((await w.collection("capsules").get()).size,31);
+  assert.ok((await read(uid)).pending.some(x=>x.id===second));
+  await a.account(db,uid,{action:"opened",id:second});
+  assert.equal((await w.collection("capsules").get()).size,30);
+  assert.ok(!(await read(uid)).pending.some(x=>x.id===current));
+});
+
+integration("v23 provisioning verifies original skins by seat, keeps Ascent looks and excludes CPU credentials",async()=>{
+  const routing=require("./coliseum-routing"),teams=require("./team-match");
+  const players=[id(),id()];
+  const inventory=uid=>db.collection("players").doc(uid).collection("skins");
+  await inventory(players[0]).doc("stripes").create({owned:true,acquisitionType:"apple_iap"});
+  await inventory(players[0]).doc("solmolt").create({owned:false});
+  await inventory(players[0]).doc("bad|turtle").create({owned:true});
+  await inventory(players[1]).doc("turtle").create({owned:true,ascentOwned:true});
+  await inventory(players[1]).doc("solmolt").create({owned:true,ascentOwned:true});
+  await wallet(players[0]).create({...a.fresh(),owned:["pose-1"],equipped:"pose-1"});
+  await wallet(players[1]).create({...a.fresh(),equipped:"pose-3"});
+  const other=[id(),id()];
+  await wallet(other[0]).create({...a.fresh(),owned:["emote-2"],equipped:"emote-2"});
+  await wallet(other[1]).create({...a.fresh(),owned:["epic-1"],equipped:"epic-1"});
+  for (const [size,humans,scored] of [[2,2,true],[2,2,false],[4,2,false],[4,4,false]]) {
+    const ref=teams.queue(db).collection("servers").doc();
+    const members=[...players,...other].slice(0,humans);
+    const seats=members.map(()=>randomBytes(24).toString("hex"));
+    while(seats.length<size) seats.push("cpu");
+    await ref.create({...teams.route,players:members,seats,match:ref.id,active:true,state:"reserved",
+      deadline:Date.now()+60000,...(scored?{ascentKey:randomBytes(32).toString("hex")}:{})});
+    await routing.provision(ref,async(path,options)=>{
+      if (!options) return {status:"ready",fqdn:"127.0.0.1",
+        ports:{gameport:{internal:7777,external:19870,protocol:"UDP"}}};
+      const env=JSON.parse(options.body).environment_variables;
+      const info=env.find(x=>x.key==="BOUNDARY_SKINS");
+      assert.equal(info.is_hidden,true);
+      const expected=["beard|stripes","beard|turtle|solmolt"];
+      while(expected.length<size) expected.push("beard");
+      assert.deepEqual(info.value.split(","),expected);
+      const looks=env.find(x=>x.key==="ASCENT_LOOKS");
+      assert.equal(looks.is_hidden,true);
+      assert.equal(looks.value,size===2?"pose-1,":humans===4?"pose-1,,emote-2,epic-1":"pose-1,,,");
+      for (const key of ["ASCENT_SLOT","ASCENT_KEY"])
+        assert.equal(env.some(x=>x.key===key),scored);
+      return {request_id:id()};
+    },async()=>{},teams);
+    await ref.update({active:false});
+  }
+});
+
+test("only catalog-approved equipped looks can be sent to a match",()=>{
+  for (const item of ["road-20","pose-1","mastery-1","epic-2","emote-3"])
+    assert.equal(a.equippedLook({owned:[item],equipped:item}),item);
+  for (const item of ["road-5","road-10","pose-1,emote-3","stripes","unknown"])
+    assert.equal(a.equippedLook({owned:[item],equipped:item}),"");
+  assert.equal(a.equippedLook({owned:[],equipped:"emote-1"}),"");
+  assert.equal(a.equippedLook(undefined),"");
+});

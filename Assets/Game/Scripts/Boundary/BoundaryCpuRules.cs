@@ -6,6 +6,14 @@ public static class BoundaryCpuRules
 {
     public const float CityFloorProbeLift = 2.5f - PlayerMovement.StandingCenterHeight;
 
+    // The smaller signed-seat magnitude breaks ties identically on both bots.
+    public static bool IsPrimaryCollector(int seat, int allySeat, float distanceSquared, float allyDistanceSquared) =>
+        seat * allySeat <= 0 || distanceSquared < allyDistanceSquared ||
+        (distanceSquared == allyDistanceSquared && Mathf.Abs(seat) < Mathf.Abs(allySeat));
+
+    public static float LaunchCost(float travel, float flight, float climb, float defenderRange) =>
+        travel / 12f + flight + Mathf.Max(0f, climb) * .12f + Mathf.Max(0f, 12f - defenderRange) * .18f;
+
     public static Vector3 CitySteeringStick(Vector3 heading, float cruise, Vector3 velocity, float acceleration)
     {
         Vector3 flat = Vector3.ProjectOnPlane(velocity, Vector3.up);

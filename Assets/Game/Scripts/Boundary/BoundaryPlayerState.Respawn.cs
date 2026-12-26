@@ -33,8 +33,10 @@ public sealed partial class BoundaryPlayerState
         // The live controller can use a shorter capsule than its authored standing dimensions.
         // Sample its real feet before hiding the passenger and disabling its colliders.
         LandingFootOffset = Mathf.Max(.05f, movement.rb.position.y - movement.TransitPhysicsFeet.y);
+        movement.ResetArrivalPose();
         serverDeathSent=true;
-        match.FumbleStar(this);
+        if (match.Rings.active) match.ServerLoseRings(this,voidFall);
+        else match.FumbleStar(this);
         GetComponent<PlayerAbilities>()?.ResetOverthrowLife();
         lastDisplacer=null;
         lastDisplacementAt=float.NegativeInfinity;
@@ -43,7 +45,7 @@ public sealed partial class BoundaryPlayerState
         SetState(BoundaryKnockoutState.Consumed);
         match.TryGetFlagshipRespawn(this, out var site);
         nextLandingCheck = match.NetworkTime + .25;
-        arrival.value=new Arrival {deadline=match.NetworkTime+(voidFall ? 2d : 4d),
+        arrival.value=new Arrival {deadline=match.NetworkTime+(voidFall ? 4d : 6d),
             site=site,waiting=true,fall=voidFall};
         HideForArrival();
     }
@@ -52,6 +54,14 @@ public sealed partial class BoundaryPlayerState
     {
         if (hiddenForRespawn) return;
         hiddenForRespawn=true;
+        // The replicated arrival edge runs once on each observer. Site edits while
+        // waiting do not replay a knockout. A fall has no attributed attacker.
+        if (SystemInfo.graphicsDeviceType!=UnityEngine.Rendering.GraphicsDeviceType.Null)
+        {
+            GetComponent<AscentAppearance>()?.SetRespawning(true);
+            if (!VoidRespawn && TryGetOpponent(this,out var opponent))
+                opponent.GetComponent<AscentAppearance>()?.OnOpponentEliminated(transform);
+        }
         HidePodPassenger();
         foreach(var c in GetComponentsInChildren<Collider>(true))
             if(c.enabled) {disabledForArrival.Add(c); c.enabled=false;}
@@ -79,6 +89,7 @@ public sealed partial class BoundaryPlayerState
     {
         if(!hiddenForRespawn) return;
         hiddenForRespawn=false;
+        GetComponent<AscentAppearance>()?.SetRespawning(false);
         foreach(var r in hiddenForArrival) if(r) r.forceRenderingOff=false;
         foreach(var c in disabledForArrival) if(c) c.enabled=true;
         hiddenForArrival.Clear();
@@ -114,6 +125,7 @@ public sealed partial class BoundaryPlayerState
         if (!match.TryGetFlagshipRespawn(this, out var landing)) return true;
         var record=arrival.value;
         record.site = landing;
+        movement.ResetArrivalPose();
         movement.rb.position=record.site;
         transform.position=record.site;
         GetComponent<NetworkTransform>()?.ForceSync();

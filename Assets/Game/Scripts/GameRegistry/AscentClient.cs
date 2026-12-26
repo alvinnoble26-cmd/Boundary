@@ -1,0 +1,199 @@
+using System;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.Networking;
+
+[Serializable]
+public class AscentCatalog
+{
+    [Serializable] public class Item
+    {
+        public int at, amount;
+        public string name, id, skin, goal;
+        public string Label => name == "Shards" ? amount + " Shards" :
+            name == "Capsule" ? "Mystery capsule" : name;
+        public bool Skin => name.EndsWith(" skin",StringComparison.Ordinal) || SkinAssetCatalog.Normalize(id)==id;
+    }
+    public Item[] road, shop, choices, skins, mastery;
+    static AscentCatalog current;
+    public static AscentCatalog Load() => current ??= JsonUtility.FromJson<AscentCatalog>(Resources.Load<TextAsset>("Ascent").text);
+    public static readonly int[] Thresholds = {0,250,500,1000,1500,2500,4000,6000,8000,10000,15000,20000,25000,30000,35000,40000,45000,50000};
+    public static readonly string[] Chapters = {"Underground","Lower City","Neon District","Skybridge","Coliseum","Upper Metropolis","Storm Zone","Stratosphere","Orbital Station","Void","Event Horizon","Singularity","Starforge","Solar Wind","Helios","Pulsar","Supernova","Zenith"};
+    public static int Chapter(int trophies) => Array.FindLastIndex(Thresholds, t => t <= trophies);
+    public int Next(int trophies) => Array.FindIndex(road, x => x.at > trophies);
+    public Item Find(string id) => Array.Find(road,x=>x.id==id) ?? Array.Find(shop,x=>x.id==id) ?? Array.Find(choices,x=>x.id==id) ?? Array.Find(mastery,x=>x.id==id);
+    // Keep original characters separate. Find() is also used to choose the procedural suit renderer.
+    public Item Character(string id) => Array.Find(skins,x=>x.id==id);
+}
+
+[Serializable]
+internal class AscentProgress
+{
+    [Serializable] public class Capsule
+    {
+        public string id, skin;
+        public int tier, shards;
+        public int Swipes => 3+Mathf.Clamp(tier/2,0,2);
+    }
+    [Serializable] public class Mastery
+    {
+        public int dyson, rift, recovery;
+        public int Count(string id) => id switch {
+            "mastery-1" => dyson, "mastery-2" => rift, "mastery-3" => recovery, _ => 0
+        };
+    }
+    public Mastery mastery = new();
+    public Capsule[] pending = Array.Empty<Capsule>();
+    public bool Pending(string id) => pending!=null && Array.Exists(pending,x=>x.id==id);
+    [Serializable] public class Receipt
+    {
+        public string slot, reason;
+        public int trophies, shards, daily, match, milestones, left;
+        public int[] drops;
+        public Capsule[] capsules;
+        public string[] grants;
+    }
+    public int earned, paid, trophies, daily, boxes, choices;
+    public string token, equipped;
+    public int[] remaining = {5,3,1,1};
+    public string[] owned = Array.Empty<string>(), offers = Array.Empty<string>();
+    public Receipt last, reveal;
+    public int Balance => earned + paid;
+    public bool Owns(string id) => owned != null && Array.IndexOf(owned,id) >= 0;
+}
+
+internal static class AscentClient
+{
+    internal static string Slot;
+    internal static event Action Changed;
+    static string owner;
+    static AscentProgress state;
+    static int sequence;
+#if UNITY_EDITOR
+    // PlayMode can replay a local emulator transcript without touching a signed-in profile.
+    internal static Func<string,string> EditorExchange { get; set; }
+#endif
+    internal static string Uid
+    {
+        get
+        {
+#if UNITY_EDITOR
+            if (EditorExchange!=null) return "ascent-editor-fixture";
+#endif
+            return FirebaseManager.I ? FirebaseManager.I.CurrentUser?.UserId : null;
+        }
+    }
+    internal static AscentProgress State => Uid != null && owner == Uid ? state : null;
+    internal static readonly string[] Packs = {"com.alvin.entropy.shards.500","com.alvin.entropy.shards.2600","com.alvin.entropy.shards.5300"};
+    internal static bool Pack(string id) => Array.IndexOf(Packs,id) >= 0;
+    [Serializable] class Request
+    {
+        public string action, id, slot, jws;
+        public int version = 1, price;
+    }
+
+    internal static async Task<bool> Send(string action = "read",string id = "",int price = 0,string jws = null)
+    {
+        var uid = Uid;
+        if (uid == null) return false;
+        int ticket = ++sequence;
+        try
+        {
+            var payload = new Request {action=action,id=id,price=price,slot=Slot,jws=jws};
+            string json = JsonUtility.ToJson(payload);
+#if UNITY_EDITOR
+            if (EditorExchange!=null) return Receive(uid,EditorExchange(json));
+#endif
+            var token = await FirebaseManager.I.GetIdTokenAsync();
+            if (uid != Uid || string.IsNullOrEmpty(token)) return false;
+            using var req = new UnityWebRequest("https://us-central1-entropy-7c113.cloudfunctions.net/ascentAccount","POST");
+            req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.timeout = 10;
+            req.SetRequestHeader("Authorization","Bearer "+token);
+            req.SetRequestHeader("Content-Type","application/json");
+            await req.SendWebRequest();
+            if (req.result != UnityWebRequest.Result.Success || Uid != uid) return false;
+            if (action == "verify") { _ = Send(); return true; }
+            if (ticket != sequence)
+            {
+                if (action != "read") return await Send();
+                return false;
+            }
+            return Receive(uid,req.downloadHandler.text);
+        }
+        catch (Exception) { return false; }
+    }
+
+    static bool Receive(string uid,string json)
+    {
+        var updated = JsonUtility.FromJson<AscentProgress>(json);
+        if (uid!=Uid || updated?.remaining?.Length!=4 || updated.owned==null || string.IsNullOrEmpty(updated.token)) return false;
+        updated.mastery ??= new AscentProgress.Mastery();
+        updated.pending ??= Array.Empty<AscentProgress.Capsule>();
+        owner = uid;
+        state = updated;
+        Changed?.Invoke();
+        return true;
+    }
+
+    internal static async Task LoadResult(TMPro.TMP_Text label)
+    {
+        // A reused result label must never open the previous duel's receipt.
+        var oldButton=label.GetComponent<UnityEngine.UI.Button>();
+        if(oldButton) oldButton.onClick.RemoveAllListeners();
+        label.raycastTarget=false;
+        AscentPanel.CloseReveal(label.transform.parent);
+        var slot = Slot;
+        var account = Uid;
+        if (string.IsNullOrEmpty(slot)) { label.text = "Unranked  /  No career rewards"; return; }
+        label.text = "Confirming duel rewards...";
+        for (int i = 0; i < 6 && label && Slot == slot && account==Uid; i++)
+        {
+            await Send();
+            if (!label || Slot != slot || account!=Uid) return;
+            var r = State?.last;
+            if (r?.slot == slot)
+            {
+                var catalog=AscentCatalog.Load();
+                string summary = !string.IsNullOrEmpty(r.reason) ? r.reason :
+                    $"+{r.trophies} trophies    +{r.shards} Shards    {r.left} pair rewards left today\n" +
+                    $"Match {r.match}    Daily {r.daily}    Road {r.milestones}";
+                foreach (var id in r.grants ?? Array.Empty<string>())
+                {
+                    var reward=catalog.Find(id);
+                    if (reward!=null && reward.name!="Capsule" && reward.name!="Shards")
+                        summary += "    /    " + (catalog.Character(reward.skin)?.Label ?? reward.Label);
+                }
+                label.text=summary;
+                BindCapsules();
+
+                void BindCapsules()
+                {
+                    if (!label || Slot!=slot || Uid!=account) return;
+                    var pending=r.capsules?.FirstOrDefault(x=>State?.Pending(x.id)==true);
+                    label.raycastTarget=pending!=null;
+                    var button=label.GetComponent<UnityEngine.UI.Button>();
+                    if(button) button.onClick.RemoveAllListeners();
+                    if (pending==null)
+                    {
+                        label.text=summary+(r.drops?.Length>0 ? $"    /    Capsules +{r.drops.Sum()}" : "");
+                        return;
+                    }
+                    label.text=summary+"    /    TAP TO OPEN";
+                    if (!button) button=label.gameObject.AddComponent<UnityEngine.UI.Button>();
+                    button.onClick.AddListener(()=>{
+                        if(!label || Slot!=slot || Uid!=account || State?.Pending(pending.id)!=true) return;
+                        SfxManager.PlayAscentClick();
+                        AscentPanel.Reveal((RectTransform)label.transform.parent,pending,BindCapsules);
+                    });
+                }
+                return;
+            }
+            await Task.Delay(1500);
+        }
+        if (label && slot == Slot && account==Uid) label.text = "Rewards pending  /  Check The Ascent";
+    }
+}

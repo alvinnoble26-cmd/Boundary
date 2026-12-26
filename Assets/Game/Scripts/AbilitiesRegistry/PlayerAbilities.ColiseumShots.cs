@@ -37,10 +37,16 @@ public partial class PlayerAbilities
         return count;
     }
 
+    private Bounds flareFooting;
+    private double flareStarted;
+
     private void CarveStarFlare(Vector3 from, Vector3 aim, BoundaryPlayerState caster)
     {
+        // Recoil moves the caster before the sustained damage ticks run.
+        flareFooting = CityFractureWorld.FlareFooting(caster, aim);
         var match = BoundaryMatchController.Instance;
         if (match == null) return;
+        flareStarted = match.NetworkTime;
         float remaining = HollowAbility.MaximumRange;
         var source = caster;
         for (int i=0;i<=4 && remaining>0.01f;i++)
@@ -71,26 +77,30 @@ public partial class PlayerAbilities
     private void DamageStarFlare(Vector3 origin, Vector3 direction, float duration, BoundaryPlayerState caster)
     {
         int count = TraceStarFlare(origin,direction,HollowAbility.MaximumRange,caster,beamPath,beamCredits,true);
-        BoundaryPlayerState.TryGetOpponent(caster,out var foe);
-        bool hitFoe = false, hitCaster = false;
+        var fighters = BoundaryPlayerState.Fighters;
+        int hits = 0;
         for (int i = 1; i < count; i++)
         {
             bool reflected = beamCredits[i-1] != caster;
-            var victim = reflected ? caster : foe;
             if (reflected && !flareParryCredited)
             {
                 BoundaryMatchController.Instance.AwardControl(beamCredits[i-1],DomainOverthrowRules.ClashAward);
                 flareParryCredited = true;
             }
-            Vector3 point = victim.transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.TargetCenterHeight);
             Vector3 a = beamPath[i-1], b = beamPath[i];
             if (CityBaseBlocksShot(a,b)) return;
-            CityFractureWorld.InScene(gameObject.scene)?.VaporizeBeamDebris(a, b);
-            if (victim == null || (reflected ? hitCaster : hitFoe)) continue;
-            if (CosmicFieldRules.SegmentDistance(point,a,b) > HollowAbility.BlastRadius || CityFractureWorld.ShieldBlocks(victim,a))
-                continue;
-            victim.ServerTryApplyCityHit(beamCredits[i-1], HollowAbility.DamagePerSecond * duration, b - a);
-            if (reflected) hitCaster = true; else hitFoe = true;
+            CityFractureWorld.InScene(gameObject.scene)?.BlastBeamDebris(a, b, reflected ? default : flareFooting, flareStarted);
+            var source = beamCredits[i-1];
+            for (int j = 0; source && j < fighters.Count; j++)
+            {
+                var victim = fighters[j];
+                if (!source.IsOpponent(victim) || (hits & (1 << j)) != 0) continue;
+                Vector3 point = victim.transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.TargetCenterHeight);
+                if (CosmicFieldRules.SegmentDistance(point,a,b) > HollowAbility.BlastRadius || CityFractureWorld.ShieldBlocks(victim,a))
+                    continue;
+                victim.ServerTryApplyCityHit(source, HollowAbility.DamagePerSecond * duration, b - a);
+                hits |= 1 << j;
+            }
         }
     }
 

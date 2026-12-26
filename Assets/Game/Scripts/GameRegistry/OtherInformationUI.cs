@@ -83,7 +83,12 @@ public sealed class OtherInformationUI : MonoBehaviour
         deleteAccountButton = MakeButton("DeleteAccount", informationPanel.transform, "DELETE ACCOUNT",
             new Vector2(0, -161), new Vector2(560, 88));
         deleteAccountText = deleteAccountButton.GetComponentInChildren<TMP_Text>();
+#if UNITY_IOS && !UNITY_EDITOR
+        deleteAccountText.text = "MANAGE ACCOUNT";
+        deleteAccountButton.onClick.AddListener(() => FirebaseManager.I?.OpenAccount(true));
+#else
         deleteAccountButton.onClick.AddListener(DeleteAccountClicked);
+#endif
         MakeButton("Back", informationPanel.transform, "BACK", new Vector2(0, -290), new Vector2(250, 88))
             .onClick.AddListener(Close);
     }
@@ -92,6 +97,9 @@ public sealed class OtherInformationUI : MonoBehaviour
     {
         if (optionsButton == null || optionsMenu == null || informationPanel == null)
             return;
+
+        if (deleteConfirmationExpiresAt > 0f && Time.unscaledTime >= deleteConfirmationExpiresAt)
+            CancelDeleteConfirmation();
 
         bool shouldShow = optionsMenu.activeInHierarchy && !informationPanel.activeSelf;
         if (optionsButton.gameObject.activeSelf != shouldShow)
@@ -145,14 +153,23 @@ public sealed class OtherInformationUI : MonoBehaviour
 
     private void Close()
     {
+        CancelDeleteConfirmation();
         informationPanel.SetActive(false);
         optionsMenu.SetActive(true);
     }
 
+    private void CancelDeleteConfirmation()
+    {
+        if (deleteConfirmationExpiresAt <= 0f) return;
+        deleteConfirmationExpiresAt = 0f;
+        deleteAccountText.text = "DELETE ACCOUNT";
+    }
+
     private async void DeleteAccountClicked()
     {
-        if (FirebaseManager.I == null || deleteAccountButton == null) return;
-        if (Time.unscaledTime > deleteConfirmationExpiresAt)
+        if (FirebaseManager.I == null || !deleteAccountButton || !deleteAccountButton.isActiveAndEnabled ||
+            !deleteAccountButton.interactable) return;
+        if (Time.unscaledTime >= deleteConfirmationExpiresAt)
         {
             deleteConfirmationExpiresAt = Time.unscaledTime + 6f;
             deleteAccountText.text = "TAP AGAIN TO DELETE";
@@ -165,14 +182,14 @@ public sealed class OtherInformationUI : MonoBehaviour
         try
         {
             await FirebaseManager.I.DeletePlayerAccountAsync();
-            deleteAccountText.text = "ACCOUNT DELETED";
+            if (deleteAccountText) deleteAccountText.text = "ACCOUNT DELETED";
         }
         catch (Exception exception)
         {
             Debug.LogError("[Account] Could not delete account: " + exception.Message);
-            deleteAccountText.text = "DELETE FAILED — TRY AGAIN";
+            if (deleteAccountText) deleteAccountText.text = "DELETE FAILED — TRY AGAIN";
         }
-        finally { deleteAccountButton.interactable = true; }
+        finally { if (deleteAccountButton) deleteAccountButton.interactable = true; }
     }
 
     private GameObject Ui(string name, Transform parent, Color color)
@@ -219,7 +236,13 @@ public sealed class OtherInformationUI : MonoBehaviour
         rect.anchoredPosition = position;
         Button button = gameObject.AddComponent<Button>();
         button.targetGraphic = gameObject.GetComponent<Image>();
-        Label(text, gameObject.transform, theme != null ? Mathf.RoundToInt(theme.buttonSize) : 23, Vector2.zero, size).raycastTarget = false;
+        int fontSize = theme != null ? Mathf.RoundToInt(theme.buttonSize) : 23;
+        var label = Label(text, gameObject.transform, fontSize, Vector2.zero, size - new Vector2(28f, 8f));
+        label.raycastTarget = false;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.fontSizeMax = fontSize;
+        label.fontSizeMin = Mathf.Min(20, fontSize);
+        label.enableAutoSizing = true;
         gameObject.AddComponent<UIAnimator>().ConfigureButton(false);
         return button;
     }

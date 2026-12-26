@@ -23,7 +23,7 @@ public struct StarMatchState : IPackedAuto
     public const float PickupRadius = 9.375f;
     internal const float PickupCooldown = 1f;
     public const float ChargeSeconds = 1.15f;
-    public const float BlasterSpeed = 20f;
+    public const float BlasterSpeed = 25f;
     // Retain the existing entry points for older charge requests and playback.
     public static float ChargedSpeed(float duration) => BlasterSpeed;
 
@@ -88,9 +88,13 @@ public struct StarMatchState : IPackedAuto
         return r2 >= 63 * 63 && r2 <= 216 * 216 && point.y >= LowerLimitAt(point) && point.y <= UpperPlayLimit;
     }
 
-    public static bool CanReachBall(Vector3 origin, Vector3 ball) =>
-        (origin - ball).sqrMagnitude <= PickupRadius * PickupRadius &&
-        !Physics.Linecast(origin, ball, 1 << 3, QueryTriggerInteraction.Ignore);
+    public static bool CanReachBall(Vector3 origin, Vector3 ball) => PickupHint(origin, ball) == null;
+
+    internal static string PickupHint(Vector3 origin, Vector3 ball)
+    {
+        if (!((origin - ball).sqrMagnitude <= PickupRadius * PickupRadius)) return "Move closer";
+        return Physics.Linecast(origin, ball, 1 << 3, QueryTriggerInteraction.Ignore) ? "Blocked by cover" : null;
+    }
 
     public static bool ValidAim(Vector3 aim) => aim.sqrMagnitude > .001f && aim.sqrMagnitude < 1e6f;
 
@@ -128,6 +132,11 @@ public partial class PlayerAbilities
             if (!carrying) return null;
             EnsureBow();
         }
+        if (characterModel && bowSkinId == "burponaut")
+        {
+            burponautIntake = carrying ? Mathf.MoveTowards(burponautIntake, 1f, Time.deltaTime * 3.5f) : 0f;
+            CharacterSkinArt.Charge(characterModel, charging ? Mathf.Clamp01(progress) : burponautIntake * .65f);
+        }
         bool local = camera && camera.GameplayCamera && isOwner;
         starBow.Present(local ? camera.GameplayCamera.transform : transform, local, carrying, charging, progress);
         if (local) camera.SetStarArms(starBow.gameObject.activeSelf);
@@ -141,6 +150,7 @@ public partial class PlayerAbilities
         root.transform.SetParent(transform, false);
         starBow = root.AddComponent<StarBowView>();
         starBow.SetSkin(bowSkinId);
+        root.SetActive(false); // Only a possession update may show the receiver.
     }
 
     internal void SetStarPose(bool carrying)
@@ -149,9 +159,27 @@ public partial class PlayerAbilities
         for (int i = 0; i < 3; i++)
         {
             var button = GetAbilityButton(i);
-            if (button) SetStarDim(button.gameObject, carrying);
+            if (!button) continue;
+            SetStarDim(button.gameObject, carrying);
+            SetCarryInput(button.gameObject, carrying);
         }
         coliseumControls?.SetStarDimmed(carrying);
+    }
+
+    private void SetCarryInput(GameObject target, bool carrying)
+    {
+        // Keep the authored circle/sector hit areas. These controls can explain
+        // a failed tap while dimmed without starting or releasing a cast.
+        if (target.TryGetComponent<AbilityReleaseButton>(out var direct))
+        {
+            if (carrying) direct.OnCancel(null);
+            direct.starHolder = carrying ? this : null;
+        }
+        if (target.TryGetComponent<AbilityTouchTransferTarget>(out var transfer))
+        {
+            if (carrying) transfer.CancelTransferredTouch();
+            transfer.starHolder = carrying ? this : null;
+        }
     }
 
     private static void SetStarDim(GameObject target, bool carrying)
@@ -159,7 +187,8 @@ public partial class PlayerAbilities
         var group = target.GetComponent<CanvasGroup>();
         if (!group) group = target.AddComponent<CanvasGroup>();
         group.alpha = carrying ? .35f : 1;
-        group.blocksRaycasts = !carrying;
+        group.interactable = !carrying;
+        group.blocksRaycasts = true;
     }
 
     internal void StarButton(bool throwing, Vector3 direction, bool soft)
@@ -192,6 +221,7 @@ public partial class PlayerAbilities
     internal void ShowStarThrow(Vector3 aim)
     {
         if (Application.isBatchMode) return;
+        if (isOwner) BoundaryHUD.StarReleased(this);
         EnsureBow();
         starBow.Release(aim, TryGetComponent<PlayerMovement>(out var rider) ? rider.WorldVelocity : Vector3.zero);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -211,4 +241,103 @@ public partial class PlayerAbilities
         BoundaryMatchController.Instance?.CancelStarCharge(GetComponent<BoundaryPlayerState>());
     }
 #endif
+}
+
+// Server-local evidence for one result sentence. No extra replicated fields,
+// per-frame traffic, player names, or footage are needed.
+public struct DecisivePlay
+{
+    private int releasedBy, receivedBy, tieScore, stoppedSide;
+    private bool bank, slice, passed;
+
+    public void Catch(int seat)
+    {
+        passed = seat != releasedBy && seat * releasedBy > 0;
+        receivedBy = seat;
+        releasedBy = 0;
+        bank = slice = false;
+    }
+
+    public void Release(int seat)
+    {
+        passed &= receivedBy == seat;
+        releasedBy = seat;
+        receivedBy = 0;
+        bank = slice = false;
+    }
+
+    public void Impact() { if (releasedBy != 0) bank = true; }
+
+    public void Deflect(int seat, bool bySlice)
+    {
+        // An intervention invalidates the previous pass and bank attribution.
+        this = default;
+        releasedBy = seat;
+        slice = bySlice;
+    }
+
+    public readonly string Dyson(int side, int otherScore)
+    {
+        string team = side > 0 ? "Cyan" : "Orange";
+        if (side * releasedBy > 0)
+        {
+            if (slice) return team + " used Slice to send the winning Star into the sphere.";
+            if (passed) return team + " connected a teammate pass for the winning goal.";
+            if (bank) return team + " banked the Star off a surface for the winning goal.";
+        }
+        return team + (otherScore == 1 ? " broke the 1–1 tie with the final ignition." :
+            " scored both goals without conceding.");
+    }
+
+    public void Clock(int previousLeader, RiftRound now)
+    {
+        if (previousLeader == 0 || now.leader != 0 || now.Cyan != now.Orange || now.Cyan < RiftRound.Target) return;
+        stoppedSide = previousLeader;
+        tieScore = now.Cyan;
+    }
+
+    public readonly string Rift(int side)
+    {
+        string team = side > 0 ? "Cyan" : "Orange";
+        if (stoppedSide == -side)
+            return $"{team} tied at {tieScore}, stopped the clock and took the lead to win.";
+        if (stoppedSide == side)
+            return $"{team} rebuilt the lead after a tie at {tieScore} stopped the clock.";
+        return team + " held the lead for the full 10-second countdown.";
+    }
+}
+
+// Start only on the confirmed throw presentation. An earlier carry snapshot
+// can arrive in the same frame. Wait for the loose star before reporting a
+// change of possession, and never infer a failure from time alone.
+public struct StarShotFeedback
+{
+    private int side, points;
+    private double expires;
+    private bool free;
+
+    public void Released(int team, StarMatchState state, double now)
+    {
+        side = team;
+        points = state.cyanScore + state.orangeScore;
+        expires = now + 12;
+        free = state.active && !state.bubble && state.carrier == 0;
+    }
+
+    public string Observe(StarMatchState state, double now, bool unavailable)
+    {
+        if (side == 0) return null;
+        if (unavailable || now > expires || !state.active || state.energized ||
+            state.cyanScore + state.orangeScore != points)
+        {
+            this = default;
+            return null;
+        }
+        if (state.carrier == 0 && !state.bubble) { free = true; return null; }
+        if (!free) return null;
+        bool intercepted = side * state.carrier < 0;
+        this = default;
+        if (state.bubble) return "Star reset  /  Grab it and try again";
+        return intercepted ? "Opponent caught the star" : null;
+    }
 }

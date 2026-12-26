@@ -150,7 +150,10 @@ public static class EZRestyle
         if (b == null || EZ.IsEZ(b.transform)) return;
         if (!styled.Add(b.GetInstanceID())) return;
         string key = (b.name + " " + EZ.LabelOf(b.transform)).ToUpperInvariant();
-        ApplyButton(b, Classify(key));
+        if (b.transform.parent && b.transform.parent.TryGetComponent<PracticeModePanel>(out _))
+            ApplyButton(b, b.name == "CPU" || b.name == "CPU 2v2" ? Variant.Primary : Variant.Secondary);
+        else
+            ApplyButton(b, Classify(key));
     }
 
     public static void ApplyButton(Button b, Variant v)
@@ -346,6 +349,7 @@ public static class EZRestyle
         {
             string panel = EZ.PanelNameOf(img.transform);
             float a = IsFlowName(panel) ? 0f : (EZLayouts.IsResult(panel) ? 0.70f : 0.30f);
+            if (panel == "SkinsPanel") a = .90f;
             img.sprite = null;
             img.material = null;
             img.color = new Color(0f, 0f, 0f, a);

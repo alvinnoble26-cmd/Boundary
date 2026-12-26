@@ -1,6 +1,6 @@
 using UnityEngine;
 
-// The four courts share their circulation geometry so that each route is readable
+// The three atria share their circulation geometry so that each route is readable
 // on arrival. Their crowns, the intervening towers and the parallax skyline vary.
 public static class ColiseumTowers
 {
@@ -20,7 +20,21 @@ public static class ColiseumTowers
             float degrees = bay * (360f / Bays);
             if (bay % 10 == 0)
             {
+                if (bay == 20)
+                {
+                    // This old facade is part of the shared architectural bake.
+                    // Exclude its triangles on both peers, including the canopy.
+                    if (geo.Fracture)
+                    {
+                        geo.OmittingDetails = true;
+                        BuildAtrium(geo, degrees, 2, null);
+                        geo.OmittingDetails = false;
+                    }
+                    continue;
+                }
+                geo.BeginTower();
                 BuildAtrium(geo, degrees, bay / 10, skyline);
+                geo.EndTower();
                 continue;
             }
 
@@ -37,10 +51,16 @@ public static class ColiseumTowers
             if (skyline != null && (bay >= 36 || bay == 1))
                 skyline.Add(frame,width,depth,height,bay);
             else
+            {
+                geo.BeginTower();
                 BuildSpire(geo, frame, width, depth, height, bay, true, false);
+                geo.EndTower();
+            }
         }
 
+        geo.BeginTower();
         BuildHangingFacade(geo);
+        geo.EndTower();
         if (!geo.Visuals) return;
         skyline?.Bake();
         BuildBackdrop(geo, rng, 48, 292f, 1.7f, false);
@@ -142,8 +162,12 @@ public static class ColiseumTowers
         f.Box(g, 0, 4.79f, -12.65f, 12.8f, 0.5f, 3.6f, ColiseumFinish.Metal, true);
         f.Box(g, 0, 4.82f, -14.48f, 12.35f, 0.12f, 0.10f, ColiseumFinish.Cyan);
 
-        if (g.Visuals) ColiseumAtriumLighting.Build(g, f.Origin, f.Yaw, index == 2);
-        if (index == 2) return;
+        if (g.DrawFacade) ColiseumAtriumLighting.Build(g, f.Origin, f.Yaw, index == 2);
+        if (index == 2)
+        {
+            BuildOverlookArmor(g);
+            return;
+        }
         // Box girders above the hall continue the facet lines into the tower.
         foreach (int side in new[] { -1, 1 })
         {
@@ -154,6 +178,18 @@ public static class ColiseumTowers
         var crown = f.Offset(0f, 17.9f, 0f);
         if (index == 0 && skyline != null) skyline.Add(crown,31f,24f,height,80);
         else BuildSpire(g, crown, 31f, 24f, height, 80 + index, true, false);
+    }
+
+    private static void BuildOverlookArmor(ColiseumGeometry g)
+    {
+        // Fasten angled armor to the already closed south-west glass bay's street plinth.
+        // The central door and its sightline remain open to the skybridge stair.
+        Vector3 wallA=new(-15.22f,12.13f,-219.42f),wallB=new(-7.14f,12.13f,-219.42f);
+        Vector3 sillA=new(-15.22f,26.4f,-219.42f),sillB=new(-7.14f,20.8f,-219.42f);
+        g.Quad(wallA,sillA,sillB,wallB,ColiseumFinish.Obsidian);
+        g.Beam(sillA,sillB,0.19f,ColiseumFinish.Edge);
+        Ribbon(g,wallA,wallB,sillB,sillA,Vector3.back*2f,0.06f,0.90f,0.965f,0.977f,ColiseumFinish.Cyan);
+        Ribbon(g,wallA,wallB,sillB,sillA,Vector3.back,0.12f,0.18f,0.02f,0.94f,ColiseumFinish.Metal);
     }
 
     private static void BuildOverlookCanopy(ColiseumGeometry g,Frame f)
@@ -170,7 +206,7 @@ public static class ColiseumTowers
             g.Tri(pivot,pb,pa,ColiseumFinish.Slate,true);
             g.Tri(pivot+down,pa+down,pb+down,ColiseumFinish.Obsidian,true);
             g.Quad(pa,pb,pb+down,pa+down,ColiseumFinish.Obsidian,true);
-            if(!g.Visuals) continue;
+            if(!g.DrawFacade) continue;
             g.Beam(pa+Vector3.up*0.11f,pb+Vector3.up*0.11f,0.22f,ColiseumFinish.Edge);
             g.Beam(Vector3.Lerp(pa,pivot,0.05f)+Vector3.up*0.04f,
                 Vector3.Lerp(pb,pivot,0.05f)+Vector3.up*0.04f,0.11f,i%3==0?ColiseumFinish.Cyan:ColiseumFinish.Metal);
@@ -187,7 +223,7 @@ public static class ColiseumTowers
     {
         float w = alongX ? span : 0.65f, d = alongX ? 0.65f : span;
         var world = g.Root.GetComponent<CityFractureWorld>();
-        if (world == null)
+        if (world == null || g.OmittingDetails)
             f.Box(g, x, 9.8f, z, w, 12.4f, d, ColiseumFinish.Glass, true);
         else
         {
@@ -209,6 +245,7 @@ public static class ColiseumTowers
                     var skin = cell.GetComponent<Renderer>();
 
                     world.RegisterPanel(sector,cell.GetComponent<BoxCollider>(),skin);
+                    g.TrackCell(cell.GetComponent<BoxCollider>());
                 }
         }
         // A low solid plinth below the pane makes an opaque/readable shoulder.
@@ -220,7 +257,7 @@ public static class ColiseumTowers
                 0.2f, 12.5f, 0.2f, ColiseumFinish.Edge);
         }
         f.Box(g, x, 3.61f, z, w + 0.15f, 0.12f, d + 0.15f, ColiseumFinish.Cyan);
-        if (!g.Visuals) return;
+        if (!g.DrawFacade) return;
 
         // Recessed armor panels on both sides of the solid plinth frame the opening at
         // eye height. The glass above the sill stays entirely clear across the courtyard.
@@ -300,14 +337,6 @@ public static class ColiseumTowers
             }
         }
 
-        // Fasten angled armor to the already closed south-west glass bay's street plinth.
-        // The central door and its sightline remain open to the skybridge stair.
-        Vector3 wallA=new(-15.22f,12.13f,-219.42f),wallB=new(-7.14f,12.13f,-219.42f);
-        Vector3 sillA=new(-15.22f,26.4f,-219.42f),sillB=new(-7.14f,20.8f,-219.42f);
-        g.Quad(wallA,sillA,sillB,wallB,ColiseumFinish.Obsidian);
-        g.Beam(sillA,sillB,0.19f,ColiseumFinish.Edge);
-        Ribbon(g,wallA,wallB,sillB,sillA,Vector3.back*2f,0.06f,0.90f,0.965f,0.977f,ColiseumFinish.Cyan);
-        Ribbon(g,wallA,wallB,sillB,sillA,Vector3.back,0.12f,0.18f,0.02f,0.94f,ColiseumFinish.Metal);
     }
 
     private static void BuildBackdrop(ColiseumGeometry g, System.Random rng, int count, float radius, float offset, bool far)
@@ -498,7 +527,7 @@ public static class ColiseumTowers
                 g.Quad(d,d+recess,c+recess,c,finish,true);
                 g.Quad(b,b+recess,a+recess,a,finish,true);
             }
-            if (!g.Visuals) continue;
+            if (!g.DrawFacade) continue;
 
             Vector3 n = Vector3.Cross(d - a, b - a).normalized;
             if (!distant && stage == 0)

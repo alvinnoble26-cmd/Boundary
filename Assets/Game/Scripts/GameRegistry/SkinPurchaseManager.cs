@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Purchasing;
@@ -13,9 +12,27 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     public const string StripesProductId = "com.alvin.entropy.skin.stripes";
     public static SkinPurchaseManager I { get; private set; }
     public event Action Changed;
-    public string SunDuckerDisplayPrice { get; private set; } = "$4.99";
-    public string TurtleDisplayPrice { get; private set; } = "$0.29";
-    public string StripesDisplayPrice { get; private set; } = "$19.99";
+    private readonly Dictionary<string, string> localizedPrices = new();
+    public string SunDuckerDisplayPrice => PriceForProduct(SunDuckerProductId);
+    public string TurtleDisplayPrice => PriceForProduct(TurtleProductId);
+    public string StripesDisplayPrice => PriceForProduct(StripesProductId);
+
+    internal string PriceForProduct(string product)
+    {
+        if (product != null && localizedPrices.TryGetValue(product, out var price)) return price;
+        foreach (var skin in SkinAssetCatalog.Skins)
+            if (skin.product == product) return skin.fallback;
+        return null;
+    }
+
+    // Only show a checkout button for a live, localized App Store offer.
+    internal string AvailablePrice(string id)
+    {
+        if (id == null || !localizedPrices.TryGetValue(id, out string price)) return null;
+        var product = controller?.GetProductById(id);
+        return product != null && product.availableToPurchase ? price : null;
+    }
+
     public string DisplayPrice => SunDuckerDisplayPrice;
     public bool StoreReady => controller != null &&
                               controller.GetProductById(SunDuckerProductId) != null &&
@@ -82,11 +99,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             controller.OnPurchaseDeferred += OnPurchaseDeferred;
 
             await controller.Connect();
-            var catalog = new CatalogProvider();
-            catalog.AddProduct(SunDuckerProductId, ProductType.NonConsumable);
-            catalog.AddProduct(TurtleProductId, ProductType.NonConsumable);
-            catalog.AddProduct(StripesProductId, ProductType.NonConsumable);
-            catalog.FetchProducts(products => controller.FetchProducts(products));
+            FetchSkinProducts();
         }
         catch (Exception e)
         {
@@ -125,20 +138,97 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         PurchaseSkin(StripesProductId);
     }
 
-    public static bool IsSupportedProduct(string productId)
+    public static bool IsSupportedProduct(string productId) =>
+        SkinAssetCatalog.SkinForProduct(productId) != null || AscentClient.Pack(productId);
+
+    private void FetchSkinProducts()
     {
-        return productId == SunDuckerProductId || productId == TurtleProductId ||
-               productId == StripesProductId;
+        var catalog = new CatalogProvider();
+        foreach (var skin in SkinAssetCatalog.Skins)
+            if (skin.product != null) catalog.AddProduct(skin.product, ProductType.NonConsumable);
+#if ASCENT_STORE
+        foreach (string pack in AscentClient.Packs) catalog.AddProduct(pack, ProductType.Consumable);
+#endif
+        catalog.FetchProducts(products => controller.FetchProducts(products));
     }
 
-    private void PurchaseSkin(string productId)
+    internal string CheapestTopUp(int gap,string[] offers)
     {
-        if (PurchaseBusy || !IsSupportedProduct(productId)) return;
+        if (gap<=0 || controller==null) return "";
+        var costs=new decimal[3];
+        for(int i=0;i<3;i++)
+        {
+            string id=AscentClient.Packs[i];
+            if(Array.IndexOf(offers,id)<0) continue;
+            var product=controller.GetProductById(id);
+            if(product!=null && product.availableToPurchase) costs[i]=product.metadata.localizedPrice;
+        }
+        var count=LowestCost(gap,costs);
+        var lines=new List<string>();
+        for(int i=0;i<3;i++)
+            if(count[i]>0) lines.Add(count[i]+" x "+PriceForProduct(AscentClient.Packs[i]));
+        return lines.Count==0 ? "" : "Lowest cost   "+string.Join(" + ",lines);
+    }
+
+    public static int[] LowestCost(int gap,decimal[] prices)
+    {
+        var best=decimal.MaxValue;
+        var count=new int[3];
+        for(int a=0;a<=(gap+499)/500;a++)
+        for(int b=0;b<=(gap+2599)/2600;b++)
+        for(int c=0;c<=(gap+5299)/5300;c++)
+        {
+            if ((a>0 && prices[0]<=0) || (b>0 && prices[1]<=0) || (c>0 && prices[2]<=0)) continue;
+            int total=a*500+b*2600+c*5300;
+            decimal cost=a*prices[0]+b*prices[1]+c*prices[2];
+            if(total<gap || cost>=best) continue;
+            best=cost;
+            count[0]=a; count[1]=b; count[2]=c;
+        }
+        return count;
+    }
+
+    internal async void PurchaseShards(string productId,string price)
+    {
+#if ASCENT_STORE && UNITY_IOS && !UNITY_EDITOR
+        var account=AscentClient.Uid;
+        var wallet=AscentClient.State;
+        if (PurchaseBusy || !AscentClient.Pack(productId) || controller?.AppleStoreExtendedService == null ||
+            account==null || wallet?.offers==null || Array.IndexOf(wallet.offers,productId)<0 ||
+            string.IsNullOrEmpty(price) || AvailablePrice(productId)!=price) return;
+        if (pendingSkinOrders.TryGetValue(productId, out var pending)) { VerifyAndFinishAsync(pending); return; }
+        PurchaseBusy = true;
+        SetStatus("CHECKING PURCHASE...",productId);
+        Changed?.Invoke();
+        var ok = await AscentClient.Send("intent",productId);
+        PurchaseBusy = verifyingProducts.Count>0;
+        if (!ok || PurchaseBusy || account!=AscentClient.Uid || wallet.token!=AscentClient.State?.token ||
+            !Guid.TryParse(wallet.token,out var token) || AvailablePrice(productId)!=price ||
+            controller?.AppleStoreExtendedService==null)
+        {
+            SetStatus("OFFER CHANGED — REFRESH TO TRY AGAIN",productId);
+            Changed?.Invoke();
+            return;
+        }
+        controller.AppleStoreExtendedService.SetAppAccountToken(token);
+        BeginPurchase(controller.GetProductById(productId));
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+    internal void PurchaseSkin(string productId)
+    {
+        if (PurchaseBusy || AscentClient.Pack(productId) || !IsSupportedProduct(productId)) return;
         if (pendingSkinOrders.TryGetValue(productId, out PendingOrder pending))
         {
             VerifyAndFinishAsync(pending);
             return;
         }
+        // Pending orders and restores remain verifiable for former store products.
+        foreach (var skin in SkinAssetCatalog.Skins)
+            if (skin.product == productId && (AscentCatalog.Load().Character(skin.id)?.at > 0 ||
+                AscentClient.State?.Owns(skin.id)==true || (FirebaseManager.I && FirebaseManager.I.IsOwnedSkin(skin.id)))) return;
 #if UNITY_IOS && !UNITY_EDITOR
         requestedProductId = productId;
         SetStatus("CONNECTING TO APP STORE...", productId);
@@ -151,11 +241,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             // Keep this purchase request queued and explicitly retry the catalog fetch.
             if (controller != null)
             {
-                var catalog = new CatalogProvider();
-                catalog.AddProduct(SunDuckerProductId, ProductType.NonConsumable);
-                catalog.AddProduct(TurtleProductId, ProductType.NonConsumable);
-                catalog.AddProduct(StripesProductId, ProductType.NonConsumable);
-                catalog.FetchProducts(products => controller.FetchProducts(products));
+                FetchSkinProducts();
             }
             else
             {
@@ -206,20 +292,14 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private void OnProductsFetched(List<Product> products)
     {
-        Product sunProduct = products.FirstOrDefault(p => p.definition.id == SunDuckerProductId);
-        Product turtleProduct = products.FirstOrDefault(p => p.definition.id == TurtleProductId);
-        Product stripesProduct = products.FirstOrDefault(p => p.definition.id == StripesProductId);
         if (Application.platform == RuntimePlatform.IPhonePlayer)
         {
-            if (sunProduct?.metadata != null &&
-                !string.IsNullOrWhiteSpace(sunProduct.metadata.localizedPriceString))
-                SunDuckerDisplayPrice = sunProduct.metadata.localizedPriceString;
-            if (turtleProduct?.metadata != null &&
-                !string.IsNullOrWhiteSpace(turtleProduct.metadata.localizedPriceString))
-                TurtleDisplayPrice = turtleProduct.metadata.localizedPriceString;
-            if (stripesProduct?.metadata != null &&
-                !string.IsNullOrWhiteSpace(stripesProduct.metadata.localizedPriceString))
-                StripesDisplayPrice = stripesProduct.metadata.localizedPriceString;
+            foreach (var product in products)
+            {
+                string price = product.metadata?.localizedPriceString;
+                if (IsSupportedProduct(product.definition.id) && !string.IsNullOrWhiteSpace(price))
+                    localizedPrices[product.definition.id] = price;
+            }
         }
         controller.FetchPurchases();
         SetStatus("");
@@ -271,7 +351,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             OnPurchasePending(order);
         foreach (ConfirmedOrder order in orders.ConfirmedOrders)
         {
-            if (GetSupportedProductId(order) != null) VerifyRestoredOrderAsync(order);
+            if (GetSupportedProductId(order) is string id && !AscentClient.Pack(id)) VerifyRestoredOrderAsync(order);
         }
     }
 
@@ -286,14 +366,17 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     private async void VerifyAndFinishAsync(PendingOrder order)
     {
         string productId = GetSupportedProductId(order);
-        if (productId == null || !verifyingProducts.Add(productId)) return;
+        if (productId == null) return;
+        string key = AscentClient.Pack(productId) ? productId + "/" + order.Info.TransactionID : productId;
+        if (!verifyingProducts.Add(key)) return;
         PurchaseBusy = true;
         SetStatus("SAVING PURCHASE...", productId);
         Changed?.Invoke();
         try
         {
             FirebaseManager firebase = await WaitForFirebaseAsync();
-            bool granted = productId != null && firebase != null &&
+            bool granted = AscentClient.Pack(productId) ? await AscentClient.Send("verify",productId,0,order.Info.Apple?.jwsRepresentation) :
+                           productId != null && firebase != null &&
                            await firebase.VerifyAppleSkinPurchaseAsync(
                                order.Info.Receipt, productId, order.Info.Apple?.jwsRepresentation);
             if (granted)
@@ -301,8 +384,9 @@ public sealed class SkinPurchaseManager : MonoBehaviour
                 // The verification endpoint commits durable ownership before returning.
                 // Failed verification keeps the Apple order pending and recoverable.
                 controller.ConfirmPurchase(order);
-                pendingSkinOrders.Remove(productId);
-                SetStatus("OWNED", productId);
+                if (pendingSkinOrders.TryGetValue(productId, out var current) && current.Info.TransactionID == order.Info.TransactionID)
+                    pendingSkinOrders.Remove(productId);
+                SetStatus(AscentClient.Pack(productId) ? "SHARDS ADDED" : "OWNED", productId);
                 SfxManager.PlaySkinPurchase();
                 Debug.Log("[SkinShop] Purchase verified and saved: " + productId);
             }
@@ -321,7 +405,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         }
         finally
         {
-            verifyingProducts.Remove(productId);
+            verifyingProducts.Remove(key);
             PurchaseBusy = verifyingProducts.Count > 0;
             Changed?.Invoke();
         }

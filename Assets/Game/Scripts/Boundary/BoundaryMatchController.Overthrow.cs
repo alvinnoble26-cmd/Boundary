@@ -3,7 +3,7 @@ using UnityEngine;
 
 public sealed partial class BoundaryMatchController
 {
-    internal enum StarLesson { None, Grapple, ChargeThrow, Fumble, Score, Complete }
+    internal enum StarLesson { None, Grapple, ChargeThrow, Fumble, Score, Complete, RingPickup, RingLead, RingTie, RingHold }
 
     internal bool StarObjectivesEnabled => ColiseumMap.Selected;
     public bool OverthrowActive => StarObjectivesEnabled && !(GameManager.I != null && GameManager.I.IsPlayground);
@@ -17,44 +17,70 @@ public sealed partial class BoundaryMatchController
     private const float StarBankMinimumImpactSpeed = 4f;
     private Vector3 ballVelocity, shipVelocity;
     internal Vector3 ServerBallVelocity => ballVelocity;
+
+    // Only the simulation authority knows the last touch. Let a teammate's
+    // outbound shot travel until it banks, changes hands or passes the target.
+    internal bool TeamShotInFlight(BoundaryPlayerState player) =>
+        player && player.Seat != 0 && isServer && round.active && !round.energized &&
+        round.carrier == 0 && bowFlight && !bowBounced && lastTouch * player.Seat > 0 &&
+        Vector3.Dot((round.ship - round.ball).normalized, ballVelocity) > 6f;
     private SphereCollider launchProbe;
     private readonly Collider[] launchContacts = new Collider[32];
     private bool bowFlight, bowBounced;
     private double nextSnapshot, roundResume;
     private double ballOutsideSince = -1;
     private int lastTouch;
+    private DecisivePlay decisive;
     private double damageFumbleTick = double.NegativeInfinity;
-    private readonly double[] pickupUnlock = new double[2];
+    private readonly double[] pickupUnlock = new double[4];
     private Vector3 lastDysonSpawn;
     private bool resultDelivered;
     internal StarLesson TutorialStep { get; private set; }
-    private double tutorialOpponentReadyAt;
     private BoundaryPlayerState TutorialHuman => cyan && !cyan.IsCpu ? cyan : orange;
     private BoundaryPlayerState TutorialOpponent => cyan && cyan.IsCpu ? cyan : orange;
     private int clashCount;
+    private double lessonResetAt;
+    private BoundaryPlayerState lastStarHook;
+    private double hookExpiresAt;
 #if UNITY_EDITOR
     public int PlaytestClashAwards => clashCount;
 #endif
     public StarMatchState Stars => isServer ? round : starState.value;
     public int CyanControl => 500;
-    public int ClashOutcome => !OverthrowActive ? 0 : resultDelivered ? (round.cyanScore == 2 ? 1 : -1) :
+    public int ClashOutcome => Rings.active ? Rings.winner : !OverthrowActive ? 0 : resultDelivered ? (round.cyanScore == 2 ? 1 : -1) :
         (Stars.cyanScore == 2 ? 1 : Stars.orangeScore == 2 ? -1 : 0);
     public ResonancePillarState Pillar(int index) => default;
-    public int Side(BoundaryPlayerState fighter) => fighter != null && fighter.id.HasValue &&
+    public int Side(BoundaryPlayerState fighter) => fighter && fighter.Seat != 0 ? (fighter.Seat > 0 ? 1 : -1) :
+        fighter != null && fighter.id.HasValue &&
         fighter.id.Value.Equals(cyanFighter.value) ? 1 : -1;
+
+    private bool Participant(BoundaryPlayerState fighter) =>
+        fighter && fighter.isSpawned && fighter.gameObject.scene == gameObject.scene &&
+        (ColiseumAdmission.MatchSeats > 0 ? fighter.Seat != 0 : fighter == cyan || fighter == orange);
+
+    private int CarrierKey(BoundaryPlayerState fighter) => fighter.Seat != 0 ? fighter.Seat : Side(fighter);
+    private int PickupIndex(BoundaryPlayerState fighter)
+    {
+        int key = CarrierKey(fighter);
+        return (Mathf.Abs(key) - 1) * 2 + (key < 0 ? 1 : 0);
+    }
 
     private void ResetOverthrow()
     {
+        ResetRings();
+        decisive = default;
         bowFlight = bowBounced = false;
         round = default;
         starState.value = default;
         cyan = orange = null;
         resultDelivered = false;
         TutorialStep = StarLesson.None;
-        tutorialOpponentReadyAt = 0;
+        lessonResetAt = 0;
+        lastStarHook = null;
         clashCount = lastTouch = 0;
         lastDysonSpawn = default;
-        pickupUnlock[0] = pickupUnlock[1] = roundResume = nextSnapshot = 0;
+        System.Array.Clear(pickupUnlock, 0, pickupUnlock.Length);
+        roundResume = nextSnapshot = 0;
         ballVelocity = shipVelocity = Vector3.zero;
         ballOutsideSince = -1;
     }
@@ -62,7 +88,31 @@ public sealed partial class BoundaryMatchController
     private void TickOverthrow()
     {
         if (resultDelivered || TutorialStep == StarLesson.Complete) return;
-        if (!cyan || !orange || !cyan.isSpawned || !orange.isSpawned)
+        BoundaryPlayerState holder = null;
+        if (ColiseumAdmission.MatchSeats > 0)
+        {
+            // Keep the surviving players on their original teams. A reconnect
+            // reclaims the same signed seat, even when spawn order changes.
+            cyan = orange = null;
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int i = 0; i < fighters.Count; i++)
+            {
+                var player = fighters[i];
+                if (!Participant(player)) continue;
+                if (player.Seat > 0) cyan = player;
+                else orange = player;
+                if (round.carrier == player.Seat) holder = player;
+            }
+            if (round.carrier != 0 && !holder)
+            {
+                round.chargeStarted = 0;
+                round.carrier = lastTouch = 0;
+                ballVelocity = Vector3.zero;
+                PublishStars();
+            }
+            if (!cyan && !orange) return;
+        }
+        else if (!cyan || !orange || !cyan.isSpawned || !orange.isSpawned)
         {
             if (round.carrier != 0 && !(round.carrier > 0 ? cyan && cyan.isSpawned : orange && orange.isSpawned))
             {
@@ -76,37 +126,57 @@ public sealed partial class BoundaryMatchController
             orange = second;
             cyanFighter.value = cyan.id.Value;
         }
+        if (GameManager.I && GameManager.I.RiftMatch)
+        {
+            TickRings();
+            return;
+        }
         if (!round.active || (round.energized && NetworkTime >= roundResume))
         {
             if (OverthrowActive && round.WinningIgnition)
             {
                 resultDelivered = true;
-                cyan.GetComponent<PlayerAbilities>().ResetOverthrowLife();
-                orange.GetComponent<PlayerAbilities>().ResetOverthrowLife();
-                var victor = round.cyanScore >= 2 ? cyan : orange;
-                ShowOverthrowResult(victor.id.Value, $"Dyson ignition (Cyan {round.cyanScore}, Orange {round.orangeScore})");
+                var fighters = BoundaryPlayerState.Fighters;
+                for (int i = 0; i < fighters.Count; i++)
+                    if (Participant(fighters[i])) fighters[i].GetComponent<PlayerAbilities>().ResetOverthrowLife();
+                SubmitDuel(round.cyanScore >= 2 ? 1 : -1);
+                int winner = round.cyanScore >= 2 ? 1 : -1;
+                string play = decisive.Dyson(winner, Mathf.Min(round.cyanScore, round.orangeScore));
+                ShowOverthrowResult(winner, $"Dyson ignition (Cyan {round.cyanScore}, Orange {round.orangeScore})\n{play}");
                 return;
             }
             SpawnStars();
         }
         if (!round.active || round.energized) return;
-        if (round.bubble || round.carrier != 0) ballOutsideSince = -1;
-        if (TutorialStep == StarLesson.Fumble && tutorialOpponentReadyAt > 0 &&
-            NetworkTime >= tutorialOpponentReadyAt && TutorialOpponent)
+        if (TutorialStep != StarLesson.None && TutorialHuman && !TutorialHuman.Respawning)
         {
-            tutorialOpponentReadyAt = 0;
-            round.carrier = Side(TutorialOpponent);
-            round.bubble = false;
-            round.ball = HandPosition(TutorialOpponent);
-            ballVelocity = Vector3.zero;
-            PublishStars();
+            bool stranded = (TutorialHuman.transform.position - round.ship).sqrMagnitude > 40f * 40f;
+            bool loose = round.carrier == 0 && (!round.bubble ||
+                !StarMatchState.CanReachBall(TutorialHuman.transform.position, round.ball));
+            if (!loose && !stranded) lessonResetAt = 0;
+            else if (lessonResetAt == 0) lessonResetAt = NetworkTime + 2.8;
+            else if (NetworkTime >= lessonResetAt)
+            {
+                // End this practice attempt before showing a retry cue. A bouncing shot
+                // in a competitive match must never be classified as a miss here.
+                if (stranded) PrepareStarLesson();
+                bool missed = TutorialStep == StarLesson.Score && !round.bubble && round.carrier == 0;
+                if (round.carrier == 0)
+                {
+                    PlaceLessonStar();
+                    if (missed) BoundaryHUD.ActionHint(TutorialHuman, "Try again  /  Aim for the sphere");
+                }
+                PublishStars();
+                lessonResetAt = 0;
+            }
         }
+        if (round.bubble || round.carrier != 0) ballOutsideSince = -1;
         // Put both objectives on the same fixed timeline. Check each half-step
         // independently so a bank shot is not reduced to a single end-to-end chord.
         const int substeps = 2;
         float dt = Time.fixedDeltaTime / substeps;
         Vector3 carriedFrom = round.ball;
-        Vector3 carriedTo = round.carrier == 0 ? carriedFrom : HandPosition(round.carrier > 0 ? cyan : orange);
+        Vector3 carriedTo = round.carrier == 0 ? carriedFrom : HandPosition(holder ? holder : round.carrier > 0 ? cyan : orange);
         bool scored = false;
         for (int step = 0; step < substeps; step++)
         {
@@ -130,7 +200,7 @@ public sealed partial class BoundaryMatchController
                     ballOutsideSince = now;
 
                 if (round.ball.y <= BoundarySkyline.HorizonY ||
-                    (ballOutsideSince >= 0 && now - ballOutsideSince >= cyan.CityBoundsEscapeSeconds))
+                    (ballOutsideSince >= 0 && now - ballOutsideSince >= (cyan ? cyan : orange).CityBoundsEscapeSeconds))
                 {
                     round.ball = StationStarSpawn;
                     round.bubble = true;
@@ -141,6 +211,7 @@ public sealed partial class BoundaryMatchController
             }
             if (round.carrier != 0 || lastTouch == 0 || (TutorialStep != StarLesson.None && TutorialStep != StarLesson.Score) ||
                 !StarMatchState.CrossesDyson(relativeStart, round.ball - round.ship)) continue;
+            if (TutorialStep == StarLesson.Score && lastTouch != Side(TutorialHuman)) continue;
             scored = true;
             break;
         }
@@ -154,9 +225,10 @@ public sealed partial class BoundaryMatchController
             ballVelocity = shipVelocity = Vector3.zero;
             bool winning = OverthrowActive && round.WinningIgnition;
             roundResume = round.ignitionTime + (winning ? StarMatchState.WinningResultDelay : StarMatchState.AbsorptionEnd);
-            if (winning && (lastTouch == 1 ? cyan : orange).GetComponent<PlayerAbilities>().EquippedSkinId == "stripes")
+            var victor = lastTouch == 1 ? cyan : orange;
+            if (winning && victor && victor.GetComponent<PlayerAbilities>().EquippedSkinId == "stripes")
                 roundResume = NetworkTime;
-            if (TutorialStep == StarLesson.Score)
+            if (TutorialStep == StarLesson.Score && round.WinningIgnition)
             {
                 TutorialStep = StarLesson.Complete;
                 GameManager.I?.EarnStarTutorialFeat();
@@ -192,6 +264,8 @@ public sealed partial class BoundaryMatchController
         if (distance < .0001f) return;
         if (CastObjectiveSurface(position, radius, step / distance, distance + .005f, out var hit))
         {
+            if (isBall && Vector3.Dot(velocity, hit.normal) <= -StarBankMinimumImpactSpeed)
+                decisive.Impact();
             if (isBall && isClient && Vector3.Dot(velocity, hit.normal) <= -StarBankMinimumImpactSpeed)
                 ColiseumAudio.Play(ColiseumAudio.Bank.platformBank, hit.point, 0.75f, transform);
             if (isBall && Vector3.Dot(velocity, hit.normal) < -4f)
@@ -293,7 +367,10 @@ public sealed partial class BoundaryMatchController
 
     private void SpawnStars()
     {
+        decisive = default;
         bowFlight = bowBounced = false;
+        lastStarHook = null;
+        lessonResetAt = 0;
         var ball = StationStarSpawn;
         if (!TrySpawnDyson(ball, out var ship)) return;
         round.ship = ship;
@@ -303,7 +380,7 @@ public sealed partial class BoundaryMatchController
         round.chargeStarted = 0;
         round.energized = false;
         round.carrier = lastTouch = 0;
-        pickupUnlock[0] = pickupUnlock[1] = 0;
+        System.Array.Clear(pickupUnlock, 0, pickupUnlock.Length);
         ballVelocity = shipVelocity = Vector3.zero;
         if (GameManager.I && GameManager.I.IsStarTutorial)
             PrepareStarLesson();
@@ -312,7 +389,7 @@ public sealed partial class BoundaryMatchController
 
     private void PrepareStarLesson()
     {
-        TutorialStep = StarLesson.Grapple;
+        if (TutorialStep == StarLesson.None) TutorialStep = StarLesson.Grapple;
         if (!TutorialHuman || !TutorialOpponent) return;
         if (TutorialOpponent.TryGetComponent<BoundaryCpuController>(out var brain)) brain.enabled = false;
 
@@ -322,7 +399,22 @@ public sealed partial class BoundaryMatchController
         Vector3 across = Vector3.Cross(Vector3.up, horizontal);
         PlaceTutorialFighter(TutorialHuman, round.ship + across * 9f);
         PlaceTutorialFighter(TutorialOpponent, round.ship + across * 15f);
-        round.ball = TutorialHuman.transform.position + (round.ship - TutorialHuman.transform.position).normalized * 5f;
+        if (round.carrier == 0) PlaceLessonStar();
+    }
+
+    private void PlaceLessonStar()
+    {
+        var origin = TutorialHuman.transform.position + Vector3.up * .45f;
+        Vector3 forward = (round.ship - origin).normalized;
+        float gap = Vector3.Distance(origin, round.ship) - StarMatchState.DysonRadius - StarMatchState.BallRadius;
+        float reach = Mathf.Clamp(gap - .25f, 1.1f, 5f);
+        if (CastObjectiveSurface(origin, StarMatchState.BallRadius, forward, reach, out var hit))
+            reach = Mathf.Max(0, hit.distance - .05f);
+        round.ball = origin + forward * reach;
+        ballVelocity = Vector3.zero;
+        round.bubble = true;
+        lastTouch = 0;
+        bowFlight = bowBounced = false;
     }
 
     private void PlaceTutorialFighter(BoundaryPlayerState fighter, Vector3 near)
@@ -332,13 +424,22 @@ public sealed partial class BoundaryMatchController
         {
             Vector3 offset = sample == 0 ? Vector3.zero :
                 Quaternion.Euler(0f, sample * 45f, 0f) * Vector3.forward * 3f;
-            Vector3 probe = new Vector3(near.x, round.ship.y + 4f, near.z) + offset;
+            Vector3 probe = new Vector3(near.x, near.y + 4f, near.z) + offset;
             if (!TrySupported(probe, PlayerMovement.StandingCenterHeight, out var position, true)) continue;
             movement.rb.position = movement.transform.position = position;
             movement.rb.linearVelocity = Vector3.zero;
             Physics.SyncTransforms();
             return;
         }
+    }
+
+    internal void AcceptedObjectiveHook(BoundaryPlayerState who, Vector3 target)
+    {
+        if (!isServer || !round.active || round.energized || round.carrier != 0 ||
+            !Participant(who) || (round.ball - target).sqrMagnitude > .001f) return;
+        lastStarHook = who;
+        hookExpiresAt = NetworkTime + 3;
+        TutorialGrappleAccepted(who);
     }
 
     internal void TutorialGrappleAccepted(BoundaryPlayerState who)
@@ -440,7 +541,7 @@ public sealed partial class BoundaryMatchController
     internal void CancelStarCharge(BoundaryPlayerState fighter)
     {
         if (!isServer || !fighter || !round.active || round.energized || !CarryingStar(fighter) ||
-            (fighter != cyan && fighter != orange) || round.chargeStarted <= 0) return;
+            !Participant(fighter) || round.chargeStarted <= 0) return;
         round.chargeStarted = 0;
         PublishStars();
     }
@@ -448,29 +549,33 @@ public sealed partial class BoundaryMatchController
     internal bool ServerStarAction(BoundaryPlayerState who, bool throwing, Vector3 aim, bool soft)
     {
         if (!isServer || !StarObjectivesEnabled || !round.active || round.energized || resultDelivered ||
-            !who || who.Respawning || (who != cyan && who != orange) || who.State == BoundaryKnockoutState.Consumed ||
+            !who || who.Respawning || !Participant(who) || who.State == BoundaryKnockoutState.Consumed ||
             who.CurrentHealth <= 0) return false;
         int side = Side(who);
         if (!throwing)
         {
-            if (tutorialOpponentReadyAt > 0) return false;
-            if (round.carrier != 0 || NetworkTime < pickupUnlock[side > 0 ? 0 : 1] ||
+            if (round.carrier != 0 || NetworkTime < pickupUnlock[PickupIndex(who)] ||
                 !StarMatchState.CanReachBall(who.transform.position, round.ball)) return false;
             bowFlight = bowBounced = false;
             round.bubble=false;
             round.chargeStarted=0;
-            round.carrier = lastTouch = side;
+            round.carrier = CarrierKey(who);
+            if (lastTouch == 0) decisive = default;
+            decisive.Catch(round.carrier);
+            if (lastStarHook == who && NetworkTime <= hookExpiresAt) NoteAscentRecovery(who);
+            lastStarHook = null;
+            if (TutorialStep == StarLesson.Grapple && who == TutorialHuman)
+                TutorialStep = StarLesson.ChargeThrow;
+            lastTouch = side;
             round.ball = HandPosition(who);
             ballVelocity = Vector3.zero;
         }
         else
         {
-            if (round.carrier != side || !StarMatchState.ValidAim(aim)) return false;
+            if (round.carrier != CarrierKey(who) || !StarMatchState.ValidAim(aim)) return false;
             if (TutorialStep == StarLesson.ChargeThrow && who == TutorialHuman)
-            {
-                TutorialStep = StarLesson.Fumble;
-                tutorialOpponentReadyAt = NetworkTime + .65;
-            }
+                TutorialStep = StarLesson.Score;
+            decisive.Release(round.carrier);
             round.carrier = 0;
             lastTouch = side;
             round.ball = who.transform.position + Vector3.up * .5f;
@@ -488,7 +593,7 @@ public sealed partial class BoundaryMatchController
                 round.ball = muzzle;
             round.chargeStarted=0;
             who.GetComponent<PlayerAbilities>()?.ShowStarThrow(aim.normalized);
-            pickupUnlock[side > 0 ? 0 : 1] = NetworkTime + StarMatchState.PickupCooldown;
+            pickupUnlock[PickupIndex(who)] = NetworkTime + StarMatchState.PickupCooldown;
         }
         PublishStars();
         return true;
@@ -497,10 +602,8 @@ public sealed partial class BoundaryMatchController
     internal void FumbleStar(BoundaryPlayerState who, BoundaryPlayerState attacker = null, Vector3? incomingDirection = null)
     {
         if (!isServer || !CarryingStar(who)) return;
-        if (TutorialStep == StarLesson.Fumble && who == TutorialOpponent && attacker == TutorialHuman)
-            TutorialStep = StarLesson.Score;
         bowFlight = bowBounced = false;
-        pickupUnlock[Side(who) > 0 ? 0 : 1] = NetworkTime + StarMatchState.PickupCooldown;
+        pickupUnlock[PickupIndex(who)] = NetworkTime + StarMatchState.PickupCooldown;
         round.chargeStarted=0;
         round.carrier = lastTouch = 0;
         round.ball = who.transform.position + Vector3.up * .6f;
@@ -517,7 +620,7 @@ public sealed partial class BoundaryMatchController
     internal void PullFreeStarIntoWell(BoundaryPlayerState caster, Vector3 center, float dt)
     {
         if (!isServer || !round.active || round.energized || round.carrier != 0 ||
-            !caster || caster.Respawning || (caster != cyan && caster != orange)) return;
+            !caster || caster.Respawning || !Participant(caster)) return;
         Vector3 offset = center - round.ball;
         float distance = offset.magnitude;
         const float radius = 17f, acceleration = 52f, softCore = 2f;
@@ -528,12 +631,20 @@ public sealed partial class BoundaryMatchController
         round.bubble = false;
         ballVelocity = Vector3.ClampMagnitude(ballVelocity + offset / distance * (acceleration * strength * dt), 65f);
         lastTouch = Side(caster);
+        decisive.Deflect(CarrierKey(caster), false);
     }
 
     internal void StarImpulse(BoundaryPlayerState who, Vector3 from, Vector3 direction, float length,
-        float radius, float impulse, bool radial = false, bool tether = false, bool throughCover = false)
+        float radius, float impulse, bool radial = false, bool tether = false, bool throughCover = false) =>
+        ApplyStarImpulse(who,from,direction,length,radius,impulse,radial,tether,throughCover,false);
+
+    internal void SliceStar(BoundaryPlayerState who, Vector3 from, Vector3 direction, float length) =>
+        ApplyStarImpulse(who,from,direction,length,2.6f,36f,false,false,false,true);
+
+    private void ApplyStarImpulse(BoundaryPlayerState who, Vector3 from, Vector3 direction, float length,
+        float radius, float impulse, bool radial, bool tether, bool throughCover, bool slice)
     {
-        if (!isServer || !round.active || round.energized || !who || who.Respawning || (who != cyan && who != orange)) return;
+        if (!isServer || !round.active || round.energized || !who || who.Respawning || !Participant(who)) return;
         for (int i = 0; i < 2; i++)
         {
             bool ball = i == 0;
@@ -549,22 +660,33 @@ public sealed partial class BoundaryMatchController
             Vector3 axis = tether ? toward / distance :
                 radial ? (offset.sqrMagnitude > .01f ? offset.normalized : Vector3.up) : direction;
             Vector3 delta = axis * (impulse * weight);
-            if (ball) { round.bubble=false; ballVelocity = Vector3.ClampMagnitude(ballVelocity + delta, 65); lastTouch = Side(who); }
+            if (ball)
+            {
+                round.bubble=false;
+                ballVelocity = Vector3.ClampMagnitude(ballVelocity + delta, 65);
+                lastTouch = Side(who);
+                decisive.Deflect(CarrierKey(who), slice);
+            }
             else shipVelocity = Vector3.ClampMagnitude(shipVelocity + delta * .28f, 18);
         }
     }
 
     [ObserversRpc(runLocally: true)]
-    private void ShowOverthrowResult(NetworkID victor, string summary)
+    private void ShowOverthrowResult(int winningSide, string summary)
     {
         var me = BoundaryPlayerState.LocalHuman(gameObject.scene);
-        if (me == null || GameManager.I == null) return;
-        bool won = me.id.HasValue && me.id.Value.Equals(victor);
+        if (!me || !GameManager.I) return;
+        bool won = Side(me) == winningSide;
         BoundaryPlayerState winner = won ? me : null;
-        if (!won && BoundaryPlayerState.TryGetMatchPair(gameObject.scene, out var first, out var second))
+        if (!won)
         {
-            if (first.id == victor) winner = first;
-            else if (second.id == victor) winner = second;
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int i = 0; i < fighters.Count; i++)
+            {
+                var fighter = fighters[i];
+                if (fighter && fighter.isSpawned && fighter.gameObject.scene == gameObject.scene &&
+                    Side(fighter) == winningSide) { winner = fighter; break; }
+            }
         }
         GameManager.I.EndConfirmedMatch(won, summary, winner);
     }
@@ -613,11 +735,10 @@ public sealed partial class BoundaryMatchController
     internal bool TryGetFlagshipRespawn(BoundaryPlayerState fighter, out Vector3 site)
     {
         site = default;
-        if (!isServer || !round.active) return false;
+        if (!isServer || (!round.active && !rings.active)) return false;
         var flagship = CityFractureWorld.InScene(gameObject.scene)?.Flagship;
         if (!flagship) return false;
-        var rival = fighter == cyan ? orange : cyan;
-        int firstSlot = Side(fighter) > 0 ? 0 : FlagshipRespawnSlotCount / 2;
+        int firstSlot = (Side(fighter) > 0 ? 0 : FlagshipRespawnSlotCount / 2) + (Mathf.Abs(fighter.Seat) == 2 ? 1 : 0);
         float foot = fighter.LandingFootOffset;
         float radius = PlayerMovement.ScaleDistance(.44f);
         float lowerStem = Mathf.Max(0f, foot - radius - .035f);
@@ -632,7 +753,15 @@ public sealed partial class BoundaryMatchController
             if (!physics.Raycast(probe, Vector3.down, out var floor, 90f, solidLayers, QueryTriggerInteraction.Ignore) ||
                 !floor.transform.IsChildOf(flagship.transform) || floor.normal.y < .65f) continue;
             Vector3 center = floor.point + Vector3.up * (foot + .2f);
-            if ((rival && !rival.Respawning && (rival.transform.position - center).sqrMagnitude <= 2.25f) ||
+            bool occupied = false;
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int j = 0; j < fighters.Count; j++)
+            {
+                var other = fighters[j];
+                if (other != fighter && Participant(other) && !other.Respawning &&
+                    (other.transform.position - center).sqrMagnitude <= 2.25f) { occupied = true; break; }
+            }
+            if (occupied ||
                 physics.OverlapCapsule(center - Vector3.up * lowerStem, center + Vector3.up * upperStem,
                     radius, objectiveOverlap, solidLayers, QueryTriggerInteraction.Ignore) > 0) continue;
             site = center;
@@ -648,6 +777,7 @@ public sealed partial class BoundaryMatchController
 #else
     internal Vector3 ServerBallVelocity => Vector3.zero;
     public StarMatchState Stars => default;
+    internal bool TeamShotInFlight(BoundaryPlayerState player) => false;
     internal Vector3 PredictDysonPosition(float seconds) => default;
     internal bool CastObjectiveSurface(Vector3 position, float radius, Vector3 direction, float distance,
         out RaycastHit hit) => gameObject.scene.GetPhysicsScene().SphereCast(position, radius, direction,
@@ -655,7 +785,9 @@ public sealed partial class BoundaryMatchController
     internal bool ServerStarAction(BoundaryPlayerState who, bool throwing, Vector3 aim, bool soft) => false;
     internal StarLesson TutorialStep => StarLesson.None;
     internal void TutorialGrappleAccepted(BoundaryPlayerState who) { }
+    internal void AcceptedObjectiveHook(BoundaryPlayerState who, Vector3 target) { }
     internal void FumbleStar(BoundaryPlayerState who, BoundaryPlayerState attacker = null, Vector3? incomingDirection = null) { }
+    internal void SliceStar(BoundaryPlayerState who, Vector3 from, Vector3 direction, float length) { }
     internal void StarImpulse(BoundaryPlayerState who, Vector3 from, Vector3 direction, float length, float radius, float impulse, bool radial = false, bool tether = false, bool throughCover = false) { }
     public bool NeedsEngagement => false;
     public int CyanControl => 500;
@@ -692,7 +824,7 @@ public sealed partial class BoundaryMatchController
         }
         return found;
     }
-    public bool CarryingStar(BoundaryPlayerState who) => who && Stars.carrier != 0 && Stars.carrier == Side(who);
+    public bool CarryingStar(BoundaryPlayerState who) => who && Stars.carrier != 0 && Stars.carrier == (who.Seat != 0 ? who.Seat : Side(who));
     public Vector3 PillarPosition(int index) => DomainOverthrowRules.LocalPillar(index);
 }
 
@@ -707,7 +839,7 @@ public sealed partial class BoundaryPlayerState
     internal void RecordOverthrowDisplacement(BoundaryPlayerState source, Vector3 impulse)
     {
         float power = impulse.sqrMagnitude;
-        if (source == null || source == this || !isServer || lastOverthrowRespawn == Time.fixedTime ||
+        if (source == null || source == this || IsAlly(source) || !isServer || lastOverthrowRespawn == Time.fixedTime ||
             !(power > 0.0001f) || float.IsInfinity(power)) return;
         if (Time.time == lastDisplacementAt && power <= lastDisplacementPower) return;
         lastDisplacementAt = Time.time;

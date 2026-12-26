@@ -48,6 +48,8 @@ public sealed partial class BoundaryMatchController
         // A swept Charge stops one projectile radius away from the surface.
         if (impactSurface && city && city.Flagship && city.Flagship.Hit(this, impactSurface, surfacePoint, force))
             return 1;
+        if (impactSurface && ColiseumMap.Selected && kind==CityImpactKind.Charge && impactSurface.gameObject.layer==3)
+            impact=surfacePoint;
         if (city!=null) return city.Strike(this,kind,impact,direction,force,source,travel);
 #endif
         return 0;

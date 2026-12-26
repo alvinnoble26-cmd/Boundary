@@ -13,11 +13,18 @@ public sealed class CityFractureWorld : MonoBehaviour
     private sealed class Panel
     {
         internal List<Renderer> markings;
+        internal Tower tower;
+        internal double lastEjection=double.NegativeInfinity;
+        internal int id;
+        internal bool anchored, supported;
+        internal List<Panel> neighbours;
         internal int disabledRailMask;
         internal BoxCollider[] deckSegments;
+        internal MeshCollider cladding;
         internal void SetSolid(bool enabled, ColiseumSurfaceBatches batches)
         {
             box.enabled = enabled;
+            if (cladding) cladding.enabled = enabled;
             if (markings != null) foreach (var ink in markings)
             {
                 ink.enabled = enabled;
@@ -95,7 +102,11 @@ public sealed class CityFractureWorld : MonoBehaviour
         internal Collider collider;
         internal bool walkable;
         internal Renderer skin;
-        internal MeshFilter mesh;
+        internal MeshFilter mesh,trim;
+        internal Renderer trimSkin;
+        internal AudioSource sound;
+        internal bool glass;
+        internal Collider support;
         internal TrailRenderer trail;
         internal CityChunkState state;
         internal bool enabled, modular;
@@ -127,6 +138,14 @@ public sealed class CityFractureWorld : MonoBehaviour
     private readonly Dictionary<Collider, int> panelByCollider = new();
     private readonly List<Sector> sectors=new();
     private readonly List<Candidate> hits=new(160);
+    private readonly Bounds[] cuts=new Bounds[7];
+    // When a large breach exhausts the physical pool, keep offcuts visible
+    // without taking a platform from a rider or allocating network slots.
+    private readonly List<Panel> pendingOffcuts=new(32);
+    private readonly Chunk[] offcuts=new Chunk[8];
+    private int nextOffcut;
+    private readonly List<Tower> damagedTowers=new();
+    private readonly List<Panel> unsupported=new();
     private readonly List<int> glowing=new();
     // Broad pulses and secondary debris impacts leave space for one authored direct hit.
     private const int DirectImpactReserve = 12;
@@ -134,17 +153,18 @@ public sealed class CityFractureWorld : MonoBehaviour
     private const int WellVolleyCount = 4;
     internal const float GravityWellFlightSeconds = 1.2f;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
-    private const float WellPullRadius = 14f, WellShardSpeed = 105f;
-    private readonly Collider[] wellProps = new Collider[32];
+    private const float WellPullRadius = CityFractureRules.WellRadius, WellShardSpeed = 105f;
+    private readonly Collider[] wellProps = new Collider[96];
     private readonly RaycastHit[] wellContacts = new RaycastHit[32];
-    private readonly WellVolley[] wellVolleys = new WellVolley[2];
+    private readonly WellVolley[] wellVolleys = new WellVolley[4];
 
     private struct WellVolley
     {
-        internal BoundaryPlayerState caster, victim;
-        internal Collider victimCollider;
+        internal BoundaryPlayerState caster;
         internal float damage;
-        internal bool hit;
+        internal int hitMask;
+        internal bool struckCover;
+        internal Vector3 coverPoint, coverNormal;
         internal double started;
     }
 
@@ -158,8 +178,6 @@ public sealed class CityFractureWorld : MonoBehaviour
     private readonly HashSet<PlayerMovement> recoverAfterBreak=new();
     private readonly Collider[] nearBreak=new Collider[16];
     private readonly Dictionary<BoundaryPlayerState,double> lastBarrageDamage=new(2);
-    private BoundaryPlayerState cyanRider, orangeRider;
-    private Collider cyanCapsule, orangeCapsule;
     private MaterialPropertyBlock props;
     private CityFractureEffects effects;
     private CityFractureTuning tuning;
@@ -197,7 +215,7 @@ public sealed class CityFractureWorld : MonoBehaviour
                 (i&2)==0 ? half.y : -half.y,(i&4)==0 ? half.z : -half.z)));
         if (cluster.panels.Count==0) cluster.bounds=bounds; else cluster.bounds.Encapsulate(bounds);
         cluster.panels.Add(panels.Count);
-        var surface=new Panel {tile=panel.GetComponent<ModularCityTile>(),sector=sector,box=panel,palette=palette,localBounds=localBounds,skin=skin,overlay=overlay,visibleAtRest=skin!=null && skin.enabled};
+        var surface=new Panel {id=panels.Count,tile=panel.GetComponent<ModularCityTile>(),sector=sector,box=panel,palette=palette,localBounds=localBounds,skin=skin,overlay=overlay,visibleAtRest=skin!=null && skin.enabled};
         surface.glassFloor = palette == (int)ColiseumFinish.Glass &&
             bounds.size.y < Mathf.Max(bounds.size.x, bounds.size.z) * .25f;
         if (panel is MeshCollider mesh && mesh.sharedMesh && mesh.sharedMesh.isReadable)
@@ -215,6 +233,97 @@ public sealed class CityFractureWorld : MonoBehaviour
         RegisterSectorRenderer(sector,skin);
     }
 
+    internal Collider NearestCell(List<Collider> cells,Vector3 point)
+    {
+        Collider best=null;
+        float distance=float.PositiveInfinity;
+        foreach (var cell in cells)
+        {
+            if (cell.bounds.SqrDistance(point)>distance) continue;
+            float d=(panels[panelByCollider[cell]].Contact(point)-point).sqrMagnitude;
+            if (d>=distance) continue;
+            best=cell;
+            distance=d;
+        }
+        return best;
+    }
+
+    // Each building has its own load path, including tilted stacks and those
+    // hanging from a deck. Only a severed connection can trigger a collapse.
+    private sealed class Tower
+    {
+        internal readonly List<Panel> cells=new();
+        private readonly Queue<Panel> pending=new();
+
+        internal void MarkSupported()
+        {
+            foreach (var cell in cells)
+            {
+                cell.supported=cell.anchored && !cell.state.broken;
+                if (cell.supported) pending.Enqueue(cell);
+            }
+            while (pending.Count>0)
+                foreach (var neighbour in pending.Dequeue().neighbours)
+                {
+                    if (neighbour.state.broken || neighbour.supported) continue;
+                    neighbour.supported=true;
+                    pending.Enqueue(neighbour);
+                }
+        }
+    }
+
+    internal void RegisterTower(List<Collider> cells,Quaternion frame,bool suspended)
+    {
+        var tower=new Tower();
+        var inverse=Quaternion.Inverse(transform.rotation*frame);
+        var bounds=new List<Bounds>(cells.Count);
+        float baseLevel=float.PositiveInfinity;
+        foreach (var cell in cells)
+        {
+            var panel=panels[panelByCollider[cell]];
+            if (panel.tower!=null) continue;
+            panel.tower=tower;
+            panel.neighbours=new();
+            var t=cell.transform;
+            var local=panel.localBounds;
+            var box=new Bounds(inverse*t.TransformPoint(local.center),Vector3.zero);
+            for (int i=0;i<8;i++)
+            {
+                var corner=new Vector3((i&1)==0?local.min.x:local.max.x,(i&2)==0?local.min.y:local.max.y,
+                    (i&4)==0?local.min.z:local.max.z);
+                box.Encapsulate(inverse*t.TransformPoint(corner));
+            }
+            box.Expand(.08f);
+            for (int i=0;i<bounds.Count;i++)
+            {
+                if (!bounds[i].Intersects(box)) continue;
+                var overlap=Vector3.Min(box.max,bounds[i].max)-Vector3.Max(box.min,bounds[i].min);
+                // A corner alone cannot bear a storey.
+                if (cell is BoxCollider && tower.cells[i].box is BoxCollider &&
+                    (overlap.x>.1f?1:0)+(overlap.y>.1f?1:0)+(overlap.z>.1f?1:0)<2) continue;
+                panel.neighbours.Add(tower.cells[i]);
+                tower.cells[i].neighbours.Add(panel);
+            }
+            baseLevel=Mathf.Min(baseLevel,suspended ? -box.max.y : box.min.y);
+            bounds.Add(box);
+            tower.cells.Add(panel);
+        }
+        for (int i=0;i<bounds.Count;i++)
+            tower.cells[i].anchored=(suspended ? -bounds[i].max.y : bounds[i].min.y)<=baseLevel+.15f;
+        tower.MarkSupported();
+        // Freestanding authored islands (e.g. a disconnected canopy) are not
+        // collateral damage from an unrelated hit in this building.
+        foreach (var cell in tower.cells) if (!cell.supported) cell.anchored=true;
+    }
+
+    internal void AttachCladding(Collider cell,MeshCollider detail,Renderer ink)
+    {
+        int index=panelByCollider[cell];
+        panelByCollider.Add(detail,index);
+        panels[index].cladding=detail;
+        if (ink) (panels[index].markings ??= new List<Renderer>()).Add(ink);
+    }
+
     internal bool TrySupport(Collider surface, out int index, out int generation)
     {
         generation = 0;
@@ -227,8 +336,8 @@ public sealed class CityFractureWorld : MonoBehaviour
         for (int i=0;i<CityFractureRules.ChunkCap;i++)
             if (chunks[i]!=null && chunks[i].enabled && chunks[i].collider==surface)
             { index = 6+i; generation = chunks[i].state.seed; return true; }
-        for (int i=0;i<panels.Count;i++)
-            if (panels[i].box==surface || (surface && surface.transform.parent==panels[i].box.transform && panels[i].deckSegments!=null)) { index = 6+CityFractureRules.ChunkCap+i; return true; }
+        if (surface && panelByCollider.TryGetValue(surface,out int panel))
+        { index = 6+CityFractureRules.ChunkCap+panel; return true; }
         index=0; return false;
     }
 
@@ -271,10 +380,16 @@ public sealed class CityFractureWorld : MonoBehaviour
         var chunk=chunks[slot];
         var state=chunk.state;
         if (IsWellChunk(state)) return false;
+        double now=match.NetworkTime;
+        Vector3 velocity=state.velocity!=Vector3.zero && state.motion==CityChunkMotion.Stasis
+            ? state.velocity+RubbleGravity*(float)(now-state.startedAt) : Vector3.zero;
         state.motion=CityChunkMotion.Stasis;
         state.origin=chunk.body.position;
-        state.startedAt=match.NetworkTime;
-        state.velocity=Vector3.ClampMagnitude((target-state.origin)/CityFractureRules.TravelIntegral(CityFractureRules.StasisEnd),100f);
+        state.rotation=chunk.body.rotation;
+        state.startedAt=now;
+        Vector3 pull=target-state.origin;
+        float acceleration=Mathf.Lerp(3.4f,2.4f,Mathf.Clamp01(chunk.body.mass/900f));
+        state.velocity=Vector3.ClampMagnitude(pull*acceleration+Vector3.ProjectOnPlane(velocity,pull)*.55f,120f);
         state.fighter=null;
         match.CityChunks[slot]=state;
         return true;
@@ -320,7 +435,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         ready=true;
         fallingRubble=ColiseumMap.Selected;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
-        if (fallingRubble) chunks = new Chunk[CityFractureRules.ChunkCap + 2 * WellVolleyCount];
+        if (fallingRubble) chunks = new Chunk[CityFractureRules.ChunkCap + wellVolleys.Length * WellVolleyCount];
 #endif
         tuning=Resources.Load<CityFractureTuning>("Boundary/CityFractureTuning");
         sceneHandle=gameObject.scene.handle;
@@ -359,6 +474,11 @@ public sealed class CityFractureWorld : MonoBehaviour
             body.interpolation=RigidbodyInterpolation.None;
             chunks[i]=new Chunk {root=go,body=body,collider=col,skin=visuals ? effects.AddChunk(go) : null,mesh=go.GetComponent<MeshFilter>(),
                 trail=visuals && fallingRubble ? ImpactJuice.AddTrail(go,new Color(.95f,.72f,.47f,.65f),new Color(.45f,.25f,.18f,.05f),.14f,.14f) : null};
+            if (visuals && fallingRubble && !kineticShard)
+            {
+                chunks[i].sound=CityFractureEffects.AddPieceVoice(go);
+                AddFacade(chunks[i]);
+            }
             if (kineticShard)
             {
                 var shard = chunks[i];
@@ -366,6 +486,24 @@ public sealed class CityFractureWorld : MonoBehaviour
                 ((MeshCollider)col).sharedMesh = shard.mesh.sharedMesh;
             }
         }
+        if (!visuals || !fallingRubble) return;
+        for (int i=0;i<offcuts.Length;i++)
+        {
+            var go=new GameObject("Facade offcut");
+            go.SetActive(false);
+            go.transform.SetParent(transform,false);
+            offcuts[i]=new Chunk { root=go,skin=effects.AddChunk(go),mesh=go.GetComponent<MeshFilter>() };
+            AddFacade(offcuts[i]);
+        }
+    }
+
+    private void AddFacade(Chunk piece)
+    {
+        var detail=new GameObject("Cut facade");
+        detail.transform.SetParent(piece.root.transform,false);
+        detail.layer=piece.root.layer;
+        piece.trimSkin=effects.AddChunk(detail);
+        piece.trim=detail.GetComponent<MeshFilter>();
     }
 
     private void OnDestroy()
@@ -521,8 +659,12 @@ public sealed class CityFractureWorld : MonoBehaviour
             if (p.skin!=null) p.skin.enabled=p.visibleAtRest;
             SetProp(p.skin,Molten,0);
             p.state=default;
+            p.lastEjection=double.NegativeInfinity;
         }
         glowing.Clear();
+        pendingOffcuts.Clear();
+        foreach (var chip in offcuts)
+            if (chip!=null && chip.root) chip.root.SetActive(false);
     }
 
 #if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
@@ -549,6 +691,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             if (state.broken)
             {
                 p.disabledRailMask = mobility.FindSupportedRails(p.box);
+                if (p.cladding) p.disabledRailMask |= mobility.FindSupportedRails(p.cladding);
                 if (p.deckSegments != null)
                     foreach (var segment in p.deckSegments)
                         p.disabledRailMask |= mobility.FindSupportedRails(segment);
@@ -581,7 +724,8 @@ public sealed class CityFractureWorld : MonoBehaviour
         if (flash && state.broken) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),state.impulse,now,CityFractureEffects.Cue.Shatter, glass: p.IsGlass);
 #endif
         if (p.skin==null) return;
-        p.skin.enabled=p.visibleAtRest && (!state.broken || flash);
+        if (flash && fallingRubble && state.broken && p.tower!=null) pendingOffcuts.Add(p);
+        p.skin.enabled=p.visibleAtRest && (!state.broken || flash && !fallingRubble);
         if (flash || (!state.broken && age<.28f))
         {
             SetProp(p.skin,Molten,state.broken ? 1f : Mathf.Max(0.2f,state.strain));
@@ -659,8 +803,11 @@ public sealed class CityFractureWorld : MonoBehaviour
             return;
         }
 #endif
-        CityFractureRules.Pose(state,now,Carrier(state),out position,out rotation);
-        if (!fallingRubble || state.motion!=CityChunkMotion.Stasis) return;
+        if (!fallingRubble || state.motion!=CityChunkMotion.Stasis)
+        {
+            CityFractureRules.Pose(state,now,Carrier(state),out position,out rotation);
+            return;
+        }
         float t=Mathf.Max(0,(float)(now-state.startedAt));
         if (state.velocity==Vector3.zero)
         {
@@ -669,9 +816,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             return;
         }
         position=state.origin+state.velocity*t+RubbleGravity*(.5f*t*t);
-        Vector3 axis=Vector3.Cross(state.velocity,state.rotation*new Vector3(.41f,.76f,-.49f));
-        float spin=(state.seed%2==0 ? 1 : -1)*Mathf.Min(450f,18f*state.velocity.magnitude);
-        rotation=Quaternion.AngleAxis(t*spin,axis)*state.rotation;
+        rotation=CityFractureRules.Tumble(state,t);
     }
 
     private static Vector3 Carrier(CityChunkState state) =>
@@ -705,12 +850,21 @@ public sealed class CityFractureWorld : MonoBehaviour
             effects?.Contact(state.origin,(chunk.state.velocity+RubbleGravity*age).magnitude,now);
         }
         bool newPiece=!chunk.enabled || chunk.state.seed!=state.seed;
+        float landingSpeed=!newPiece && chunk.state.velocity!=Vector3.zero && state.velocity==Vector3.zero ?
+            (chunk.state.velocity+RubbleGravity*(float)(state.startedAt-chunk.state.startedAt)).magnitude : 0f;
+        bool fresh=live && now-state.startedAt<CityFractureRules.BurstEnd;
+        if (newPiece || state.velocity!=Vector3.zero) chunk.support=null;
+        if (newPiece && chunk.trimSkin) chunk.trimSkin.enabled=false;
+        if (newPiece && chunk.collider is MeshCollider previousHull && slot<CityFractureRules.ChunkCap)
+            previousHull.sharedMesh=null;
         chunk.enabled=true;
         ResolveFighter(ref state);
         // The panel index and pool generation share the existing deterministic seed.
         if (newPiece && panels.Count>0 && state.seed>=panels.Count)
         {
             var panel=panels[state.seed%panels.Count];
+            panel.lastEjection=state.startedAt;
+            chunk.glass=panel.IsGlass;
             chunk.modular = panel.tile;
             chunk.spawnedAt = state.startedAt;
             if (chunk.skin)
@@ -733,7 +887,11 @@ public sealed class CityFractureWorld : MonoBehaviour
             }
             if (chunk.mesh)
             {
-                if (fallingRubble && panel.tile)
+                if (fallingRubble && panel.tower!=null)
+                {
+                    StyleTowerPiece(chunk,panel,state);
+                }
+                else if (fallingRubble && panel.tile)
                 {
                     var pieces = panel.tile.fragments;
                     chunk.mesh.sharedMesh = pieces[(state.seed / panels.Count) % pieces.Length];
@@ -761,6 +919,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             hull.excludeLayers=chunk.walkable ? 0 : ~0;
             chunk.body.mass=Mathf.Clamp(state.size.x*state.size.y*state.size.z*45f,1f,900f);
         }
+        bool wasResting=chunk.state.velocity==Vector3.zero;
         bool releasedOrbit = live && !newPiece && chunk.state.motion == CityChunkMotion.Shield &&
             state.motion == CityChunkMotion.Barrage;
         chunk.state=state;
@@ -772,6 +931,13 @@ public sealed class CityFractureWorld : MonoBehaviour
         chunk.body.rotation=rotation;
         chunk.root.transform.SetPositionAndRotation(p,rotation);
         chunk.root.SetActive(true);
+        if (fresh && chunk.sound && !IsWellChunk(state))
+        {
+            if (newPiece || state.motion==CityChunkMotion.Barrage || (landingSpeed==0 && state.velocity.sqrMagnitude>36f && wasResting))
+                effects.SoundPiece(chunk.sound,state,chunk.glass,state.velocity.magnitude,false);
+            else if (state.motion==CityChunkMotion.Stasis && state.velocity==Vector3.zero)
+                effects.SoundPiece(chunk.sound,state,chunk.glass,landingSpeed,true);
+        }
         if (fallingRubble && chunk.walkable) UpdateRiderContact(chunk);
         if (chunk.trail)
         {
@@ -782,19 +948,65 @@ public sealed class CityFractureWorld : MonoBehaviour
             (newPiece || state.motion!=CityChunkMotion.Stasis))
             effects?.Burst(state.origin, state.velocity, now, releasedOrbit
                 ? CityFractureEffects.Cue.OrbitRelease : CityFractureEffects.Cue.Scatter,
-                sliced: IsSliceImpact(state));
+                sliced: CityFractureEffects.IsSlice(state));
+    }
+
+    private void StyleTowerPiece(Chunk chunk,Panel panel,CityChunkState state)
+    {
+        Mesh island=panel.tile ? panel.tile.fragments[(state.seed/panels.Count)%panel.tile.fragments.Length] : null;
+        effects.StylePlate(chunk.mesh,chunk.trim,panel.cladding ? panel.cladding.sharedMesh : null,
+            island,state.size,panel.palette,state.seed);
+        if (!chunk.trimSkin) return;
+        chunk.trimSkin.enabled=panel.cladding && panel.markings!=null;
+        if (chunk.trimSkin.enabled) chunk.trimSkin.sharedMaterial=panel.markings[0].sharedMaterial;
+    }
+
+    private void UpdateOffcuts(double now)
+    {
+        // Panel and chunk dictionaries are delivered independently. Give the
+        // matching solid a network tick to arrive before showing a visual chip.
+        int keep=0, emitted=0;
+        for (int i=0;i<pendingOffcuts.Count;i++)
+        {
+            var cell=pendingOffcuts[i];
+            if (!cell.state.broken || cell.lastEjection>=cell.state.changedAt || emitted==offcuts.Length) continue;
+            if (now-cell.state.changedAt<.06) { pendingOffcuts[keep++]=cell; continue; }
+            var chip=offcuts[nextOffcut];
+            nextOffcut=(nextOffcut+1)%offcuts.Length;
+            emitted++;
+            var t=cell.box.transform;
+            int seed=cell.id+(int)(cell.state.changedAt*1000)%1000000+1000000;
+            var speed=cell.state.impulse;
+            chip.state=new CityChunkState { seed=seed,origin=t.TransformPoint(cell.localBounds.center),
+                size=CityFractureRules.PlateSize(Vector3.Scale(cell.localBounds.size,t.lossyScale),seed)*.47f,
+                rotation=t.rotation,velocity=speed*Mathf.Lerp(.18f,.43f,CityFractureRules.Noise(seed,83))+
+                    Quaternion.Euler(0,360*CityFractureRules.Noise(seed,84),0)*Vector3.forward*4f,startedAt=now };
+            chip.skin.sharedMaterial=cell.skin.sharedMaterial;
+            chip.skin.enabled=true;
+            StyleTowerPiece(chip,cell,chip.state);
+            chip.root.SetActive(true);
+        }
+        pendingOffcuts.RemoveRange(keep,pendingOffcuts.Count-keep);
+        foreach (var chip in offcuts)
+        {
+            if (chip==null || !chip.root.activeSelf) continue;
+            float age=(float)(now-chip.state.startedAt);
+            if (age>=1.6f) { chip.root.SetActive(false); continue; }
+            SampleChunk(chip.state,now,out var point,out var angle);
+            chip.root.transform.SetPositionAndRotation(point,angle);
+            chip.root.transform.localScale=chip.state.size*Mathf.Clamp01((1.6f-age)*3);
+        }
     }
 
     private void UpdateRiderContact(Chunk chunk)
     {
-        if (!cyanRider || !orangeRider || !cyanRider.isSpawned || !orangeRider.isSpawned)
+        var roster = BoundaryPlayerState.Fighters;
+        for (int i = 0; i < roster.Count; i++)
         {
-            if (!BoundaryPlayerState.TryGetMatchPair(gameObject.scene,out cyanRider,out orangeRider)) return;
-            cyanCapsule=cyanRider.GetComponent<Collider>();
-            orangeCapsule=orangeRider.GetComponent<Collider>();
+            var fighter = roster[i];
+            if (fighter && fighter.isSpawned && fighter.gameObject.scene == gameObject.scene)
+                TopContact(fighter.RiderCollider);
         }
-        TopContact(cyanCapsule);
-        TopContact(orangeCapsule);
 
         void TopContact(Collider fighter)
         {
@@ -825,6 +1037,38 @@ public sealed class CityFractureWorld : MonoBehaviour
         BoundaryPlayerState fighter, float requestedTravel) =>
         ApplyStrikeWithReserve(kind, origin, direction, force, fighter, requestedTravel, false);
 
+    // Use the server capsule at release. The flare's wide edge can reach the deck
+    // even though the beam itself travels above it. Negative pitch opts into demolition.
+    internal static Bounds FlareFooting(BoundaryPlayerState caster, Vector3 aim) =>
+        aim.y >= 0f && caster && caster.RiderCollider ? caster.RiderCollider.bounds : default;
+
+    private static bool SupportsFlareCaster(Collider surface, Bounds body)
+    {
+        if (body.size.y <= 0f || !surface || !surface.enabled) return false;
+        Vector3 feet = body.center;
+        feet.y = body.min.y;
+        if (surface.bounds.SqrDistance(feet) > body.extents.x * body.extents.x + .25f) return false;
+        // Probe across seams as well as the center. A nearby vertical wall still breaks.
+        for (int i = 0; i < 5; i++)
+        {
+            Vector3 probe = feet + Vector3.up * .35f;
+            if (i == 1 || i == 2) probe.x += (i == 1 ? 1 : -1) * body.extents.x;
+            if (i == 3 || i == 4) probe.z += (i == 3 ? 1 : -1) * body.extents.z;
+            if (surface.Raycast(new Ray(probe, Vector3.down), out var hit, .7f) && hit.normal.y > .46f)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool SupportsFlareCaster(Panel panel, Bounds body)
+    {
+        if (SupportsFlareCaster(panel.box, body) || SupportsFlareCaster(panel.cladding, body)) return true;
+        if (panel.deckSegments != null)
+            foreach (var segment in panel.deckSegments)
+                if (SupportsFlareCaster(segment, body)) return true;
+        return false;
+    }
+
     private int ApplyStrikeWithReserve(CityImpactKind kind, Vector3 origin, Vector3 direction, float force,
         BoundaryPlayerState fighter, float requestedTravel, bool secondaryImpact)
     {
@@ -832,7 +1076,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         float maxTravel=CityFractureRules.Reach(kind);
         float travel=requestedTravel<0 ? maxTravel : Mathf.Clamp(requestedTravel,0,maxTravel);
         if (!fallingRubble && force>=24) BoundarySkyline.ServerStrikeBridges(match,kind,origin,direction,travel,force);
-        float radius=CityFractureRules.Radius(kind);
+        float radius=fallingRubble ? CityFractureRules.StructuralRadius(kind) : CityFractureRules.Radius(kind);
         var query=new Bounds(origin,Vector3.zero);
         query.Encapsulate(origin+direction*travel);
         if (kind==CityImpactKind.Jet) query.Encapsulate(origin+Vector3.up*CityFractureRules.JetColumnHeight);
@@ -854,7 +1098,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         }
         bool radialParry = ColiseumMap.Selected && kind == CityImpactKind.Repel;
         bool shock=radialParry || kind==CityImpactKind.Jet || kind==CityImpactKind.Dwarf;
-        if (shock)
+        if (shock && !fallingRubble)
         {
             for (int i = 0; i < chunks.Length; i++)
             {
@@ -868,11 +1112,16 @@ public sealed class CityFractureWorld : MonoBehaviour
             }
         }
         hits.Clear();
+        damagedTowers.Clear();
         Collider struck = null;
         RaycastHit impact = default;
         bool fieldPulse = kind==CityImpactKind.Attract || kind==CityImpactKind.Repel || kind==CityImpactKind.Dwarf;
         var physics = gameObject.scene.GetPhysicsScene();
-        bool demolition = fallingRubble && (kind == CityImpactKind.Jet || kind == CityImpactKind.Hollow);
+        bool implosion = fallingRubble && kind == CityImpactKind.Attract && !fighter;
+        bool demolition = fallingRubble && (kind == CityImpactKind.Jet || kind == CityImpactKind.Hollow || implosion);
+        Bounds footing = demolition && kind == CityImpactKind.Hollow ? FlareFooting(fighter, direction) : default;
+        if (fallingRubble && !secondaryImpact && kind!=CityImpactKind.Slice)
+            ImpulseLoose(kind,origin,direction,demolition ? travel : 0,radius,force,now,fighter);
         if (fallingRubble && !fieldPulse)
         {
             // Projectile and melee callers may already supply the contact point.
@@ -892,26 +1141,31 @@ public sealed class CityFractureWorld : MonoBehaviour
             }
             else if (!struck) return 0;
         }
+        int direct=-1;
         if (struck != null)
         {
-            if (!panelByCollider.TryGetValue(struck, out int panelId))
+            if (!panelByCollider.TryGetValue(struck, out direct))
                 return Flagship && Flagship.Hit(match, struck, impact.point, force) ? 1 : 0;
-            Panel panel = panels[panelId];
+            Panel panel = panels[direct];
             if (panel.state.broken || !panel.box.enabled || !panel.box.gameObject.activeInHierarchy) return 0;
-            float proximity = CityFractureRules.Weight(kind, impact.point - origin, direction, travel);
-            if (proximity > .001f)
-                hits.Add(new Candidate { panel = panelId, proximity = proximity, along = impact.distance, contact = impact.point });
+            hits.Add(new Candidate { panel = direct, proximity = 1, along = 0, contact = impact.point });
+            // Spread from the actual exposed face. Never extend a stopped shot
+            // down its original ray into the next building.
+            origin=impact.point;
+            travel=0;
+            query=new Bounds(origin,Vector3.one*radius*2);
         }
-        else
         foreach (Sector sector in sectors)
         {
             if (!sector.bounds.Intersects(query)) continue;
             foreach (int id in sector.panels)
             {
+                if (id==direct || (direct>=0 && secondaryImpact)) continue;
                 Panel p=panels[id];
                 if (p.state.broken || !p.box.enabled || !p.box.gameObject.activeInHierarchy) continue;
                 Bounds bounds=p.box.bounds;
                 if (!bounds.Intersects(query)) continue;
+                if (footing.size.y > 0f && SupportsFlareCaster(p, footing)) continue;
                 float along=Mathf.Clamp(Vector3.Dot(bounds.center-origin,direction),0,travel);
                 Vector3 probe=origin+direction*along;
                 Vector3 sample;
@@ -922,38 +1176,44 @@ public sealed class CityFractureWorld : MonoBehaviour
                     if (sample.y < origin.y - .1f || sample.y > origin.y + CityFractureRules.JetColumnHeight ||
                         !CityFractureRules.IsInsideJetRadius(sample - origin)) continue;
                 }
-                else if (fallingRubble && fieldPulse)
+                else if (fallingRubble && (fieldPulse || direct>=0))
                 {
-                    Vector3 delta = p.Contact(origin)-origin;
+                    Vector3 start = direct>=0 ? origin + impact.normal*.12f : origin;
+                    Vector3 delta = p.Contact(start)-start;
                     float distance = delta.magnitude;
                     if (distance<.001f || distance>radius ||
-                        !physics.Raycast(origin,delta/distance,out var pulseHit,distance+.04f,1<<3,QueryTriggerInteraction.Ignore) ||
-                        (pulseHit.collider!=p.box && pulseHit.collider.transform.parent!=p.box.transform)) continue;
+                        !physics.Raycast(start,delta/distance,out var pulseHit,distance+.04f,1<<3,QueryTriggerInteraction.Ignore) ||
+                        (!panelByCollider.TryGetValue(pulseHit.collider,out var exposed) || exposed!=id)) continue;
                     sample = pulseHit.point;
                 }
                 else if (travel>0 && p.box.Raycast(new Ray(origin,direction),out var surfaceHit,travel))
                     sample=surfaceHit.point;
                 else
                     sample=p.Contact(probe);
-                float proximity=CityFractureRules.Weight(kind,sample-origin,direction,travel);
+                float proximity=CityFractureRules.Weight(kind,sample-origin,direction,travel,radius);
                 if (proximity>0.001f) hits.Add(new Candidate {panel=id,proximity=proximity,along=along,contact=sample});
             }
         }
         hits.Sort();
-        int count=Mathf.Min(hits.Count,CityFractureRules.Budget(kind)),broken=0;
+        int count=Mathf.Min(hits.Count,implosion ? 48 : CityFractureRules.Budget(kind)),broken=0;
         bool placedFoothold=false;
-        int residueSlot=-1;
         for (int i=0;i<count;i++)
         {
             Candidate hit=hits[i];
             Panel p=panels[hit.panel];
-            float damage=CityFractureRules.Damage(force/Mathf.Max(0.01f,tuning.hullResistance),hit.proximity);
+            float structuralForce=fallingRubble && !secondaryImpact ? force*1.35f : force;
+            float damage=CityFractureRules.Damage(structuralForce/Mathf.Max(0.01f,tuning.hullResistance),hit.proximity);
             if (demolition && hit.proximity >= .18f) damage = Mathf.Max(1f, damage);
             float strain=p.state.strain+damage;
 
             bool keepMoltenRim=kind==CityImpactKind.Hollow && hit.proximity<0.18f;
             if (keepMoltenRim) strain=Mathf.Min(0.95f,strain);
             bool breaks=damage>=0.38f && strain>=1;
+            Vector3 impulse=direction*force;
+            if (fallingRubble)
+                impulse=CityFractureRules.DebrisImpulse(kind,direction,hit.contact-origin,Vector3.zero,
+                    Vector3.one,force,hit.proximity,hit.panel+serial).normalized*force;
+            if (breaks && p.tower!=null && !damagedTowers.Contains(p.tower)) damagedTowers.Add(p.tower);
             bool glassFloor = fallingRubble && p.glassFloor;
             if (breaks && glassFloor)
             {
@@ -962,18 +1222,12 @@ public sealed class CityFractureWorld : MonoBehaviour
                 broken++;
                 continue;
             }
-            bool emitChunks = breaks;
-            if (breaks && fallingRubble && p.tile)
-            {
-                int free = 0;
-                int cap = Mathf.Clamp(tuning.activePlatforms,1,CityFractureRules.ChunkCap);
-                for (int j=0; j<cap; j++) if (!chunks[j].enabled) free++;
-                emitChunks = free >= p.tile.fragments.Length + reserve;
-            }
-            int slot = emitChunks ? NextSlot(now, reserve) : -1;
-            // Once the physical debris pool fills, keep carving with visual shards only.
-            breaks &= demolition || slot >= 0;
-            match.CityPanels[hit.panel]=new CityPanelState {strain=Mathf.Min(strain,breaks ? 1f : .95f),changedAt=now,broken=breaks,impulse=direction*force};
+            int slot = breaks ? NextSlot(now, broken>0 && damagedTowers.Count>0 ? Mathf.Max(reserve,4) : reserve) : -1;
+            // Carve the rest of a connected breach even when its physical pool
+            // fills. Never evict a rider or a live barrage to create a splinter.
+            bool facade=fallingRubble && !secondaryImpact && p.box.bounds.size.y>1.5f;
+            breaks &= demolition || slot >= 0 || facade || (fallingRubble && broken>0);
+            match.CityPanels[hit.panel]=new CityPanelState {strain=Mathf.Min(strain,breaks ? 1f : .95f),changedAt=now,broken=breaks,impulse=impulse};
             if (!breaks) continue;
             broken++;
             if (slot < 0)
@@ -981,7 +1235,7 @@ public sealed class CityFractureWorld : MonoBehaviour
 #if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
                 match.PublishFractureImpact(new CityFractureEvent
                 {
-                    ModuleID = hit.panel, ImpactPoint = hit.contact, ForceVector = direction * force,
+                    ModuleID = hit.panel, ImpactPoint = hit.contact, ForceVector = impulse,
                     RandomSeed = hit.panel
                 });
 #endif
@@ -1012,7 +1266,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             if (capture) shieldCount++;
             var state=new CityChunkState {
                 origin=Vector3.Lerp(center,hit.contact,0.85f), velocity=eject*(Mathf.Clamp(force,12,80)*(0.22f+0.3f*hit.proximity)*tuning.ejectionSpeed),
-                rotation=t.rotation, aim=direction, startedAt=now, seed=(1+(++serial % 8192))*panels.Count+hit.panel, fighter=capture ? fighter : null,
+                rotation=t.rotation, aim=direction, startedAt=now, seed=NextSeed(hit.panel,now), fighter=capture ? fighter : null,
                 fighterId=capture ? fighter.id.GetValueOrDefault() : default,
                 motion=capture ? CityChunkMotion.Shield : CityChunkMotion.Stasis,
                 size=Vector3.Max(Vector3.one*.09f,Vector3.Min(Vector3.one*5f,scale*Mathf.Lerp(.48f,.21f,damage/2f)))
@@ -1025,49 +1279,49 @@ public sealed class CityFractureWorld : MonoBehaviour
             {
                 ModuleID = hit.panel,
                 ImpactPoint = hit.contact,
-                ForceVector = direction * force,
+                ForceVector = impulse,
                 RandomSeed = state.seed
             });
 #endif
             if (fallingRubble)
             {
-                state.size = Vector3.Min(Vector3.one * 7.5f,scale * .72f);
-                for (int axis=0; axis<3; axis++) if (scale[axis]<.05f) state.size[axis]=.27f;
-                // An architectural slab receives the same impulse across far more mass.
-                // Keep hero fragments close enough to become part of the broken structure.
-                float bulk=state.size.x*state.size.y*state.size.z;
-                state.velocity*=Mathf.Lerp(.68f,.23f,Mathf.Clamp01(bulk/7f));
-                if (demolition) state.velocity *= 1.45f;
-                if (kind != CityImpactKind.Attract && !(kind == CityImpactKind.Jet && away.y > 3))
-                    state.velocity += Vector3.up * Mathf.Lerp(4,9,hit.proximity);
-            }
-            if (kind==CityImpactKind.Bullseye && !placedFoothold)
-                placedFoothold=CityFractureRules.TryPeelFoothold(ref state,center,scale,t.rotation,origin,direction);
-            if (fallingRubble && p.tile)
-            {
-                int countPieces = p.tile.fragments.Length;
-                int firstGeneration = state.seed / panels.Count;
-                for (int j=0; j<countPieces; j++)
+                var dimensions=Vector3.Min(new Vector3(10,10,10),Vector3.Max(Vector3.one*.12f,
+                    new Vector3(Mathf.Abs(scale.x),Mathf.Abs(scale.y),Mathf.Abs(scale.z))));
+                Vector3 solidCenter=t.TransformPoint(p.localBounds.center);
+                // Combined facade meshes can span several disconnected faces.
+                // Cut around the struck one, not the empty middle of their bounds.
+                if (p.vertices!=null) solidCenter=hit.contact;
+                Vector3 localHit=Quaternion.Inverse(t.rotation)*(hit.contact-solidCenter);
+                int splitSeed=state.seed ^ (int)(now*1000);
+                int pieces=CityFractureRules.SplitPanel(cuts,dimensions,localHit,force*hit.proximity,splitSeed);
+                for (int j=0;j<pieces;j++)
                 {
-                    int pieceSlot = j==0 ? slot : NextSlot(now, reserve);
+                    // Leave room for struck neighbours and unsupported storeys before
+                    // spending the entire pool on splinters from the first few cells.
+                    int pieceSlot=j==0 ? slot : NextSlot(now,Mathf.Max(reserve,Mathf.Min(12,count-i-1)+(p.tower!=null ? 4 : 0)));
                     if (pieceSlot<0) break;
-                    int generation = j==0 ? firstGeneration : 1+(++serial % 8192);
-                    int piece = generation % countPieces;
-                    state.seed = generation*panels.Count + hit.panel;
-                    state.size = Vector3.Scale(scale,p.tile.spans[piece]);
-                    state.origin = t.TransformPoint(p.tile.centers[piece]);
-                    Vector3 scatter = (state.origin-hit.contact).normalized;
-                    float speed = Mathf.Clamp(force * .23f, 2, 18);
-                    if (demolition) speed *= 1.45f;
-                    state.velocity = (eject + scatter*.35f + Vector3.up*.2f) * speed;
-                    if (j>0 && capture) { state.motion=CityChunkMotion.Stasis; state.fighter=null; state.fighterId=default; }
-                    match.CityChunks[pieceSlot] = state;
+                    if (j>0)
+                    {
+                        state.seed=NextSeed(hit.panel,now);
+                        state.motion=CityChunkMotion.Stasis;
+                        state.fighter=null;
+                        state.fighterId=default;
+                    }
+                    state.origin=solidCenter+t.rotation*cuts[j].center;
+                    state.size=cuts[j].size*Mathf.Lerp(.79f,.97f,CityFractureRules.Noise(splitSeed,20+j));
+                    if (p.tower!=null) state.size=CityFractureRules.PlateSize(state.size,state.seed);
+                    // The exposed face receives the pressure wave first, even when
+                    // a fragment's centre lies far to the side on a broad panel.
+                    Vector3 wave=kind==CityImpactKind.Repel ? hit.contact-origin : state.origin-origin;
+                    state.velocity=CityFractureRules.DebrisImpulse(kind,direction,wave,
+                        state.origin-hit.contact,state.size,force*tuning.ejectionSpeed,hit.proximity,splitSeed+j);
+                    match.CityChunks[pieceSlot]=state;
                 }
                 continue;
             }
+            if (kind==CityImpactKind.Bullseye && !placedFoothold)
+                placedFoothold=CityFractureRules.TryPeelFoothold(ref state,center,scale,t.rotation,origin,direction);
             match.CityChunks[slot]=state;
-            if(fallingRubble && kind==CityImpactKind.Hollow && damage>1.45f && residueSlot<0 &&
-                CityFractureRules.SupportsFighter(state.size)) residueSlot=slot;
             if (damage>1.45f && scale.sqrMagnitude>6f && !capture && kind!=CityImpactKind.Bullseye)
             {
                 int next=NextSlot(now, reserve);
@@ -1079,20 +1333,11 @@ public sealed class CityFractureWorld : MonoBehaviour
                     state.velocity+=side*(force*.11f);
                     state.size*=.57f;
                     match.CityChunks[next]=state;
-                    if (fallingRubble)
-                    {
-                        int splinter=NextSlot(now, reserve);
-                        if (splinter>=0)
-                        {
-                            state.seed=(1+(++serial % 8192))*panels.Count+hit.panel;
-                            state.size=Vector3.Scale(state.size,new Vector3(.28f,.48f,.74f));
-                            state.velocity=state.velocity*1.32f-side*(force*.22f);
-                            match.CityChunks[splinter]=state;
-                        }
-                    }
+
                 }
             }
         }
+        if (damagedTowers.Count>0) CollapseUnsupported(now,kind,reserve);
         // Hollow heats surviving faces around the core, including the edges of its exit.
         if (kind==CityImpactKind.Hollow)
         {
@@ -1107,35 +1352,47 @@ public sealed class CityFractureWorld : MonoBehaviour
             }
 
         }
-        // Heavy cut faces topple onto the nearest surviving footing. Other pieces
-        // keep their direct launch impulses. Resolve after every cut in the burst
-        // so a landing surface removed by the same beam cannot be selected.
-        if(residueSlot>=0 && match.CityChunks.TryGetValue(residueSlot,out var residue))
-        {
-            Vector3 bias=Vector3.ProjectOnPlane(residue.velocity,Vector3.up).normalized;
-            float best=float.PositiveInfinity;
-            Vector3 destination=default;
-            for(int ring=0;ring<4;ring++)
-            for(int j=0;j<(ring==0 ? 1 : 12);j++)
-            {
-                Vector3 dir=Quaternion.Euler(0,j*30,0)*Vector3.forward;
-                Vector3 probe=residue.origin+dir*(ring*3.5f)+Vector3.up;
-                if(!Physics.Raycast(probe,Vector3.down,out var support,28,1<<3,QueryTriggerInteraction.Ignore) ||
-                    support.normal.y<.70f || !StarMatchState.InArena(support.point+Vector3.up)) continue;
-                if (Vector3.Dot(support.point-residue.origin,bias)<.2f) continue;
-                float cost=Vector3.Distance(residue.origin,support.point)-Vector3.Dot(dir,bias)*1.5f;
-                if(cost>=best) continue;
-                best=cost;
-                destination=support.point+Vector3.up*.15f;
-            }
-            if(!float.IsInfinity(best))
-            {
-                const float flight=.95f;
-                residue.velocity=(destination-residue.origin)/flight-RubbleGravity*(flight*.5f);
-                match.CityChunks[residueSlot]=residue;
-            }
-        }
         return broken;
+    }
+
+    private int NextSeed(int panel,double now)
+    {
+        // Retain the panel remainder for replay. Vary the starting generation
+        // between rounds so repeating the first shot never repeats its cut.
+        if (serial==0 && fallingRubble) serial=1+((int)(now*1000)&4095);
+        return (1+(++serial%8192))*panels.Count+panel;
+    }
+
+    private void CollapseUnsupported(double now,CityImpactKind kind,int reserve)
+    {
+        unsupported.Clear();
+        foreach (var tower in damagedTowers)
+        {
+            tower.MarkSupported();
+            foreach (var cell in tower.cells)
+                if (!cell.supported && !cell.state.broken) unsupported.Add(cell);
+        }
+        foreach (var cell in unsupported)
+        {
+            var t=cell.box.transform;
+            var center=t.TransformPoint(cell.localBounds.center);
+            int seed=NextSeed(cell.id,now);
+            var fall=Quaternion.Euler(0,360*CityFractureRules.Noise(seed,21),0)*Vector3.forward*
+                Mathf.Lerp(.6f,3.2f,CityFractureRules.Noise(seed,22))-Vector3.up*(2+4*CityFractureRules.Noise(seed,23));
+            match.CityPanels[cell.id]=new CityPanelState { strain=1,broken=true,changedAt=now,impulse=fall };
+#if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
+            match.PublishFractureImpact(new CityFractureEvent { ModuleID=cell.id,ImpactPoint=center,ForceVector=fall,RandomSeed=seed });
+#endif
+            int slot=NextSlot(now,reserve);
+            if (slot<0) continue;
+            var size=Vector3.Scale(cell.localBounds.size,t.lossyScale);
+            var slab=new CityChunkState { origin=center,velocity=fall,rotation=t.rotation,startedAt=now,seed=seed,
+                size=CityFractureRules.PlateSize(size,seed) };
+#if !BOUNDARY_LEGACY_METROPOLIS
+            slab.impact=kind;
+#endif
+            match.CityChunks[slot]=slab;
+        }
     }
 
     private static bool Finite(Vector3 v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
@@ -1165,11 +1422,72 @@ public sealed class CityFractureWorld : MonoBehaviour
             int slot=(cursor+i)%cap;
             var chunk=chunks[slot];
             if (fallingRubble && chunk.modular && (slot<8 && chunk.walkable || now-chunk.spawnedAt<20f)) continue;
-            if (chunk.state.motion!=CityChunkMotion.Stasis || now-chunk.state.startedAt<(fallingRubble && chunk.walkable ? 20f : CityFractureRules.BurstEnd)) continue;
+            float minimumAge=fallingRubble ? (chunk.walkable ? 20f : 1.2f) : CityFractureRules.BurstEnd;
+            if (chunk.state.motion!=CityChunkMotion.Stasis || now-chunk.state.startedAt<minimumAge) continue;
             cursor=(slot+1)%cap;
             return slot;
         }
         return -1;
+    }
+
+    // Only a cast changes the replicated impulse. Between impacts every peer
+    // samples the same ballistic arc and the server resolves wall contacts.
+    internal void DisplaceLoose(CityImpactKind kind,Vector3 origin,Vector3 axis,float radius,float force,float travel=0)
+    {
+        var director=BoundaryMatchController.Instance;
+        if (!ready || !fallingRubble || !director || !director.isServer || !director.isSpawned ||
+            !Finite(origin) || !Finite(axis)) return;
+        Bind(director);
+        ImpulseLoose(kind,origin,axis.normalized,travel,radius,force,director.NetworkTime,null);
+    }
+
+    private void ImpulseLoose(CityImpactKind kind, Vector3 origin, Vector3 direction, float travel,
+        float radius, float force, double now, BoundaryPlayerState fighter,
+        double castTime=double.PositiveInfinity, Bounds footing=default)
+    {
+        var physics=gameObject.scene.GetPhysicsScene();
+        bool flare=kind==CityImpactKind.Hollow;
+        if (flare && fighter) footing=FlareFooting(fighter,direction);
+        for (int i=0; i<CityFractureRules.ChunkCap; i++)
+        {
+            Chunk c=chunks[i];
+            if (!c.enabled || c.state.motion!=CityChunkMotion.Stasis ||
+                (!flare && i<8 && c.walkable && c.modular && c.state.velocity==Vector3.zero)) continue;
+#if !BOUNDARY_LEGACY_METROPOLIS
+            // The initial carve already kicked existing debris and ejected new
+            // pieces. Only catch pieces entering the beam later, once per cast.
+            if (flare && c.state.impact==kind && c.state.startedAt>=castTime) continue;
+#endif
+            if (flare && c.walkable && SupportsFlareCaster(c.collider, footing)) continue;
+            var state=c.state;
+            SampleChunk(state,now,out var position,out var pose);
+            var delta=position-origin;
+            Vector3 probe=origin+direction*Mathf.Clamp(Vector3.Dot(delta,direction),0,travel);
+            Vector3 sample=flare ? c.collider.ClosestPoint(probe)-origin : delta;
+            float weight=CityFractureRules.Weight(kind,sample,direction,travel,radius);
+            if (weight<=.02f) continue;
+            Vector3 path=position-probe;
+            if (kind!=CityImpactKind.Jet && kind!=CityImpactKind.Hollow &&
+                physics.Raycast(probe,path.normalized,out _,path.magnitude,1<<3,QueryTriggerInteraction.Ignore)) continue;
+            Vector3 incoming=state.velocity==Vector3.zero ? Vector3.zero :
+                state.velocity+RubbleGravity*Mathf.Max(0,(float)(now-state.startedAt));
+            var kick=CityFractureRules.DebrisImpulse(kind,direction,delta,path,state.size,
+                force*tuning.ejectionSpeed*weight,weight,state.seed^(int)(now*1000));
+            state.origin=position;
+            state.rotation=pose;
+            state.velocity=Vector3.ClampMagnitude(incoming+kick,95f);
+            state.startedAt=now;
+#if !BOUNDARY_LEGACY_METROPOLIS
+            state.impact=kind;
+#endif
+            if (fighter && (kind==CityImpactKind.Repel || kind==CityImpactKind.Jet || kind==CityImpactKind.Dwarf))
+            {
+                state.motion=CityChunkMotion.Barrage;
+                state.fighter=fighter;
+                state.fighterId=fighter ? fighter.id.GetValueOrDefault() : default;
+            }
+            match.CityChunks[i]=state;
+        }
     }
 
     internal void BatChunks(BoundaryMatchController director, BoundaryPlayerState fighter,Vector3 from,Vector3 to)
@@ -1183,7 +1501,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             if (!c.enabled || (c.state.motion==CityChunkMotion.Barrage && c.state.fighter==fighter)) continue;
             Vector3 near=from+Vector3.Project(c.body.position-from,delta);
             float t=Vector3.Dot(near-from,delta)/Mathf.Max(.0001f,delta.sqrMagnitude);
-            if ((c.body.position-(from+delta*Mathf.Clamp01(t))).sqrMagnitude<=4f)
+            if ((c.body.position-(from+delta*Mathf.Clamp01(t))).sqrMagnitude<=9f)
                 Launch(i,director.NetworkTime,delta,1.3f,fighter, sliced:true);
         }
     }
@@ -1213,27 +1531,7 @@ public sealed class CityFractureWorld : MonoBehaviour
 
     internal void CollapseLoose(Vector3 center)
     {
-        if (!match || !match.isServer) return;
-        for (int i=0;i<chunks.Length;i++)
-        {
-            var chunk=chunks[i];
-            var delta=center-chunk.body.position;
-            if (!chunk.enabled || chunk.state.motion!=CityChunkMotion.Stasis || delta.sqrMagnitude>=196f) continue;
-            var state=chunk.state;
-            state.origin=chunk.body.position;
-            state.velocity=delta*.8f;
-            state.startedAt=match.NetworkTime;
-            match.CityChunks[i]=state;
-        }
-    }
-
-    private static bool IsSliceImpact(CityChunkState state)
-    {
-#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
-        return state.impact == CityImpactKind.Slice;
-#else
-        return false;
-#endif
+        DisplaceLoose(CityImpactKind.Attract,center,Vector3.up,20f,54f);
     }
 
     private void Launch(int slot,double now,Vector3 direction,float strength=1f,BoundaryPlayerState attacker=null,bool sliced=false)
@@ -1249,7 +1547,15 @@ public sealed class CityFractureWorld : MonoBehaviour
         else if (fallingRubble && state.motion==CityChunkMotion.Shield) strength*=2;
         state.motion=CityChunkMotion.Barrage;
         state.startedAt=now;
-        state.velocity=direction.normalized*tuning.barrageSpeed*strength;
+        if (fallingRubble && sliced)
+        {
+            Vector3 momentum=c.state.motion==CityChunkMotion.Stasis && c.state.velocity!=Vector3.zero
+                ? c.state.velocity + RubbleGravity*(float)(now-c.state.startedAt) : Vector3.zero;
+            var cut=CityFractureRules.DebrisImpulse(CityImpactKind.Slice,direction.normalized,direction,
+                state.origin-attacker.transform.position,state.size,105f,1f,state.seed^(int)(now*1000));
+            state.velocity=Vector3.ClampMagnitude(momentum+cut*strength,100f);
+        }
+        else state.velocity=direction.normalized*tuning.barrageSpeed*strength;
         match.CityChunks[slot]=state;
     }
 
@@ -1318,6 +1624,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         }
         recoverAfterBreak.Clear();
         effects?.UpdateShards();
+        if (pendingOffcuts.Count>0 || offcuts[0]!=null) UpdateOffcuts(now);
         ExpireBlackouts(now);
         for(int i=0;i<chunks.Length;i++)
         {
@@ -1348,12 +1655,28 @@ public sealed class CityFractureWorld : MonoBehaviour
                 continue;
             }
             SampleChunk(state,now,out Vector3 p,out Quaternion angle);
-            if (ColiseumMap.Selected && director.isServer && NetworkProjectilePhysics.SingularityAt(p, gameObject.scene))
+            // Free every slot that falls into the void, including temporary rubble.
+            if (director.isServer && fallingRubble &&
+                state.motion == CityChunkMotion.Stasis && p.y < BoundarySkyline.HorizonY)
             {
                 match.CityChunks.Remove(i);
                 continue;
             }
-            if (effects!=null && state.motion!=CityChunkMotion.Shield && now-state.startedAt<CityFractureRules.StasisEnd)
+            if (ColiseumMap.Selected && director.isServer && NetworkProjectilePhysics.SingularityAt(p, gameObject.scene, 5f))
+            {
+                match.CityChunks.Remove(i);
+                continue;
+            }
+            if (director.isServer && fallingRubble && state.motion==CityChunkMotion.Stasis &&
+                state.velocity==Vector3.zero && c.support && !c.support.enabled)
+            {
+                state.velocity=Vector3.down*.25f;
+                state.startedAt=now;
+                match.CityChunks[i]=state;
+                continue;
+            }
+            if (effects!=null && (!fallingRubble || state.motion!=CityChunkMotion.Stasis) &&
+                state.motion!=CityChunkMotion.Shield && now-state.startedAt<CityFractureRules.StasisEnd)
             {
                 float speed=(p-c.previous).magnitude/Time.fixedDeltaTime;
                 // Wall stops for barrages arrive through ApplyChunk. Loose slabs follow an
@@ -1365,7 +1688,8 @@ public sealed class CityFractureWorld : MonoBehaviour
                     effects.Contact(contact.point,speed,now);
             }
             if (fallingRubble && director.isServer && state.motion==CityChunkMotion.Stasis && state.velocity!=Vector3.zero &&
-                Physics.Linecast(c.previous,p,out var landing,1<<3,QueryTriggerInteraction.Ignore))
+                gameObject.scene.GetPhysicsScene().Raycast(c.previous,(p-c.previous).normalized,out var landing,
+                    (p-c.previous).magnitude,1<<3,QueryTriggerInteraction.Ignore))
             {
                 Vector3 incoming=state.velocity+RubbleGravity*(float)(now-state.startedAt);
                 if (Vector3.Dot(incoming,landing.normal)<0)
@@ -1375,7 +1699,8 @@ public sealed class CityFractureWorld : MonoBehaviour
                     Vector3 tangent=Vector3.ProjectOnPlane(incoming,landing.normal);
                     Vector3 rebound=tangent*Mathf.Lerp(.76f,.48f,bulk)-
                         Vector3.Project(incoming,landing.normal)*Mathf.Lerp(.42f,.18f,bulk);
-                    bool settle=landing.normal.y>.45f && rebound.sqrMagnitude<12f;
+                    bool settle=landing.normal.y>.55f && rebound.sqrMagnitude<12f;
+                    c.support=settle ? landing.collider : null;
                     state.velocity=settle ? Vector3.zero : rebound;
                     state.rotation=settle ? RestingPose(state.size,landing.normal,state.seed) : angle;
                     Vector3 local=Quaternion.Inverse(state.rotation)*landing.normal;
@@ -1415,6 +1740,12 @@ public sealed class CityFractureWorld : MonoBehaviour
     }
 
 #if !BOUNDARY_LEGACY_METROPOLIS
+    internal void ImplodeStructure(Vector3 center,Vector3 direction)
+    {
+        if (!ready || !fallingRubble || !match || !match.isServer) return;
+        ApplyStrikeWithReserve(CityImpactKind.Attract,center,direction,82f,null,0,false);
+    }
+
     internal void CaptureGravityWell(BoundaryPlayerState caster, Vector3 center, double now)
     {
         var director = BoundaryMatchController.Instance;
@@ -1429,7 +1760,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         {
             var chunk = chunks[i];
             if (!chunk.enabled || chunk.state.motion != CityChunkMotion.Stasis ||
-                (i < 8 && chunk.walkable && chunk.modular) ||
+                (i < 8 && chunk.walkable && chunk.modular && chunk.state.velocity==Vector3.zero) ||
                 (chunk.body.position - center).sqrMagnitude > WellPullRadius * WellPullRadius) continue;
             if (Physics.Linecast(center, chunk.body.position, CityShotAim.CoverMask, QueryTriggerInteraction.Ignore))
                 continue;
@@ -1441,7 +1772,7 @@ public sealed class CityFractureWorld : MonoBehaviour
 
         if (captured >= WellVolleyCount) return;
         int count = gameObject.scene.GetPhysicsScene().OverlapSphere(center, WellPullRadius, wellProps,
-            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            Physics.DefaultRaycastLayers & ~CityShotAim.CoverMask, QueryTriggerInteraction.Ignore);
         for (int i = 0; i < count && captured < WellVolleyCount; i++)
         {
             var body = wellProps[i].attachedRigidbody;
@@ -1488,19 +1819,36 @@ public sealed class CityFractureWorld : MonoBehaviour
         origin = origin, rotation = rotation, size = size, seed = -++serial
     };
 
-    internal void FireGravityWell(BoundaryPlayerState caster, BoundaryPlayerState victim, CosmicFieldState well,
+    internal void FireGravityWell(BoundaryPlayerState caster, CosmicFieldState well,
         Vector3 target, float damage, double now)
     {
         var director = BoundaryMatchController.Instance;
         if (!ready || !director || !director.isServer || !caster) return;
         Bind(director);
-        int volley = wellVolleys[0].caster == caster || !wellVolleys[0].caster ||
-            now - wellVolleys[0].started >= GravityWellFlightSeconds ? 0 : 1;
+        int volley = 0;
+        for (int i = 0; i < wellVolleys.Length; i++)
+        {
+            if (wellVolleys[i].caster == caster) { volley = i; break; }
+            if (!wellVolleys[i].caster || now - wellVolleys[i].started >= GravityWellFlightSeconds) volley = i;
+        }
         wellVolleys[volley] = new WellVolley
         {
-            caster = caster, victim = victim, victimCollider = victim ? victim.GetComponent<CapsuleCollider>() : null,
+            caster = caster,
             damage = damage, started = now
         };
+        // Collapse the remaining exposed rubble once, without stealing an
+        // orbit, killing a live attack or removing a settled support underfoot.
+        var physics=gameObject.scene.GetPhysicsScene();
+        for (int i=0;i<CityFractureRules.ChunkCap;i++)
+        {
+            var loose=chunks[i];
+            if (!loose.enabled || loose.state.motion!=CityChunkMotion.Stasis ||
+                (loose.walkable && loose.state.velocity==Vector3.zero)) continue;
+            var offset=loose.body.position-well.first.point;
+            if (offset.sqrMagnitude<=WellPullRadius*WellPullRadius &&
+                !physics.Raycast(well.first.point,offset.normalized,out _,offset.magnitude,CityShotAim.CoverMask,
+                    QueryTriggerInteraction.Ignore)) match.CityChunks.Remove(i);
+        }
         int launched = 0;
         for (int i = 0; i < chunks.Length; i++)
         {
@@ -1536,22 +1884,14 @@ public sealed class CityFractureWorld : MonoBehaviour
         match.CityChunks[slot] = state;
     }
 
-    internal void VaporizeBeamDebris(Vector3 start, Vector3 end)
+    internal void BlastBeamDebris(Vector3 start, Vector3 end, Bounds footing, double castTime)
     {
         if (!ready || !match || !match.isServer) return;
-        Vector3 beam = end - start;
-        float length = beam.magnitude;
-        if (length < .01f) return;
-        Ray ray = new Ray(start, beam / length);
-        for (int i = 0; i < chunks.Length; i++)
-        {
-            var chunk = chunks[i];
-            if (!chunk.enabled) continue;
-            Bounds bounds = chunk.collider.bounds;
-            bounds.Expand(2f * HollowAbility.BlastRadius);
-            if (bounds.Contains(start) || (bounds.IntersectRay(ray, out float distance) && distance <= length))
-                match.CityChunks.Remove(i);
-        }
+        Vector3 beam=end-start;
+        float length=beam.magnitude;
+        if (length<.01f) return;
+        ImpulseLoose(CityImpactKind.Hollow,start,beam/length,length,HollowAbility.BlastRadius,
+            65f,match.NetworkTime,null,castTime,footing);
     }
 
     internal void ClearGravityWell(BoundaryPlayerState caster)
@@ -1575,8 +1915,9 @@ public sealed class CityFractureWorld : MonoBehaviour
         }
         float charge = state.fighter && state.fighter.TryGetComponent<PlayerAbilities>(out var kit) &&
             kit.TryGetGravityWell(out var well) ? PlayerAbilities.GravityWellChargeProgress(well, now) : 0f;
-        float radius = Mathf.Lerp(1.85f, .14f, Mathf.SmoothStep(0f, 1f, charge));
-        float angle = (state.seed % 1021) * 2.399963f + age * 5.5f + charge * 3f;
+        float orbitSize=Mathf.Lerp(2.5f,4.4f,CityFractureRules.Noise(state.seed,1));
+        float radius = Mathf.Lerp(orbitSize, .14f, Mathf.SmoothStep(0f, 1f, charge));
+        float angle = (state.seed % 1021) * 2.399963f + age * (4.5f + CityFractureRules.Noise(state.seed,2)*2f) + charge * 4f;
         Vector3 orbit = new Vector3(Mathf.Cos(angle), .45f * Mathf.Sin(2f * angle), Mathf.Sin(angle)) * radius;
         position = Vector3.Lerp(state.origin, state.velocity + orbit, Mathf.SmoothStep(0f, 1f, age * 2.8f));
         rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 14f);
@@ -1630,37 +1971,65 @@ public sealed class CityFractureWorld : MonoBehaviour
         for (int i = 0; i < wellVolleys.Length; i++)
         {
             ref var volley = ref wellVolleys[i];
-            if (volley.caster != state.fighter || volley.started != state.startedAt || !volley.victim) continue;
-            bool hitVictim = volley.victimCollider && volley.victimCollider.enabled &&
-                (volley.victimCollider.ClosestPoint(from) - from).sqrMagnitude < radius * radius &&
-                CityShotAim.HasExposure(physics, from, volley.victimCollider.bounds.center);
-            if (hitVictim) reach = 0f;
-            else
+            if (!volley.caster || volley.caster != state.fighter || volley.started != state.startedAt) continue;
+            // All four shards share the first cover plane, even after the
+            // first contact removes its collider during this same simulation tick.
+            if (volley.struckCover)
             {
-                int count = physics.SphereCast(from, radius, direction, wellContacts, reach,
-                    Physics.DefaultRaycastLayers & ~CityShotAim.CoverMask, QueryTriggerInteraction.Ignore);
+                float approach=-Vector3.Dot(direction,volley.coverNormal);
+                float gap=Vector3.Dot(from-volley.coverPoint,volley.coverNormal);
+                if (approach>.001f && gap<=approach*reach)
+                {
+                    reach=Mathf.Max(0,gap/approach);
+                    wall=true;
+                }
+            }
+            var fighters = BoundaryPlayerState.Fighters;
+            BoundaryPlayerState victim = null;
+            int count = physics.SphereCast(from, radius, direction, wellContacts, reach,
+                Physics.DefaultRaycastLayers & ~CityShotAim.CoverMask, QueryTriggerInteraction.Ignore);
+            for (int index = 0; index < fighters.Count; index++)
+            {
+                var candidate = fighters[index];
+                if (!volley.caster.IsOpponent(candidate)) continue;
+                var body = candidate.RiderCollider;
+                if (body && body.enabled && (body.ClosestPoint(from) - from).sqrMagnitude < radius * radius &&
+                    CityShotAim.HasExposure(physics, from, body.bounds.center))
+                {
+                    reach = 0;
+                    victim = candidate;
+                    break;
+                }
                 for (int hit = 0; hit < count; hit++)
                 {
                     var contact = wellContacts[hit];
-                    if (contact.distance >= reach || !contact.collider.transform.IsChildOf(volley.victim.transform)) continue;
+                    if (contact.distance >= reach || !contact.collider.transform.IsChildOf(candidate.transform)) continue;
                     reach = contact.distance;
-                    hitVictim = true;
+                    victim = candidate;
                 }
             }
-            if (hitVictim)
+            if (victim)
             {
                 end = from + direction * reach;
-                if (!volley.hit && !ShieldBlocks(volley.victim, from))
+                // Two opposing seats may intercept different shards. Each takes
+                // damage at most once per volley, even if multiple shards overlap.
+                int bit = 1 << Mathf.Abs(victim.Seat);
+                if ((volley.hitMask & bit) == 0 && !ShieldBlocks(victim, from) &&
+                    victim.ServerTryApplyCityHit(volley.caster, volley.damage, direction))
                 {
-                    volley.hit = volley.victim.ServerTryApplyCityHit(volley.caster, volley.damage, direction);
-                    if (volley.hit)
-                    {
-                        Vector3 impulse = direction * Mathf.Lerp(5f,12f,Mathf.InverseLerp(12f,36f,volley.damage));
-                        volley.victim.RecordOverthrowDisplacement(volley.caster,impulse);
-                        volley.victim.ServerPushOwner(impulse);
-                    }
+                    volley.hitMask |= bit;
+                    Vector3 impulse = direction * Mathf.Lerp(7.5f,18f,Mathf.InverseLerp(18f,54f,volley.damage));
+                    victim.RecordOverthrowDisplacement(volley.caster,impulse);
+                    victim.ServerPushOwner(impulse);
                 }
                 return true;
+            }
+            if (wall && !volley.struckCover)
+            {
+                volley.struckCover=true;
+                volley.coverPoint=from+direction*reach;
+                volley.coverNormal=-direction;
+                ImplodeStructure(volley.coverPoint-direction*.12f,direction);
             }
             break;
         }
@@ -1692,20 +2061,27 @@ public sealed class CityFractureWorld : MonoBehaviour
         bool blocked=Physics.Raycast(previous,direction,out var wall,length,1<<3,QueryTriggerInteraction.Ignore);
         var fighter=state.fighter;
         float reach = blocked ? wall.distance : length;
-        if (fighter!=null && BoundaryPlayerState.TryGetOpponent(fighter,out var victim))
+        var fighters = BoundaryPlayerState.Fighters;
+        BoundaryPlayerState victim = null;
+        for (int i = 0; fighter && i < fighters.Count; i++)
         {
-            float projected=Mathf.Clamp(Vector3.Dot(victim.transform.position-previous,direction),0,length);
-            Vector3 closest=previous+direction*projected;
-            if ((closest-victim.transform.position).sqrMagnitude<=2.1f*2.1f && projected<=reach)
-            {
-                effects?.Contact(closest,length/Time.fixedDeltaTime,now);
-                match.CityChunks.Remove(slot);
-                if (ShieldBlocks(victim,previous) ||
-                    (lastBarrageDamage.TryGetValue(fighter,out double last) && now-last<0.3f)) return;
-                lastBarrageDamage[fighter]=now;
-                victim.ServerTryApplyCityHit(fighter,12f,direction);
-                return;
-            }
+            var candidate = fighters[i];
+            if (!fighter.IsOpponent(candidate)) continue;
+            Vector3 offset = candidate.transform.position - previous;
+            float projected = Mathf.Clamp(Vector3.Dot(offset, direction), 0, length);
+            if (projected > reach || (direction * projected - offset).sqrMagnitude > 2.1f * 2.1f) continue;
+            victim = candidate;
+            reach = projected;
+        }
+        if (victim)
+        {
+            effects?.Contact(previous + direction * reach, length / Time.fixedDeltaTime, now);
+            match.CityChunks.Remove(slot);
+            if (ShieldBlocks(victim, previous) ||
+                (lastBarrageDamage.TryGetValue(fighter, out double last) && now - last < 0.3f)) return;
+            lastBarrageDamage[fighter] = now;
+            victim.ServerTryApplyCityHit(fighter, 12f, direction);
+            return;
         }
         if (!blocked) return;
         // A failed barrage still tears a chip from the hull it actually struck.

@@ -12,6 +12,16 @@ using UnityEngine.Rendering;
 
 public sealed class BoundaryMathTests
 {
+    [TestCase(3, 4, false)]
+    [TestCase(4, 3, false)]
+    [TestCase(4, 4, true)]
+    public void TeamMatchNeedsFourConnectionsAndFourPlayers(int loaded, int connected, bool expected)
+    {
+        var check = typeof(BoundaryMatchController).GetMethod("CanStartRound",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.AreEqual(expected, check.Invoke(null, new object[] { loaded, connected, 4, false }));
+    }
+
     [TestCase(0, 2, false, false)]
     [TestCase(1, 2, false, false)]
     [TestCase(2, 2, false, true)]
@@ -139,6 +149,36 @@ public sealed class BoundaryMathTests
         }
     }
 
+    [TestCase(1, 0)]
+    [TestCase(-1, 1)]
+    [TestCase(2, 2)]
+    [TestCase(-2, 3)]
+    [TestCase(0, -1)]
+    [TestCase(3, -1)]
+    public void MatchNameUsesAuthenticatedSeatRatherThanSpawnOrder(int seat, int expected)
+    {
+        var index = typeof(FirebaseManager).GetMethod("RosterIndex", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.That(index.Invoke(null, new object[] {seat}), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void DuelPortraitKeepsTheSkinVisibleAndPassesThroughTouches()
+    {
+        var card = new GameObject("Portrait", typeof(RectTransform), typeof(RawImage), typeof(SkinPreview3D));
+        try
+        {
+            var preview = card.GetComponent<SkinPreview3D>();
+            preview.Initialize("beard");
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            typeof(SkinPreview3D).GetMethod("PoseForDuel", flags).Invoke(preview, new object[] {-1f});
+            var camera = (Camera)typeof(SkinPreview3D).GetField("previewCamera", flags).GetValue(preview);
+            Assert.That(camera.backgroundColor.a, Is.Zero);
+            Assert.That(camera.targetTexture, Is.SameAs(card.GetComponent<RawImage>().texture));
+            Assert.That(card.GetComponent<RawImage>().raycastTarget, Is.False);
+        }
+        finally { CharacterSkinTests.DestroyPreviewTree(card); }
+    }
+
     [Test]
     public void WorldHealthBarClampsAndUpdatesItsVisibleWidth()
     {
@@ -252,11 +292,11 @@ public sealed class BoundaryMathTests
     public void GrappleTraversal_PreservesAndBuildsSpeedWhileRedirectingTowardAnchor()
     {
         Vector3 velocity = GrappleAbility.CalculateTraversalVelocity(
-            Vector3.right * 45f,
+            Vector3.right * 25f,
             Vector3.forward*40f,
             .02f,true);
 
-        Assert.That(velocity.x,Is.EqualTo(45f).Within(.01f));
+        Assert.That(velocity.x,Is.EqualTo(25f).Within(.01f));
         Assert.Greater(velocity.z,30f);
         var next=GrappleAbility.CalculateTraversalVelocity(velocity,Vector3.forward*40f,.02f);
         Assert.That(next.z-velocity.z,Is.InRange(2.88f,5.04f));
@@ -274,8 +314,8 @@ public sealed class BoundaryMathTests
             Vector3.up*40f,
             Time.fixedDeltaTime,true);
 
-        Assert.That(cappedVelocity.magnitude, Is.EqualTo(100f).Within(0.001f));
-        Assert.That(launchVelocity.magnitude, Is.GreaterThan(GrappleAbility.MinimumTraversalSpeed));
+        Assert.That(cappedVelocity.magnitude, Is.EqualTo(70f).Within(0.001f));
+        Assert.That(launchVelocity.magnitude, Is.EqualTo(52f).Within(.001f));
         Assert.That(Vector3.Angle(launchVelocity, Vector3.up), Is.LessThan(0.01f));
     }
 
@@ -905,9 +945,13 @@ public sealed class BoundaryMathTests
     }
 
     [Test]
-    public void DamageGradient_UsesOriginalBorderWidthAndPulsesAtTwentyHealth()
+    public void DamageGradient_FadesToClearAndPulsesAtTwentyHealth()
     {
-        Assert.That(BoundaryHUD.DamageGradientWidth, Is.EqualTo(26f));
+        Assert.AreEqual(0f, BoundaryHUD.DamageFalloff(.4f, -.4f));
+        Assert.AreEqual(1f, BoundaryHUD.DamageFalloff(-1f, 0f));
+        Assert.AreEqual(1f, BoundaryHUD.DamageFalloff(0f, 1f));
+        Assert.Greater(BoundaryHUD.DamageFalloff(.9f, 0f), BoundaryHUD.DamageFalloff(.7f, 0f));
+        Assert.AreEqual(BoundaryHUD.DamageFalloff(-.7f, 0f), BoundaryHUD.DamageFalloff(0f, .7f));
         Assert.That(BoundaryHUD.CalculateDamageGradientIntensity(20f, 0f, 0f), Is.GreaterThan(0f));
         Assert.That(BoundaryHUD.CalculateDamageGradientIntensity(20.01f, 0f, 0f), Is.EqualTo(0f));
     }
@@ -1029,12 +1073,22 @@ public sealed class BoundaryMathTests
         var priorSafe = SafeAreaFitter.SimulatedSafeArea;
         try
         {
-            SafeAreaFitter.SimulatedSafeArea = new Rect(40, 16, Screen.width - 80, Screen.height - 16);
             ((RectTransform)root.transform).sizeDelta = new Vector2(width, height);
             var editor = root.AddComponent<ControlLayoutEditorUI>();
+            SafeAreaFitter.SimulatedSafeArea = new Rect(0, 0, Screen.width, Screen.height);
             editor.Build(options.gameObject);
+            SafeAreaFitter.SimulatedSafeArea = new Rect(40, 16, Screen.width - 80, Screen.height - 16);
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             typeof(ControlLayoutEditorUI).GetMethod("OpenEditor", flags).Invoke(editor, null);
+            var bar = (RectTransform)root.transform.Find("ControlLayoutEditor/TopBar");
+            Assert.That(bar.anchorMin.x, Is.EqualTo(40f / Screen.width).Within(.0001f));
+            bar.Find("Move barButton").GetComponent<Button>().onClick.Invoke();
+            SafeAreaFitter.SimulatedSafeArea = new Rect(60, 24, Screen.width - 120, Screen.height - 24);
+            typeof(ControlLayoutEditorUI).GetMethod("Update", flags).Invoke(editor, null);
+            Assert.That(bar.anchorMax.x, Is.EqualTo(1f - 60f / Screen.width).Within(.0001f));
+            Assert.That(bar.anchorMin.y, Is.EqualTo(24f / Screen.height).Within(.0001f));
+            SafeAreaFitter.SimulatedSafeArea = new Rect(40, 16, Screen.width - 80, Screen.height - 16);
+            bar.Find("Move barButton").GetComponent<Button>().onClick.Invoke();
             var area = (RectTransform)root.transform.Find("ControlLayoutEditor/ControlWorkspace");
             EditableControlWidget Widget(string id) => area.Find(id).GetComponent<EditableControlWidget>();
             var move = Widget("Move");

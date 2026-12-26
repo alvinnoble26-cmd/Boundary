@@ -4,7 +4,7 @@ public class DashAbility : MonoBehaviour, IAbility
 {
     public AbilityId Id => AbilityId.Dash;
     private bool coliseum;
-    private float BurstSpeed => coliseum ? 88.66f : dashSpeed * 0.9925f * 0.9925f;
+    private float BurstSpeed => coliseum ? 60f : dashSpeed * 0.9925f * 0.9925f;
     private float BurstDuration => coliseum ? .35f : duration * .75f * .9925f;
     private float StationaryDuration => coliseum ? .1f : BurstDuration * .25f;
     private float activeSpeed;
@@ -53,6 +53,7 @@ public class DashAbility : MonoBehaviour, IAbility
     private GameObject dashFlashRoot;
     private Transform activationRing;
     private Material dashFlashMaterial;
+    private SkinCombatEffects skinTrail;
 
     private static readonly Color DashBlue = new Color(0.12f, 0.62f, 1f, 0.9f);
     private static readonly Color DashWhite = new Color(0.92f, 0.98f, 1f, 0.95f);
@@ -115,8 +116,6 @@ public class DashAbility : MonoBehaviour, IAbility
         presentationEndsAt = endTime;
         if (!Application.isBatchMode)
         {
-            SpawnTrail();
-            SpawnGreenHit();
             BeginFlashPresentation();
             SfxManager.PlayDash(transform.position);
             pm?.GetComponent<PlayerWindPresentation>()?.TriggerAbilityWind(0.92f, activeDuration + 0.18f);
@@ -198,8 +197,6 @@ public class DashAbility : MonoBehaviour, IAbility
         observerPresentationActive = true;
         presentationStartedAt = Time.time;
         presentationEndsAt = presentationStartedAt + (StandingStill ? StationaryDuration : BurstDuration);
-        SpawnTrail();
-        SpawnGreenHit();
         BeginFlashPresentation();
         SfxManager.PlayDash(transform.position);
     }
@@ -295,6 +292,10 @@ public class DashAbility : MonoBehaviour, IAbility
     private void BeginFlashPresentation()
     {
         EndFlashPresentation();
+        skinTrail = SkinCombatEffects.Dash(pm,dashDir,presentationEndsAt-presentationStartedAt);
+        if (skinTrail) return;
+        SpawnTrail();
+        SpawnGreenHit();
         dashFlashMaterial = CreateDashFlashMaterial();
         if (dashFlashMaterial == null)
             return;
@@ -383,6 +384,7 @@ public class DashAbility : MonoBehaviour, IAbility
 
     private void SpawnEndBurst()
     {
+        if (skinTrail) return;
         Material material = CreateDashFlashMaterial();
         if (material == null)
             return;
@@ -416,6 +418,8 @@ public class DashAbility : MonoBehaviour, IAbility
 
     private void EndFlashPresentation()
     {
+        if (skinTrail) skinTrail.enabled = false;
+        skinTrail = null;
         if (activationRing != null)
             Destroy(activationRing.gameObject, 0.12f);
         activationRing = null;

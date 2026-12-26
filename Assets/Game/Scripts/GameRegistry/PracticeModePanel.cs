@@ -43,27 +43,32 @@ public sealed class PracticeModePanel : MonoBehaviour
 
     private void Build()
     {
-        Image backdrop = new GameObject("Background", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+        Image backdrop = new GameObject("EZ Practice Shade", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
         backdrop.transform.SetParent(transform, false);
         backdrop.rectTransform.anchorMin = Vector2.zero;
         backdrop.rectTransform.anchorMax = Vector2.one;
         backdrop.rectTransform.offsetMin = backdrop.rectTransform.offsetMax = Vector2.zero;
         UITheme theme = UITheme.Current;
-        backdrop.color = theme != null ? new Color(theme.background.r, theme.background.g, theme.background.b, 0.94f) : new Color(0.005f, 0.012f, 0.035f, 0.99f);
-        AddText(transform, "PRACTICE", theme != null ? Mathf.RoundToInt(theme.headerSize) : 42, new Vector2(0f, 230f));
+        backdrop.color = new Color(0.005f, 0.012f, 0.035f, 0.64f);
+        string mode = ColiseumMatchSearch.RiftSelected ? "RIFT RINGS" : "DYSON";
+        AddText(transform, "PRACTICE", theme != null ? Mathf.RoundToInt(theme.headerSize) : 42, new Vector2(0f, 267f));
+        AddText(transform, mode, 21, new Vector2(0f, 216f));
         bool tutorial = ColiseumMap.Selected && StarTutorialWalkthrough.StartedFromHome;
-        if (tutorial) AddButton("Tutorial", "Learn the Star Ball controls", 128f, true, tutorial: true);
-        AddButton("Playground", "Free play in the arena", tutorial ? 25f : 65f, false);
-        AddButton("CPU", "A full match against a strong opponent", tutorial ? -78f : -45f, true);
-        Button back = MakeButton("Back", tutorial ? -220f : -190f);
+        if (tutorial) AddButton("Tutorial", "Learn the Star Ball controls", 142f, true, tutorial: true);
+        float top = tutorial ? 40f : 120f;
+        AddButton("CPU", "You vs. one CPU", top, true);
+        if (ColiseumMap.Selected)
+            AddButton("CPU 2v2", "You and a CPU vs. two CPUs", top - 102f, true, teams: true);
+        AddButton("Playground", "Free play in the arena", top - (ColiseumMap.Selected ? 204f : 102f), false);
+        Button back = MakeButton("Back", tutorial ? -268f : -210f);
         back.onClick.AddListener(CloseAndRestoreSource);
     }
 
-    private void AddButton(string title, string subtitle, float y, bool cpu, bool tutorial = false)
+    private void AddButton(string title, string subtitle, float y, bool cpu, bool tutorial = false, bool teams = false)
     {
         Button button = MakeButton(title, y);
         if (tutorial) TutorialButton = (RectTransform)button.transform;
-        AddText(button.transform, subtitle, 17, new Vector2(0f, -22f));
+        AddText(button.transform, subtitle, 19, new Vector2(0f, -22f));
         button.onClick.AddListener(() =>
         {
             if (selectionInProgress || GameManager.I == null)
@@ -73,9 +78,9 @@ public sealed class PracticeModePanel : MonoBehaviour
             SetButtonsInteractable(false);
 
             if (tutorial)
-                GameManager.I.PlayStarTutorial();
+                GameManager.I.PlayStarTutorial(extended: true);
             else if (cpu)
-                GameManager.I.PlayCpuPractice();
+                GameManager.I.PlayCpuMatch(ColiseumMatchSearch.RiftSelected,teams);
             else
                 GameManager.I.PlayPractice();
 
@@ -124,7 +129,8 @@ public sealed class PracticeModePanel : MonoBehaviour
         if (theme != null) { image.sprite = theme.roundedFill; image.type = Image.Type.Sliced; }
         Button button = obj.GetComponent<Button>();
         button.targetGraphic = obj.GetComponent<Image>();
-        AddText(obj.transform, label.ToUpperInvariant(), theme != null ? Mathf.RoundToInt(theme.buttonSize) : 28, new Vector2(0f, label == "Back" ? 0f : 12f));
+        string caption = label == "CPU" ? "1v1" : label == "CPU 2v2" ? "2v2" : label.ToUpperInvariant();
+        AddText(obj.transform, caption, theme != null ? Mathf.RoundToInt(theme.buttonSize) : 28, new Vector2(0f, label == "Back" ? 0f : 12f));
         obj.AddComponent<UIAnimator>().ConfigureButton(label != "Back");
         return button;
     }
@@ -133,7 +139,7 @@ public sealed class PracticeModePanel : MonoBehaviour
     {
         TMP_Text text = new GameObject(value, typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TMP_Text>();
         text.transform.SetParent(parent, false);
-        text.rectTransform.sizeDelta = new Vector2(600f, 55f);
+        text.rectTransform.sizeDelta = new Vector2(600f, Mathf.Max(55f, size * 1.4f));
         text.rectTransform.anchoredPosition = position;
         text.fontSize = size;
         text.alignment = TextAlignmentOptions.Center;

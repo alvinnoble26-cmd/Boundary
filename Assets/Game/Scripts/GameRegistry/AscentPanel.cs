@@ -1,0 +1,940 @@
+using System;
+using System.Linq;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using Item = AscentCatalog.Item;
+
+public sealed partial class AscentPanel : MonoBehaviour
+{
+    static TMP_FontAsset displayFace;
+    static readonly Color Ink = new(.023f,.041f,.09f);
+    static readonly Color Panel = new(.065f,.102f,.18f);
+    static readonly Color Mist = new(.68f,.77f,.9f);
+    static readonly Color Blue = new Color32(78,184,255,255);
+    static readonly Color Selected = new Color32(22,64,115,255);
+    // Keep model indexes aligned with the character catalog even if the road is reordered.
+    static Item[] originalItems;
+    static Item[] Originals => originalItems ??= SkinAssetCatalog.Skins.Select(s =>
+        AscentCatalog.Load().Character(s.id) ?? new Item {id=s.id,name=s.name+" skin"}).ToArray();
+    static int OriginalIndex(Item item) => item == null ? -1 : SkinShopUI.CharacterIndex(item.id);
+    static int SkinPrice(Item item) => item == null ? 0 : AscentCatalog.Load().Character(item.id)?.amount ?? 0;
+    static bool OwnsOriginal(Item item) => item.id=="beard" || AscentClient.State?.Owns(item.id)==true ||
+        (FirebaseManager.I && FirebaseManager.I.IsOwnedSkin(item.id));
+    static bool WearingOriginal(Item item) => !SkinShopUI.AscentOverridesSkin && (FirebaseManager.I ? FirebaseManager.I.SelectedSkin : "beard")==item.id;
+    static readonly Color Gold = new(1f,.8f,.38f);
+    static readonly Color Snow = Color.white;
+    const int Pitch = 118;
+    readonly Row[] rows = new Row[8];
+    class Row
+    {
+        public RectTransform root;
+        public Image face, jewel, track, capsule;
+        public TMP_Text index, title, status;
+        public int data = -1;
+    }
+    RectTransform overlay, page, content, detail, safe, wallet;
+    TMP_Text entry, markers, message;
+    RectTransform insignia;
+    ScrollRect scroll;
+    Item[] list;
+    AscentCatalog catalog;
+    AscentProgress user;
+    int tab, selected;
+    bool busy, confirming, offline;
+    string observedUid;
+    bool WalletReady => AscentClient.State!=null && AscentClient.State==user && !offline;
+    string WalletStatus => AscentClient.Uid==null ? "Sign in to load your Shards" :
+        busy ? "Checking your Shard balance..." : "Balance unavailable. Tap Refresh to retry.";
+    static readonly string[] Tabs = {"ROAD","SHOP","GOALS","LOCKER"};
+    const int PickReward=4; // Only reachable from the locker with an earned selection.
+    string GoalKey => AscentClient.Uid==null ? null : "ascent.goal."+Hash128.Compute(AscentClient.Uid);
+    Item SuggestedGoal => catalog.mastery.FirstOrDefault(x=>!user.Owns(x.id));
+    Item TrackedGoal
+    {
+        get
+        {
+            string key=GoalKey;
+            if(key==null) return null;
+            string id=PlayerPrefs.GetString(key,"");
+            return id=="hidden" ? null : Array.Find(catalog.mastery,x=>x.id==id) ?? SuggestedGoal;
+        }
+    }
+
+    void ChangeGoal(string id)
+    {
+        string key=GoalKey;
+        if(key==null || AscentClient.State!=user) return;
+        if(id==null) PlayerPrefs.DeleteKey(key);
+        else PlayerPrefs.SetString(key,id);
+        PlayerPrefs.Save();
+        Home();
+        Show(2,-1);
+    }
+
+    static RectTransform Box(Transform parent,string name,float x,float y,float w,float h)
+    {
+        var rt = (RectTransform)new GameObject(name,typeof(RectTransform)).transform;
+        rt.SetParent(parent,false);
+        EZ.Center(rt,new Vector2(w,h),new Vector2(x,y));
+        return rt;
+    }
+
+    static Image Art(Transform parent,Sprite sprite,Color color,float x,float y,float w,float h)
+    {
+        var img = EZ.Img(parent,"EZ Art",sprite,color,sprite == EZSprites.Rounded);
+        EZ.Center(img.rectTransform,new Vector2(w,h),new Vector2(x,y));
+        return img;
+    }
+
+    static TMP_Text Text(Transform parent,string value,float size,Color color,float x,float y,float w,float h,
+        TextAlignmentOptions align=TextAlignmentOptions.Center)
+    {
+        var t = EZ.Txt(parent,"EZ Label",value,size,color,align,size>=32);
+        EZ.Center(t.rectTransform,new Vector2(w,h),new Vector2(x,y));
+        if(!displayFace) displayFace=Resources.Load<TMP_FontAsset>("Fonts & Materials/Anton SDF");
+        if(size>=25 && displayFace)
+        {
+            t.font=displayFace;
+            t.fontStyle=FontStyles.Normal;
+            t.characterSpacing=1.3f;
+            EZRestyle.CleanMaterial(t);
+        }
+        else EZRestyle.SetupAbilityName(t);
+        t.enableAutoSizing = true;
+        t.fontSizeMax = size;
+        t.fontSizeMin = size*.7f;
+        t.textWrappingMode = TextWrappingModes.NoWrap;
+        t.overflowMode = TextOverflowModes.Ellipsis;
+        return t;
+    }
+
+    static Button Action(Image face,UnityEngine.Events.UnityAction onTap,bool browse=false)
+    {
+        face.raycastTarget = true;
+        var button = face.gameObject.AddComponent<Button>();
+        button.targetGraphic = face;
+        if(browse) button.onClick.AddListener(SfxManager.PlayAscentBrowse);
+        else button.onClick.AddListener(SfxManager.PlayAscentClick);
+        button.onClick.AddListener(onTap);
+        return button;
+    }
+
+    static TMP_Text ButtonAt(Transform root,string label,float x,float y,float w,float h,bool primary,UnityEngine.Events.UnityAction click)
+    {
+        var face = Art(root,EZSprites.Rounded,primary ? Blue : Panel,x,y,w,h);
+        Action(face,click);
+        if(PlayerPrefs.GetInt("ascent.motion",1)!=0)
+            face.gameObject.AddComponent<EZButtonFX>().Configure(primary,face,null,null,face.color,Color.Lerp(face.color,Snow,.18f),Blue);
+        return Text(face.transform,label,23,primary ? Ink : Snow,0,0,w-22,h-4);
+    }
+
+    public static void Install(RectTransform main)
+    {
+        if (main.Find("EZ Ascent")) return;
+        var holder = Box(main,"EZ Ascent",0,0,0,0);
+        EZ.Stretch(holder);
+        holder.gameObject.AddComponent<SafeAreaFitter>();
+        var view = holder.gameObject.AddComponent<AscentPanel>();
+        view.catalog = AscentCatalog.Load();
+        var bar = Box(holder,"EZ Career",0,0,440,132);
+        bar.anchorMin = bar.anchorMax = Vector2.one;
+        bar.anchoredPosition = new Vector2(-302,-116);
+        view.entry = ButtonAt(bar,"THE ASCENT",0,24,440,74,true,view.Open);
+        view.markers = Text(bar,"Daily duels   /   0 of 3",20,Mist,0,-43,440,46);
+        view.Home();
+    }
+
+    void OnEnable()
+    {
+        AscentClient.Changed += OnAccountChanged;
+        if (FirebaseManager.I) FirebaseManager.I.SkinDataChanged += StoreChanged;
+        if (SkinPurchaseManager.I) SkinPurchaseManager.I.Changed += StoreChanged;
+        if (Application.isPlaying) StartCoroutine(WatchAccount());
+    }
+
+    System.Collections.IEnumerator WatchAccount()
+    {
+        var wait = new WaitForSecondsRealtime(2);
+        observedUid = null;
+        while (true)
+        {
+            if (observedUid != AscentClient.Uid)
+            {
+                observedUid = AscentClient.Uid;
+                Close();
+                Home();
+                if (observedUid != null) _ = Refresh();
+            }
+            yield return wait;
+        }
+    }
+
+    void OnDisable()
+    {
+        AscentClient.Changed -= OnAccountChanged;
+        if (FirebaseManager.I) FirebaseManager.I.SkinDataChanged -= StoreChanged;
+        if (SkinPurchaseManager.I) SkinPurchaseManager.I.Changed -= StoreChanged;
+        Close();
+    }
+
+    void StoreChanged()
+    {
+        if (!overlay || busy) return;
+        if(wallet) { OpenWallet(); return; }
+        if(tab!=1 && tab!=3) return;
+        // Ownership can change during a restore. Keep the selected item even when the locker grows.
+        string id=list.Length>0 ? list[selected].id : null;
+        Show(tab,selected);
+        int index=Array.FindIndex(list,x=>x.id==id);
+        if(index>=0 && index!=selected) { Select(index); if(tab!=1) Center(); }
+    }
+
+    void OnAccountChanged()
+    {
+        offline=false;
+        Home();
+        if(overlay && !busy) Show(tab,selected);
+    }
+
+    void Home()
+    {
+        if (!entry) return;
+        user = AscentClient.State ?? new AscentProgress();
+        entry.text = AscentClient.State==null ? "THE ASCENT" :
+            $"THE ASCENT    /    {user.trophies:N0} T    /    {user.Balance:N0} SHARDS";
+        var badge=catalog.Find(user.equipped);
+        var next=catalog.road.FirstOrDefault(x=>x.at>user.trophies && x.name!="Shards" && x.name!="Capsule");
+        Clear(insignia);
+        if (badge!=null)
+        {
+            insignia=Box(markers.transform.parent,"EZ Equipped",-270,24,180,180);
+            insignia.localScale=Vector3.one*.42f;
+            Emblem(insignia,badge);
+        }
+        markers.text = AscentClient.State == null ? "Preview the trophy road" :
+             $"DAILY  {Math.Min(user.daily,3)}/3    {(user.daily>=1?"DONE":"+20")}    {(user.daily>=2?"DONE":"+10")}    {(user.daily>=3?"DONE":"CAPSULE")}";
+        if (AscentClient.State!=null)
+        {
+            var goal=TrackedGoal;
+            if(user.pending.Length>0) markers.text=$"OPEN ON ROAD    /    {user.pending.Length} READY";
+            else if(goal!=null)
+                markers.text=user.Owns(goal.id) ? goal.name+" unlocked" :
+                    $"{goal.name}    /    {user.mastery.Count(goal.id)} of {goal.amount}";
+            markers.text+="\n"+(next==null ? "Road complete" :
+                $"{(!string.IsNullOrEmpty(next.skin) && user.Owns(next.skin) ? next.name : catalog.Character(next.skin)?.Label ?? next.name)} in {next.at-user.trophies:N0} T");
+        }
+    }
+
+    async System.Threading.Tasks.Task Refresh(bool inventory=false)
+    {
+        if (busy) return;
+        busy = true;
+        var account=AscentClient.Uid;
+        bool firstSync = AscentClient.State == null;
+        if(inventory && FirebaseManager.I && FirebaseManager.I.IsReady && FirebaseManager.I.CurrentUser?.UserId==account)
+        {
+            try { await FirebaseManager.I.RefreshSkinDataAsync(); }
+            catch(Exception) { if(message) message.text="Skin refresh unavailable. Try again later."; }
+        }
+        bool ok = this && account==AscentClient.Uid && await AscentClient.Send();
+        if (!this) return;
+        busy = false;
+        if (account!=AscentClient.Uid) { Close(); Home(); if(AscentClient.Uid!=null) _=Refresh(); return; }
+        offline = !ok;
+        Home();
+        if (overlay) Show(tab,firstSync && tab==0 && selected==0 ? -1 : selected);
+    }
+
+    void Close()
+    {
+        if (overlay) { overlay.gameObject.SetActive(false); Destroy(overlay.gameObject); }
+        overlay = wallet = null;
+    }
+
+    public void Open() => OpenAt(0);
+
+    internal void OpenShop() => OpenAt(1);
+
+    void OpenAt(int section)
+    {
+        if (overlay) return;
+        Home();
+        overlay = Art(transform,null,Ink,0,0,0,0).rectTransform;
+        EZ.Stretch(overlay,-500,-500,-500,-500);
+        overlay.GetComponent<Image>().raycastTarget=true;
+        var canvas = overlay.gameObject.AddComponent<Canvas>();
+        canvas.overrideSorting=true;
+        canvas.sortingOrder=180;
+        overlay.gameObject.AddComponent<GraphicRaycaster>();
+        safe = Box(overlay,"EZ Frame",0,0,1540,850);
+        Fit();
+        int index=section==1 ? Array.FindIndex(Originals,WearingOriginal) : -1;
+        Show(section,index);
+        if (Application.isPlaying) _ = Refresh(section==1);
+    }
+
+    void Fit()
+    {
+        var area = ((RectTransform)transform).rect;
+        safe.localScale = Vector3.one*Mathf.Min(area.width/1580f,area.height/890f);
+    }
+
+    void OnRectTransformDimensionsChange() { if (overlay && safe) Fit(); }
+
+    static void Clear(RectTransform target)
+    {
+        if (!target) return;
+        target.gameObject.SetActive(false);
+        if (Application.isPlaying) Destroy(target.gameObject);
+        else DestroyImmediate(target.gameObject);
+    }
+
+    void Show(int section,int index)
+    {
+        Clear(page);
+        bool canPick=user.choices>0 && Array.Exists(catalog.choices,x=>!user.Owns(x.id));
+        tab=section==PickReward && !canPick ? 3 : section;
+        confirming=false;
+        page=Box(safe,"EZ Ascent page",0,0,1540,850);
+        if(tab==1)
+        {
+            Art(page,EZSprites.SoftGlow,new Color(.04f,.36f,1f,.56f),-364,102,1950,1500);
+            Art(page,EZSprites.SoftGlow,new Color(.36f,.08f,.92f,.43f),612,-164,1610,1450);
+        }
+        list = tab switch {
+            0 => catalog.road, 1 => Originals.Concat(catalog.shop).ToArray(), 2 => catalog.mastery,
+            PickReward => Array.FindAll(catalog.choices,x=>!user.Owns(x.id)),
+            _ => user.owned.Select(catalog.Find).Where(x=>x!=null).Concat(Originals.Where(OwnsOriginal)).ToArray()
+        };
+        int next=catalog.Next(user.trophies);
+        if(tab==2 && index<0) index=Array.IndexOf(list,TrackedGoal);
+        selected=Mathf.Clamp(index<0 && tab==0 ? (next<0 ? list.Length-1 : next) : index,0,Math.Max(0,list.Length-1));
+        Text(page,"THE ASCENT",50,Snow,-555,379,420,75,TextAlignmentOptions.Left);
+        for(int i=0;i<Tabs.Length;i++)
+        {
+            int n=i;
+            ButtonAt(page,Tabs[i],-295+i*174,380,162,58,i==tab || (i==3 && tab==PickReward),()=>Show(n,-1));
+        }
+        var balance=Art(page,EZSprites.Rounded,Panel,475,380,252,58);
+        Action(balance,OpenWallet);
+        Text(balance.transform,WalletReady ? $"{user.Balance:N0}  SHARDS" : "GET SHARDS",23,Gold,-18,0,202,48);
+        Text(balance.transform,"+",32,Blue,99,1,42,48);
+        ButtonAt(page,"BACK",688,380,148,58,false,()=>{if(tab==PickReward) Show(3,0); else Close();});
+        Art(page,null,Panel,0,325,1520,2);
+        if(tab==1) Gallery();
+        else Track();
+        Detail();
+        Footer(next);
+        if(wallet) OpenWallet();
+    }
+
+    void Track()
+    {
+        string title=tab switch {
+            0 => $"{user.trophies:N0} / 50,000 TROPHIES",
+            2 => "MASTERY    /    HUMAN DUELS",
+            PickReward => $"PICK A REWARD    /    {user.choices} LEFT",
+            _ => $"COLLECTED    /    {list.Length}"
+        };
+        Text(page,title,24,Mist,-545,278,416,50,TextAlignmentOptions.Left);
+        if(tab==0 && user.pending.Length>0)
+            ButtonAt(page,$"OPEN  {user.pending.Length}",-214,278,215,53,true,()=>{
+                if(!busy && AscentClient.State==user && user.pending.Length>0)
+                    Reveal(safe,user.pending[0]);
+            });
+        if(tab==3 && user.choices>0 && Array.Exists(catalog.choices,x=>!user.Owns(x.id)))
+            ButtonAt(page,$"PICK REWARD  /  {user.choices}",-242,278,274,53,true,()=>Show(PickReward,0));
+        var viewport=Art(page,null,new Color(0,0,0,.01f),-433,-49,662,594);
+        viewport.raycastTarget=true;
+        viewport.gameObject.AddComponent<RectMask2D>();
+        scroll=viewport.gameObject.AddComponent<ScrollRect>();
+        scroll.horizontal=false;
+        scroll.movementType=ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity=44;
+        scroll.viewport=viewport.rectTransform;
+        content=Box(viewport.transform,"EZ Track",0,0,650,Math.Max(594,list.Length*Pitch));
+        content.anchorMin=content.anchorMax=content.pivot=new Vector2(.5f,1);
+        scroll.content=content;
+        for(int i=0;i<rows.Length;i++)
+        {
+            var r=rows[i]=new Row();
+            r.root=Box(content,"EZ Reward",0,0,650,Pitch);
+            r.root.anchorMin=r.root.anchorMax=new Vector2(.5f,1);
+            r.track=Art(r.root,null,Panel,-292,0,4,Pitch);
+            r.jewel=Art(r.root,null,Blue,-292,0,23,23);
+            r.jewel.rectTransform.localRotation=Quaternion.Euler(0,0,45);
+            r.face=Art(r.root,EZSprites.Rounded,Panel,36,0,574,101);
+            Action(r.face,()=>Select(r.data),true);
+            r.index=Text(r.root,"",25,Gold,-176,0,128,52);
+            if(tab==0)
+            {
+                r.capsule=Art(r.root,EZSprites.Disc,Blue,275,0,58,58);
+                Art(r.capsule.transform,EZSprites.Disc,Ink,0,0,49,49);
+                Art(r.capsule.transform,EZSprites.Flare,Snow,0,0,44,44);
+            }
+            r.title=Text(r.root,"",29,Snow,79,14,369,47,TextAlignmentOptions.Left);
+            r.status=Text(r.root,"",18,Mist,79,-21,374,31,TextAlignmentOptions.Left);
+        }
+        if(list.Length==0) Text(viewport.transform,"Your first rewards will appear here.",26,Mist,0,0,590,60);
+        scroll.onValueChanged.AddListener(_=>Bind(false));
+        Center();
+    }
+
+    void Footer(int next)
+    {
+        ButtonAt(page,tab==0?"NEXT REWARD":"REFRESH",-620,-390,273,56,false,()=>{
+            if(tab==0) { Select(next<0 ? list.Length-1 : next); Center(); }
+            else _=Refresh(tab==1 || tab==3);
+        });
+        message=Text(page,!WalletReady ? WalletStatus :
+            "5 Shards per duel + 4 per win   /   First 20 daily   /   10 per opponent   /   Resets at 00:00 UTC",20,Mist,34,-391,986,53);
+        if(tab==1)
+        {
+            int collected=list.Count(x=>OriginalIndex(x)>=0 ? OwnsOriginal(x) : user.Owns(x.id));
+            message.text=$"COLLECTION   {collected} / {list.Length}";
+            if(!WalletReady) message.text=WalletStatus;
+            ButtonAt(page,"GET SHARDS",632,-390,246,56,true,OpenWallet);
+            message.rectTransform.anchoredPosition+=Vector2.up*9;
+            Art(page,EZSprites.Rounded,Panel,34,-407,664,9);
+            float width=664f*collected/list.Length;
+            Art(page,EZSprites.Rounded,Blue,-298+width*.5f,-407,width,9);
+        }
+        else if(tab==2) message.text="Complete a goal to unlock a crest for your profile. Tracking only changes what Home shows.";
+        else if(tab==PickReward) message.text="Your pick unlocks a cosmetic in the Locker. Every 10 free capsules earns a pick.";
+        else if(tab==3 && !offline && AscentClient.State!=null)
+            message.text=Array.Exists(catalog.choices,x=>!user.Owns(x.id)) ?
+                $"Next free pick    /    {10-user.boxes%10} more capsules" : "All free picks collected";
+        if(tab==0) ButtonAt(page,"REFRESH",652,-390,210,56,false,()=>_=Refresh(true));
+    }
+
+    void Center()
+    {
+        scroll.StopMovement();
+        content.anchoredPosition = new Vector2(0,Mathf.Clamp((selected-2)*Pitch,0,content.rect.height-594));
+        Bind(true);
+    }
+
+    void Bind(bool force)
+    {
+        int first=Mathf.Max(0,Mathf.FloorToInt(content.anchoredPosition.y/Pitch)-1);
+        for(int i=0;i<rows.Length;i++)
+        {
+            Row r=rows[i];
+            int n=first+i;
+            if(!force && r.data==n) continue;
+            r.data=n;
+            r.root.gameObject.SetActive(n<list.Length);
+            if(n>=list.Length) continue;
+            var item=list[n];
+            int original=OriginalIndex(item);
+            bool owned=original>=0 ? OwnsOriginal(item) : tab==0 ? item.at<=user.trophies : user.Owns(item.id);
+            r.root.anchoredPosition=new Vector2(0,-(n+.5f)*Pitch);
+            r.face.color=n==selected ? Selected : Panel;
+            r.track.color=owned ? Blue : Panel;
+            r.jewel.color=n==selected ? Gold : owned ? Blue : Mist;
+            r.title.text=catalog.Character(item.skin)?.Label ?? item.Label;
+            if(tab==2)
+            {
+                r.index.text=$"{Math.Min(item.amount,user.mastery.Count(item.id))} / {item.amount}";
+                r.status.text=owned ? "UNLOCKED" : TrackedGoal==item ? "TRACKING ON HOME" : item.goal;
+                continue;
+            }
+            if(original>=0)
+            {
+                r.index.text=item.id=="beard" ? "FREE" : "OWNED";
+                r.status.text=WearingOriginal(item) ? "EQUIPPED" : "SKIN    /    COLLECTED";
+                continue;
+            }
+            r.index.text=tab==0 ? item.at.ToString("N0") : (n+1).ToString("00");
+            r.status.text=owned ? (user.equipped==item.id ? "EQUIPPED" : "COLLECTED") :
+                tab==0 ? (n==catalog.Next(user.trophies) ? "NEXT REWARD" : AscentCatalog.Chapters[AscentCatalog.Chapter(item.at)].ToUpperInvariant()) :
+                "FREE PICK";
+            if(tab==0)
+            {
+                bool capsule=item.name=="Capsule";
+                r.capsule.gameObject.SetActive(capsule);
+                if(capsule)
+                {
+                    r.capsule.color=owned ? Blue : CapsuleColor(n);
+                    r.status.text=owned ? "CREDITED" : "FREE DRAW    /    10–500 SHARDS";
+                }
+            }
+            if(tab==0 && !string.IsNullOrEmpty(item.skin))
+                r.status.text=(owned ? "UNLOCKED" : user.Owns(item.skin) ? "SKIN OWNED" : "FREE SKIN")+"    +    "+item.name;
+        }
+    }
+
+    void Select(int n)
+    {
+        if(n<0 || n>=list.Length) return;
+        selected=n;
+        confirming=false;
+        if(tab==1) SelectCard();
+        else Bind(true);
+        Detail();
+    }
+
+    static void Skyline(RectTransform hero,int zone,Color accent)
+    {
+        Art(hero,EZSprites.SoftGlow,accent*.52f,0,18,820,760);
+        Art(hero,EZSprites.RingThin,new Color(1,1,1,.28f),0,20,285,285);
+        Art(hero,EZSprites.RingThin,new Color(1,1,1,.13f),0,20,348,348);
+        var rng=new System.Random(119+zone);
+        for(int i=0;i<42;i++)
+        {
+            int size=rng.Next(2,6);
+            Art(hero,EZSprites.Dot,Mist,rng.Next(-390,390),rng.Next(-88,165),size,size);
+        }
+        for(int layer=0;layer<2;layer++)
+        for(int i=0;i<25;i++)
+        {
+            float h=rng.Next(30,90)+Mathf.Abs(i-12)*rng.Next(6,15);
+            var tower=Art(hero,null,layer==0 ? Color.Lerp(Ink,accent,.16f) : Ink,(i-12)*34,-195+h*.5f,35,h);
+            if(i%3==0)
+            {
+                Art(tower.transform,null,accent,0,h*.5f-9,16,3);
+                Art(tower.transform,null,layer==0?Panel:Ink,3,h*.5f+13,3,30);
+                Art(tower.transform,EZSprites.Dot,Gold,3,h*.5f+28,5,5);
+            }
+            if(layer==1) for(int j=0;j<4;j++)
+                Art(tower.transform,null,Color.Lerp(Ink,accent,rng.Next(2,6)*.1f),-6,h*.5f-22-j*12,10,3);
+        }
+    }
+
+    static void Emblem(RectTransform root,Item item)
+    {
+        AscentMark.Draw(root,item);
+        if(item.at>=2000)
+            Text(root,(item.at/1000).ToString(),44,Snow,0,0,90,90);
+    }
+
+    void Detail()
+    {
+        Clear(detail);
+        detail=DetailPanel();
+        var item=list.Length>0 ? list[selected] : null;
+        int zone=AscentCatalog.Chapter(tab==0 ? item.at : user.trophies);
+        int original=OriginalIndex(item);
+        Color accent=tab==0 ? Color.HSVToRGB(Mathf.Repeat(.49f+zone*.072f,1),.55f,1) : Blue;
+        if(tab==1) accent=CardColor(item);
+        else if(tab==0 && item.name=="Capsule") accent=CapsuleColor(selected);
+        var hero=Box(detail,"EZ Skyline",0,55,tab==1?588:820,390);
+        hero.gameObject.AddComponent<RectMask2D>();
+        if(tab==1) Spotlight(hero,accent);
+        else Skyline(hero,zone,accent);
+        Text(detail,tab==0 ? (item.name=="Capsule" ? "FREE CAPSULE     /     FIVE POSSIBLE TIERS" :
+             $"SECTOR  {(zone+1):00}     /     {AscentCatalog.Chapters[zone].ToUpperInvariant()}") :
+             original>=0 ? "SKINS     /     DRAG TO ROTATE" :
+             tab==2 ? "MASTERY REWARD" : tab==PickReward ? "FREE LOCKER PICK" : tab==1 ? CategoryLabel(item) : "ENTROPY ZERO     /     COLLECTION",23,Color.Lerp(accent,Snow,.26f),0,284,tab==1?565:790,54);
+        if(item==null) { Text(detail,"Earn rewards in human duels",29,Snow,0,-190,760,56); return; }
+        var character=catalog.Character(item.skin);
+        if(character!=null || item.Skin || AscentStyle.Pose(item.id)>0 || item.name.EndsWith("tint",StringComparison.OrdinalIgnoreCase))
+        {
+            var model=Box(hero,"EZ Preview",0,39,tab==1?220:202,tab==1?293:268);
+            model.gameObject.AddComponent<RawImage>();
+            var preview=model.gameObject.AddComponent<SkinPreview3D>();
+            preview.Initialize(character?.id ?? item.id,true);
+        }
+        else if(item.name=="Capsule") CapsuleArt(hero,accent,selected%5,0,34,.91f);
+        else if(item.name!="Shards")
+            Emblem(Box(hero,"EZ Emblem",0,34,240,210),item);
+        else
+        {
+            Color tint=Gold;
+            var emblem=Art(hero,EZSprites.Rounded,tint,0,20,137,137);
+            emblem.rectTransform.localRotation=Quaternion.Euler(0,0,45);
+            Art(emblem.transform,EZSprites.Rounded,Ink,0,0,123,123);
+            Art(hero,EZSprites.Slash,tint,0,20,112,112);
+        }
+        Text(detail,(character?.Label ?? item.Label).ToUpperInvariant(),40,Snow,0,tab==1 ? -99 : -109,tab==1?565:790,67);
+        if(original>=0)
+        {
+            OriginalDetail(item,original);
+            return;
+        }
+        if(tab==0)
+        {
+            float fraction=Mathf.Clamp01((float)user.trophies/item.at);
+            ProgressBar(fraction,accent);
+            bool reached=user.trophies>=item.at;
+            Text(detail,reached ? "COLLECTED" : $"{item.at-user.trophies:N0} trophies to go",24,accent,0,-211,750,44);
+            if(item.name=="Capsule")
+            {
+                for(int i=0;i<TierNames.Length;i++)
+                    Text(detail,TierNames[i]+"\n"+TierOdds[i],18,TierColors[i],(i-2)*155,-254,153,51);
+                bool complete=Array.TrueForAll(Originals,x=>x.at>0 || x.amount<=0 || OwnsOriginal(x));
+                Text(detail,complete ? "All eligible skins collected. Capsules still grant Shards." :
+                    "Bonus 1% chance of Sun Ducker if unowned. Premium skins excluded.",19,Mist,0,-300,789,36);
+            }
+            else if(character!=null)
+            {
+                bool have=OwnsOriginal(character);
+                Text(detail,have ? $"Skin owned    /    {item.name} "+(reached ? "earned" : $"at {item.at:N0} trophies") :
+                    $"Free with {item.name}    /    Or unlock early for {character.amount:N0} Shards",21,Mist,0,-251,795,35);
+                if(have) ButtonAt(detail,"VIEW IN LOCKER",0,-297,453,48,true,()=>ViewLocker(character));
+                else if(!reached) ButtonAt(detail,"VIEW IN SHOP",0,-297,453,48,true,()=>Show(1,OriginalIndex(character)));
+            }
+            else if(user.Owns(item.id))
+                ButtonAt(detail,"VIEW IN LOCKER",0,-277,460,55,true,()=>ViewLocker(item));
+            else
+                Text(detail,item.name=="Shards" ? "Spend Shards on cosmetics in the Shop" : "Unlocks automatically in the Locker",22,Mist,0,-273,780,52);
+            return;
+        }
+        if(tab==2)
+        {
+            int count=Math.Min(item.amount,user.mastery.Count(item.id));
+            Text(detail,item.goal+"    /    Cosmetic crest",23,Snow,0,-149,785,39);
+            ProgressBar((float)count/item.amount,Gold);
+            if(user.Owns(item.id))
+                ButtonAt(detail,"VIEW IN LOCKER",0,-224,502,54,true,()=>ViewLocker(item));
+            else if(AscentClient.State!=null)
+                ButtonAt(detail,TrackedGoal==item ? $"TRACKING    /    {count} OF {item.amount}" : "TRACK ON HOME",0,-224,502,54,TrackedGoal!=item,()=>ChangeGoal(item.id));
+            else Text(detail,WalletStatus,22,Mist,0,-225,740,45);
+            if(AscentClient.State!=null)
+            {
+                ButtonAt(detail,"HIDE ON HOME",-135,-289,254,48,false,()=>ChangeGoal("hidden"));
+                ButtonAt(detail,"RESET GOAL",135,-289,254,48,false,()=>ChangeGoal(null));
+            }
+            return;
+        }
+        string hint=Usage(item);
+        if(tab==3 || tab==PickReward)
+            Text(detail,hint ?? (tab==3 ? "Equip one reward to feature it in your lobby" : "Pick this cosmetic for your Locker"),22,Mist,0,-177,782,50);
+        if(tab==1 && hint!=null) Text(detail,hint,18,Blue,0,-136,558,32);
+        if(tab==1)
+        {
+            Text(detail,user.Owns(item.id) ? "In your collection" :
+                !WalletReady ? $"{item.amount:N0} Shards    /    {WalletStatus}" :
+                $"Cost  {item.amount:N0}     /     Balance  {user.Balance:N0}     /     "+
+                (user.Balance>=item.amount ? $"After  {user.Balance-item.amount:N0}" : $"Need  {item.amount-user.Balance:N0}"),22,Mist,0,-171,564,42);
+        }
+        bool owned=user.Owns(item.id);
+        string action=owned?"equip":tab==PickReward?"choose":"buy";
+        bool equipped=user.equipped==item.id;
+        if(equipped) action="clear";
+        bool available=AscentClient.State!=null && !offline && (owned || (tab==PickReward ? user.choices>0 : user.Balance>=item.amount));
+        string label=owned ? equipped ? "UNEQUIP" : "EQUIP" :
+            tab==PickReward ? user.choices>0 ? "SELECT REWARD" : "EARN A CHOICE" :
+            confirming ? $"CONFIRM   /   {item.amount:N0} SHARDS" : "BUY WITH SHARDS";
+        float y=tab==1?-228:-264;
+        if(available)
+            ButtonAt(detail,label,0,y,510,60,true,()=>{
+                if(action=="buy" && !confirming) { confirming=true; Detail(); return; }
+                Commit(action,item);
+            });
+        else if(tab==1 && !owned)
+            ButtonAt(detail,"GET SHARDS",0,y,510,60,true,OpenWallet);
+        else Text(detail,owned || tab==PickReward ? label : WalletStatus,23,Mist,0,y,555,56);
+    }
+
+    void OriginalDetail(Item item,int index)
+    {
+        var skin=SkinAssetCatalog.Skins[index];
+        var store=SkinPurchaseManager.I;
+        bool owned=OwnsOriginal(item);
+        bool equipped=owned && WearingOriginal(item);
+        int cost=SkinPrice(item);
+        string price=store && item.at==0 ? store.AvailablePrice(skin.product) : null;
+        string status=store && skin.product!=null ? store.StatusForProduct(skin.product) : "";
+        string account=AscentClient.Uid;
+        bool road=item.at>0;
+        bool premium=cost==0 && !road && skin.product!=null;
+        bool reached=road && user.trophies>=item.at;
+        string caption=owned ? (skin.product==null ? "Free starter skin" : "In your collection") :
+            reached ? "Syncing your free Trophy Road skin" :
+            road && !confirming ? $"Free at {item.at:N0} trophies    /    {cost:N0} Shards to unlock early" :
+            !string.IsNullOrEmpty(status) ? status :
+            premium ? "Premium skin    /    One-time Apple purchase" :
+            !WalletReady ? $"{cost:N0} Shards    /    {WalletStatus}" :
+            user.Balance<cost ? $"{cost:N0} Shards    /    Need {cost-user.Balance:N0} more" :
+            $"{cost:N0} Shards    /    Balance after purchase  {user.Balance-cost:N0}";
+        Text(detail,caption,22,Mist,0,-162,554,46);
+        if(equipped) Text(detail,"EQUIPPED",25,Blue,0,-224,540,54);
+        else if(owned && FirebaseManager.I)
+            ButtonAt(detail,"EQUIP",0,-224,510,60,true,()=>EquipOriginal(item));
+        else if(!owned && (cost>0 || premium || road))
+        {
+            bool apple=!string.IsNullOrEmpty(price) && account!=null && FirebaseManager.I && FirebaseManager.I.IsReady && !store.PurchaseBusy;
+            bool split=cost>0 && (apple || road) && !confirming;
+            bool shards=cost>0 && WalletReady && user.Balance>=cost && (!store || !store.PurchaseBusy);
+            if(road && !confirming)
+                ButtonAt(detail,"VIEW TROPHY ROAD",split && !reached ? 140 : 0,-224,split && !reached ? 270 : 530,60,false,()=>
+                    Show(0,Array.FindIndex(catalog.road,x=>x.at==item.at)));
+            if(!reached && shards && (!confirming || !confirmApple))
+                ButtonAt(detail,confirming ? $"SPEND {cost:N0} SHARDS?" : $"{cost:N0} SHARDS",
+                    split ? -140 : 0,-224,split ? 270 : 530,60,true,()=>{
+                    if(busy || account!=AscentClient.Uid || OwnsOriginal(item) || !WalletReady ||
+                       user.Balance<cost || (road && user.trophies>=item.at) || (store && store.PurchaseBusy)) return;
+                    if(!confirming) { confirmApple=false; confirming=true; Detail(); return; }
+                    if(!confirmApple) { confirming=false; Commit("buy",item); }
+                });
+            else if(cost>0 && !reached && !confirming && (!store || !store.PurchaseBusy))
+                ButtonAt(detail,"GET SHARDS",split ? -140 : 0,-224,split ? 270 : 530,60,true,OpenWallet);
+            if(premium && !apple)
+                Text(detail,Application.platform!=RuntimePlatform.IPhonePlayer ? "Available to buy on iPhone and iPad" :
+                    account==null ? "Sign in to buy this skin" : store && store.PurchaseBusy ? "Purchase in progress" :
+                    "Apple price unavailable. Try again later.",22,Blue,0,-224,554,52);
+            if(apple && (!confirming || confirmApple))
+                ButtonAt(detail,confirming ? $"CONTINUE TO APP STORE   /   {price}" : $"BUY   /   {price}",
+                    split ? 140 : 0,-224,split ? 270 : 530,60,!split,()=>{
+                    if(!store || store.PurchaseBusy || store.AvailablePrice(skin.product)!=price ||
+                       OwnsOriginal(item) || account!=AscentClient.Uid || !FirebaseManager.I || !FirebaseManager.I.IsReady)
+                    { StoreChanged(); return; }
+                    if(!confirming) { confirmApple=true; confirming=true; Detail(); return; }
+                    if(confirmApple) { confirming=false; store.PurchaseSkin(skin.product); }
+                });
+        }
+        if(confirming)
+            ButtonAt(detail,"CANCEL",0,-293,340,50,false,()=>{ confirming=false; Detail(); });
+        else if(store && Application.platform==RuntimePlatform.IPhonePlayer && !store.PurchaseBusy)
+            ButtonAt(detail,"RESTORE PURCHASES",0,-293,360,50,false,store.RestorePurchases);
+    }
+    bool confirmApple;
+
+    async void EquipOriginal(Item item)
+    {
+        if(busy || !OwnsOriginal(item)) return;
+        busy=true;
+        message.text="Equipping...";
+        string account=AscentClient.Uid;
+        bool ok=await SkinShopUI.EquipOriginal(item.id);
+        if(!this) return;
+        busy=false;
+        if(!overlay || account!=AscentClient.Uid) return;
+        Show(tab,selected);
+        if(ok) { SfxManager.PlayAscentEquip(); Celebrate(item); }
+        message.text=ok ? item.name+" equipped" : "Could not equip this skin. Refresh and try again.";
+    }
+
+    void ProgressBar(float fraction,Color accent)
+    {
+        Art(detail,null,Ink,0,-179,710,10);
+        Art(detail,null,accent,-355+355*fraction,-179,710*fraction,10);
+    }
+
+    void ViewLocker(Item reward)
+    {
+        Show(3,0);
+        int target=Array.FindIndex(list,x=>x.id==reward.id);
+        if(target>=0) { Select(target); Center(); }
+    }
+
+    static string Usage(Item item)
+    {
+        if(item.id.StartsWith("mastery-",StringComparison.Ordinal)) return "Equip this crest to show it beside The Ascent on Home";
+        if(item.id=="road-150" || item.id.StartsWith("emote-",StringComparison.Ordinal))
+            return "Plays on arena entry and after an opponent knockout";
+        if(AscentStyle.Pose(item.id)>0) return "Plays in the victory cinematic when you win";
+        if(item.id=="road-400") return "Appears where you knock out an opponent";
+        if(item.id=="road-100" || item.id.StartsWith("trail-",StringComparison.Ordinal)) return "Follows you as you move in the arena";
+        return null;
+    }
+
+    // The wallet lives above the current shelf. A refresh cancels stale confirmation
+    // controls, including when a restore or a new account changes the balance.
+    void CloseWallet()
+    {
+        Clear(wallet);
+        wallet=null;
+        Show(tab,selected);
+    }
+
+    string PackPrice(string id)
+    {
+        if(!WalletReady || busy || !AscentClient.Pack(id) || user.offers==null ||
+           Array.IndexOf(user.offers,id)<0) return null;
+#if UNITY_EDITOR
+        if(AscentClient.EditorExchange!=null) return EditorPackPrice?.Invoke(id);
+#endif
+        var store=SkinPurchaseManager.I;
+        return store && !store.PurchaseBusy ? store.AvailablePrice(id) : null;
+    }
+
+#if UNITY_EDITOR
+    // Disposable PlayMode accounts exercise the controls without contacting StoreKit.
+    internal static Func<string,string> EditorPackPrice { get; set; }
+#endif
+
+    void OpenWallet()
+    {
+        if(!overlay) return;
+        Clear(wallet);
+        page.gameObject.SetActive(false);
+        wallet=Box(safe,"EZ Shard wallet",0,0,1540,850);
+        Art(wallet,EZSprites.SoftGlow,new Color(.03f,.31f,.93f,.43f),-316,110,1880,1400);
+        Text(wallet,"GET SHARDS",49,Snow,-540,366,432,76,TextAlignmentOptions.Left);
+        Text(wallet,WalletReady ? $"{user.Balance:N0} SHARDS" : "BALANCE UNAVAILABLE",25,Gold,352,366,410,62,TextAlignmentOptions.Right);
+        ButtonAt(wallet,"BACK",670,366,155,61,false,CloseWallet);
+
+        var earn=Art(wallet,EZSprites.Rounded,Panel,-382,-24,730,636).rectTransform;
+        Text(earn,"EARN BY PLAYING",35,Blue,0,255,664,65);
+        void Row(int i,string label,string amount,string tip)
+        {
+            int y=171-i*110;
+            Art(earn,EZSprites.Rounded,Ink,0,y,665,101);
+            Text(earn,label,24,Snow,-150,y+19,308,42,TextAlignmentOptions.Left);
+            Text(earn,amount,25,Gold,150,y+19,310,42,TextAlignmentOptions.Right);
+            Text(earn,tip,20,Mist,0,y-21,608,39,TextAlignmentOptions.Left);
+        }
+        Row(0,"HUMAN DUELS","5 FOR A LOSS   /   9 FOR A WIN","First 20 eligible 1v1s each day. Up to 10 per rival.");
+        Row(1,"DAILY BONUS","+20   /   +10   /   CAPSULE","Earn these on duels 1, 2 and 3. Resets at midnight UTC.");
+        Row(2,"TROPHY ROAD","3,850 SHARDS","Collect fixed rewards and 353 free capsules on the Road.");
+        Row(3,"FREE CAPSULES","10–500 SHARDS","1% chance of Sun Ducker until you own it.");
+        ButtonAt(earn,"VIEW TROPHY ROAD",0,-257,660,62,true,()=>{
+            Clear(wallet); wallet=null; Show(0,-1);
+        });
+
+        var shop=Art(wallet,EZSprites.Rounded,Panel,382,-24,730,636).rectTransform;
+        Text(shop,"BUY SHARDS",35,Gold,0,255,660,65);
+        var store=SkinPurchaseManager.I;
+        int available=0;
+        var source=wallet;
+        for(int i=0;i<AscentClient.Packs.Length;i++)
+        {
+            string pack=AscentClient.Packs[i];
+            int amount=int.Parse(pack.Split('.').Last());
+            string price=PackPrice(pack);
+            int y=154-i*121;
+            Art(shop,EZSprites.Rounded,Ink,0,y,665,109);
+            for(int j=0;j<=i;j++)
+                AscentShopArt.Draw(shop,AscentShopArt.Design.Shard,j==i ? Blue : Gold,-276+(j-i)*17,y+(j%2)*7,49,56);
+            Text(shop,$"{amount:N0} SHARDS",29,Snow,-104,y,242,60,TextAlignmentOptions.Left);
+            if(!string.IsNullOrWhiteSpace(price))
+            {
+                available++;
+                ButtonAt(shop,"BUY   /   "+price,191,y,235,65,true,()=>{
+                    if(source && wallet==source && PackPrice(pack)==price) ConfirmPack(pack,price);
+                });
+            }
+            else Text(shop,"UNAVAILABLE",20,Mist,191,y,232,62);
+        }
+        string note=!WalletReady ? WalletStatus :
+            store && store.PurchaseBusy ? "Checking your purchase..." :
+            available>0 ? "One-time purchases. You receive the exact amount shown." :
+            FirebaseManager.I && FirebaseManager.I.CurrentUser?.IsAnonymous==true ? "Link your guest account before buying Shards." :
+            Application.platform!=RuntimePlatform.IPhonePlayer ? "Apple purchases are only available in the iOS app." :
+            user.offers?.Length>0 ? "Apple prices unavailable. Refresh and try again." :
+            "No packs are available for this account right now.";
+        if(WalletReady && store)
+            foreach(string pack in AscentClient.Packs)
+            {
+                string status=store.StatusForProduct(pack);
+                if(!string.IsNullOrEmpty(status)) note=status;
+            }
+        Text(shop,note,21,Mist,0,-186,673,55);
+        ButtonAt(shop,"REFRESH",0,-257,660,62,false,()=>_=Refresh(true));
+        Text(wallet,"Shards unlock cosmetics except premium skins. Practice and team matches give no career rewards.",21,Mist,0,-381,1470,58);
+    }
+
+    void ConfirmPack(string pack,string price)
+    {
+        if(!wallet || string.IsNullOrWhiteSpace(price) || PackPrice(pack)!=price) return;
+        Clear(wallet);
+        var source=wallet=Box(safe,"EZ Confirm Shards",0,0,1540,850);
+        var card=Art(wallet,EZSprites.Rounded,Panel,0,0,842,602).rectTransform;
+        var account=AscentClient.Uid;
+        var snapshot=user;
+        int amount=int.Parse(pack.Split('.').Last());
+        AscentShopArt.Draw(card,AscentShopArt.Design.Shard,Blue,0,212,90,108);
+        Text(card,$"{amount:N0} SHARDS",45,Gold,0,112,740,75);
+        Text(card,$"One-time payment of {price}",28,Snow,0,40,750,62);
+        Text(card,$"Your balance     {user.Balance:N0}    →    {user.Balance+amount:N0} Shards",24,Mist,0,-25,750,58);
+        ButtonAt(card,"CONTINUE TO APP STORE",0,-120,635,76,true,()=>{
+            if(!source || wallet!=source || !source.gameObject.activeSelf) return;
+            if(account!=AscentClient.Uid || user!=snapshot || PackPrice(pack)!=price)
+            { OpenWallet(); return; }
+            OpenWallet();
+#if UNITY_EDITOR
+            if(AscentClient.EditorExchange!=null) { _=AscentClient.Send("intent",pack); return; }
+#endif
+            SkinPurchaseManager.I.PurchaseShards(pack,price);
+        });
+        ButtonAt(card,"CANCEL",0,-214,400,62,false,OpenWallet);
+    }
+
+    async void Commit(string action,Item item)
+    {
+        if(busy || AscentClient.State==null || AscentClient.State!=user) return;
+        string account=AscentClient.Uid;
+        busy=true;
+        message.text="Saving...";
+        bool ok=action=="clear" ? await AscentClient.Send("equip") : await AscentClient.Send(action,item.id,item.amount);
+        bool refreshFailed=false;
+        if(ok && action=="buy" && OriginalIndex(item)>=0 && account==AscentClient.Uid &&
+            FirebaseManager.I && FirebaseManager.I.IsReady && FirebaseManager.I.CurrentUser?.UserId==account)
+        {
+            try { await FirebaseManager.I.RefreshSkinDataAsync(); }
+            catch(Exception) { refreshFailed=true; }
+        }
+        if(!this) return;
+        busy=false;
+        if(AscentClient.Uid!=account) { Close(); Home(); if(AscentClient.Uid!=null) _=Refresh(); return; }
+        if(!overlay) return;
+        if(ok && action=="choose") ViewLocker(item);
+        else Show(tab,selected);
+        if(ok && action!="clear" && list.Length>0) Celebrate(item);
+        if(ok)
+        {
+            if(action=="buy" || action=="choose") SfxManager.PlaySkinPurchase();
+            else SfxManager.PlayAscentEquip();
+        }
+        message.text=refreshFailed ? "Skin unlocked. Refresh before equipping." :
+            ok ? item.name+(action=="clear"?" removed":action=="equip"?" equipped":" added to locker") : "Could not save. Refresh and try again.";
+    }
+}
+
+internal static class AscentStyle
+{
+    internal static Color Tint(string id)
+    {
+        if(id=="road-50") return new Color(.36f,.49f,.65f);
+        if(id=="road-400") return new Color(.35f,1,.95f);
+        if(id.StartsWith("road-",StringComparison.Ordinal))
+        {
+            if(!int.TryParse(id.Substring(5),out int at)) return Color.white;
+            return Color.HSVToRGB(Mathf.Repeat(.48f+at*.00037f,1),.61f,1);
+        }
+        return id[^1] switch {
+            '1'=>new Color(.73f,.51f,1), '2'=>new Color(1,.76f,.23f),
+            '3'=>new Color(.17f,.87f,.98f), '4'=>new Color(1,.32f,.20f),
+            '5'=>new Color(1,.38f,.73f), '6'=>new Color(.37f,1,.65f),
+            '7'=>new Color(1,.92f,.67f), _=>new Color(.49f,.56f,1)
+        };
+    }
+
+    internal static int Pose(string id) => id switch {
+        "pose-1"=>1, "pose-2"=>2, "pose-3"=>3, "road-500"=>4, _=>0
+    };
+
+    // The shop and the arena sample the same landing, somersault, surf and orbit curves.
+    internal static void Victory(int pose,float t,out Vector3 offset,out Quaternion rotation)
+    {
+        t=Mathf.Clamp01(t);
+        float arc=4*t*(1-t), turn=360*Mathf.SmoothStep(0,1,t);
+        offset=Vector3.zero;
+        rotation=Quaternion.identity;
+        switch(pose)
+        {
+            case 1:
+                float leap=Mathf.Clamp01(t*1.42f);
+                float recoil=Mathf.Sin(Mathf.Clamp01((t-.704f)*3.5f)*Mathf.PI);
+                offset.y=2.6f*leap*(1-leap)-.105f*recoil;
+                rotation=Quaternion.Euler(-19*arc+26*recoil,turn,0);
+                break;
+            case 2:
+                offset.y=.72f*arc;
+                rotation=Quaternion.Euler(-turn,0,14*arc);
+                break;
+            case 3:
+                float sway=Mathf.Sin(2*Mathf.PI*t);
+                offset=new Vector3(.4f*sway,.13f*(1-Mathf.Cos(4*Mathf.PI*t)),0);
+                rotation=Quaternion.Euler(0,39*sway,-34*sway);
+                break;
+            case 4:
+                offset=new Vector3(.32f*Mathf.Sin(t*Mathf.PI*2),arc*.36f,.33f*arc);
+                rotation=Quaternion.Euler(0,-turn,28*arc);
+                break;
+        }
+    }
+}

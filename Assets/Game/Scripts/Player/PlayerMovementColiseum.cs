@@ -30,8 +30,17 @@ public partial class PlayerMovement
         if (!physics.Raycast(position+Vector3.up*1.5f,Vector3.down,out var deck,position.y-feet.y+1.5f,
             1<<3,QueryTriggerInteraction.Ignore) || deck.normal.y<.8f) return;
         float lift=deck.point.y-feet.y+.045f;
-        if (lift<.20f || lift>myCol.bounds.size.y+.15f) return;
+        if (lift<.20f) return;
         var bounds=myCol.bounds;
+        if (lift>bounds.size.y+.15f)
+        {
+            // A low ring deck can pin the sole inside a roof. Only cross the
+            // thin deck when the gap is too short to contain this capsule.
+            if (!support.collider || support.point.y-feet.y<=.15f || support.normal.y<.8f ||
+                !physics.Raycast(position,Vector3.up,out var ceiling,1.5f,1<<3,QueryTriggerInteraction.Ignore) ||
+                ceiling.normal.y>-.8f || ceiling.point.y-support.point.y>bounds.size.y+.02f ||
+                deck.point.y-ceiling.point.y>.25f) return;
+        }
         float radius=Mathf.Min(bounds.extents.x,bounds.extents.z)*.96f;
         var center=bounds.center+Vector3.up*lift;
         var half=Vector3.up*Mathf.Max(0,bounds.extents.y-radius-.012f);

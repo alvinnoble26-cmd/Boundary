@@ -242,10 +242,23 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
     protected override void OnSpawned()
     {
         Instance = this;
+        if (ascentSlot != null && isServer && NetworkManager.main)
+        {
+            ascentNetwork = NetworkManager.main;
+            ascentNetwork.onPlayerLeft -= AscentDeparture;
+            ascentNetwork.onPlayerLeft += AscentDeparture;
+        }
+    }
+
+    private NetworkManager ascentNetwork;
+    private void AscentDeparture(PlayerID player,bool server)
+    {
+        if (server && roundStarted) ascentInterrupted = true;
     }
 
     protected override void OnDestroy()
     {
+        if (ascentNetwork) ascentNetwork.onPlayerLeft -= AscentDeparture;
         base.OnDestroy();
         if (Instance == this)
             Instance = null;
@@ -275,6 +288,7 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
         }
 
         NetworkManager activeManager = NetworkManager.main;
+        if (ascentSlot != null && activeManager != null && activeManager.playerCount != 2) ascentInterrupted = true;
         if (activeManager != null && activeManager.playerCount == 0)
         {
             if (emptyRoundStartedAt < 0f)
@@ -316,8 +330,9 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
         bool awaitingFreshConnections)
     {
         // A transport connection does not mean its player has loaded the arena.
+        int requiredHumans = requiredPlayers == 4 ? requiredPlayers - ColiseumAdmission.MatchCpus : requiredPlayers;
         return loadedPlayers >= requiredPlayers &&
-            (!awaitingFreshConnections || connectedPlayers >= requiredPlayers);
+            ((requiredPlayers == 2 && !awaitingFreshConnections) || connectedPlayers >= requiredHumans);
     }
 
     private void TickMatchState()

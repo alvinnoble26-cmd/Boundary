@@ -754,9 +754,9 @@ MonoBehaviour:
   maxSlopeAngle: 75
   acceleration: 90
   airborneAcceleration: 90
-  maxSpeed: 25
+  maxSpeed: 22.5
   deceleration: 50
-  jumpForce: 25.5
+  jumpForce: 22.95
   fallGravityMultiplier: 1
   deadzone: 0.1
   inputSmoothing: 60
@@ -769,8 +769,8 @@ MonoBehaviour:
   groundCheckDistance: 0.1
   wallCheckDistance: 0.8
   wallSphereRadius: 0.1
-  wallJumpUp: 25
-  wallJumpSide: 25
+  wallJumpUp: 22.5
+  wallJumpSide: 22.5
   wallStickTime: 0.3
   wallSlideSpeed: 10
   wallAttachForce: 40

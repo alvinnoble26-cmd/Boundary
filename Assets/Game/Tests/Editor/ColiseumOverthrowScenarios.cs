@@ -33,6 +33,7 @@ public static partial class ColiseumPlayScenarios
         var play=GameObject.Find("PlayButton");
         Assert.NotNull(play,"The main menu must expose Play");
         play.GetComponent<Button>().onClick.Invoke();
+        GameObject.Find("EZ First Match/Choices/Play now")?.GetComponent<Button>().onClick.Invoke();
         yield return null;
         Button abilities=null;
         foreach(var button in Resources.FindObjectsOfTypeAll<Button>())
@@ -195,6 +196,12 @@ public static partial class ColiseumPlayScenarios
         var match = BoundaryMatchController.Instance;
         var kit = rider.GetComponent<PlayerAbilities>();
         Assert.IsTrue(match.OverthrowActive);
+        yield return new WaitForEndOfFrame();
+        Assert.IsFalse(rider.transform.Find("Opponent Health Bar").GetComponent<Canvas>().enabled,
+            "The owner nameplate must not obscure upward first-person aim");
+        Assert.IsTrue(BoundaryPlayerState.TryGetOpponent(rider.GetComponent<BoundaryPlayerState>(), out var rival));
+        Assert.IsTrue(rival.transform.Find("Opponent Health Bar").GetComponent<Canvas>().enabled,
+            "The other fighter should keep their identifying health bar");
         foreach (var id in new[] { AbilityId.Slice, AbilityId.Grapple, AbilityId.Dash })
             Assert.IsTrue(kit.HasEquippedAbility(id));
         Assert.IsFalse(kit.HasEquippedAbility(AbilityId.Spider));
@@ -210,7 +217,403 @@ public static partial class ColiseumPlayScenarios
 
     public static IEnumerator AutonomousOverthrowAndRematch() => PlayCpuRound(ShouldStageScoring);
 
+    // Opt-in soak. Unlike the short cinematic fixtures, no fighter, ball,
+    // scoring state, roof or release is staged for any match.
+    public static IEnumerator AutonomousScoringMatrix() => RunScoringMatrix(false);
+
+    public static IEnumerator WestRoofScoringMatrix() => RunScoringMatrix(true);
+
+    private static IEnumerator RunScoringMatrix(bool westOpening)
+    {
+        string config = System.Environment.GetEnvironmentVariable("BOUNDARY_CPU_MATRIX");
+        if (string.IsNullOrWhiteSpace(config)) Assert.Ignore("Set BOUNDARY_CPU_MATRIX=30,30,10 for passive, contested and mixed 2v2 matches.");
+        var counts = config.Split(',');
+        Assert.AreEqual(3, counts.Length);
+        int seed = int.TryParse(System.Environment.GetEnvironmentVariable("BOUNDARY_CPU_SEED"), out var first) ? first : 703;
+        int rate = int.TryParse(System.Environment.GetEnvironmentVariable("BOUNDARY_CPU_SPEED"), out var speed)
+            ? Mathf.Clamp(speed, 1, 8) : 1;
+        Directory.CreateDirectory(EvidenceDir);
+        string report = Path.Combine(EvidenceDir, "autonomous-matrix.csv");
+        string positions = Path.Combine(EvidenceDir, "cpu-positions.csv");
+        string rosters = Path.Combine(EvidenceDir, "cpu-rosters.csv");
+        File.WriteAllText(rosters, "mode,seed,seat,x,y,z,kit\n");
+        File.WriteAllText(positions, "mode,seed,seconds,side,x,y,z,carrier,ballX,ballY,ballZ,shipX,shipY,shipZ,role,goalX,goalY,goalZ\n");
+        var kitField = typeof(BoundaryCpuController).GetField("loadout", PrivateInstance);
+        var taskField = typeof(BoundaryCpuController).GetField("objectiveTask", PrivateInstance);
+        var goalField = typeof(BoundaryCpuController).GetField("navigationGoal", PrivateInstance);
+        File.WriteAllText(report, "mode,seed,seconds,firstGoal,cyan,orange,shipX,shipY,shipZ,wonOnTime,fixedStep,clockDrift,wallSeconds,firstPickup,firstLossOfPossession,possessions\n");
+        var random = Random.state;
+        float captureStep = Time.captureDeltaTime;
+        int renderInterval = UnityEngine.Rendering.OnDemandRendering.renderFrameInterval;
+        var failures = new System.Collections.Generic.List<string>();
+        yield return EnterPracticeMenu();
+        var original = LoadoutManager.I.GetSelectedAbilities();
+        try
+        {
+            for (int mode = 0; mode < 3; mode++)
+            {
+                string label = mode == 0 ? "passive" : mode == 1 ? "contested" : "teams";
+                int count = int.Parse(counts[mode]);
+                Assert.That(count, Is.InRange(0, 100));
+                int passed = 0;
+                bool checkedResult = false;
+                for (int run = 0; run < count; run++, seed++)
+                {
+                    Random.InitState(seed);
+                    yield return StartHost(liveCombat: true, autonomous: true, teams: mode == 2,
+                        tactical: new[] {AbilityId.Hollow, AbilityId.AttractThrow, AbilityId.Echo});
+                    var match = BoundaryMatchController.Instance;
+                    yield return Until(() => match.Stars.active && Time.timeScale > 0, "No active Star round", 6);
+                    if (westOpening)
+                    {
+                        var round = match.Stars;
+                        Assert.IsTrue(round.bubble && round.carrier == 0 && round.cyanScore + round.orangeScore == 0);
+                        round.ship = new Vector3(-135f, 68.96f, -105f);
+                        typeof(BoundaryMatchController).GetField("round", PrivateInstance).SetValue(match, round);
+                        Server(match, "PublishStars");
+                    }
+                    var local = rider.GetComponent<BoundaryPlayerState>();
+                    Assert.IsTrue(BoundaryPlayerState.TryGetOpponent(local, out var enemy));
+                    if (mode != 0) Assert.NotNull(BoundaryCpuController.CreatePracticeAutopilot(rider, enemy.GetComponent<PlayerMovement>()));
+                    var pilots = Object.FindObjectsByType<BoundaryCpuController>(FindObjectsSortMode.None);
+                    Assert.AreEqual(mode == 0 ? 1 : mode == 1 ? 2 : 4, pilots.Length);
+                    var seats = new System.Collections.Generic.HashSet<int>();
+                    foreach (var pilot in pilots)
+                    {
+                        var body = pilot.GetComponent<BoundaryPlayerState>();
+                        int seat = match.RingSeat(body);
+                        Assert.IsTrue(seat != 0 && seats.Add(seat), "Unassigned or duplicate CPU seat");
+                        var kit = (AbilityId[])kitField.GetValue(pilot);
+                        var p = pilot.transform.position;
+                        string line = System.FormattableString.Invariant(
+                            $"{label},{seed},{seat},{p.x:F2},{p.y:F2},{p.z:F2},{string.Join("|", kit)}");
+                        File.AppendAllText(rosters, line + "\n");
+                    }
+                    float start = Time.time, firstGoal = -1f, nextSample = 0f;
+                    var ship = match.Stars.ship;
+                    float deadline = mode == 0 ? 120f : 180f;
+                    float pickup = -1, release = -1;
+                    int possessions = 0, previousCarrier = 0;
+                    double networkStart = match.NetworkTime;
+                    double realtime = Time.realtimeSinceStartupAsDouble;
+                    // Unity's capture clock advances physics but not unscaledTime.
+                    // In accelerated local tests only, schedule PurrNet's real host
+                    // and client tick callbacks using that same amount of elapsed time.
+                    // Neither tick counts nor match state are written by the test.
+                    var manager = PurrNet.NetworkManager.main;
+                    var tick = manager.tickModule;
+                    manager.TryGetModule<PurrNet.Modules.TickManager>(false, out var clientTick);
+                    var lastTick = typeof(PurrNet.Modules.TickManager).GetField("_lastTickTime", PrivateInstance);
+                    double frameOffset = Time.timeAsDouble - Time.unscaledTimeAsDouble;
+                    if (rate > 1)
+                    {
+                        Assert.IsTrue(manager.isServer && GameManager.I.IsCpuPractice);
+                        Assert.NotNull(lastTick);
+                        // PurrNet delivers at most five normal tick callbacks per frame.
+                        Time.captureDeltaTime = Mathf.Min(rate / 60f, 4f / tick.tickRate);
+                        UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = 3;
+                    }
+                    StarMatchState score = match.Stars;
+                    while (match && GameManager.I.State == GameManager.GameState.Playing && Time.time - start < deadline)
+                    {
+                        score = match.Stars;
+                        int total = score.cyanScore + score.orangeScore;
+                        if (Time.time >= nextSample || score.carrier != previousCarrier)
+                        {
+                            foreach (var pilot in pilots)
+                            {
+                                if (!pilot) continue;
+                                var body = pilot.GetComponent<BoundaryPlayerState>();
+                                int side = match.RingSeat(body);
+                                var xyz = pilot.transform.position;
+                                var goal = (Vector3)goalField.GetValue(pilot);
+                                string point = System.FormattableString.Invariant(
+                                    $"{label},{seed},{Time.time - start:F2},{side},{xyz.x:F1},{xyz.y:F1},{xyz.z:F1},{score.carrier},{score.ball.x:F1},{score.ball.y:F1},{score.ball.z:F1},{score.ship.x:F1},{score.ship.y:F1},{score.ship.z:F1},{taskField.GetValue(pilot)},{goal.x:F1},{goal.y:F1},{goal.z:F1}");
+                                File.AppendAllText(positions, point + "\n");
+                            }
+                            nextSample = Time.time + 8f;
+                        }
+                        if (score.carrier != previousCarrier)
+                        {
+                            if (score.carrier != 0)
+                            {
+                                possessions++;
+                                if (pickup < 0) pickup = Time.time - start;
+                            }
+                            else if (release < 0) release = Time.time - start;
+                            previousCarrier = score.carrier;
+                        }
+                        if (total > 3 || score.cyanScore < 0 || score.orangeScore < 0)
+                            Assert.Fail("Impossible score during simulation");
+                        if (total > 0 && firstGoal < 0) firstGoal = Time.time - start;
+                        if (score.cyanScore >= 2 || score.orangeScore >= 2) break;
+                        yield return null;
+                        if (rate > 1)
+                        {
+                            double offset = Time.timeAsDouble - Time.unscaledTimeAsDouble;
+                            float advance = (float)(offset - frameOffset);
+                            frameOffset = offset;
+                            lastTick.SetValue(tick, (float)lastTick.GetValue(tick) - advance);
+                            if (clientTick != null && clientTick != tick)
+                                lastTick.SetValue(clientTick, (float)lastTick.GetValue(clientTick) - advance);
+                        }
+                    }
+                    float elapsed = Time.time - start;
+                    double drift = System.Math.Abs(match.NetworkTime - networkStart - elapsed);
+                    double wallTime = Time.realtimeSinceStartupAsDouble - realtime;
+                    Time.captureDeltaTime = captureStep;
+                    UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = renderInterval;
+                    bool won = Mathf.Max(score.cyanScore, score.orangeScore) == 2 && elapsed <= deadline;
+                    if (won && mode == 0)
+                        Assert.AreEqual(2, match.Side(local) == 1 ? score.orangeScore : score.cyanScore, "Passive player won");
+                    if (won) passed++;
+                    var row = System.FormattableString.Invariant(
+                        $"{label},{seed},{elapsed:F2},{firstGoal:F2},{score.cyanScore},{score.orangeScore},{ship.x:F2},{ship.y:F2},{ship.z:F2},{won},{Time.fixedDeltaTime:F4},{drift:F3},{wallTime:F2},{pickup:F2},{release:F2},{possessions}");
+                    File.AppendAllText(report, row + "\n");
+                    Debug.Log("[CPU matrix] " + row);
+                    if (drift > .5)
+                    {
+                        failures.Add($"{label} {seed} network vs physics drift {drift:F2}s");
+                        rate = 1;
+                    }
+                    if (won && !checkedResult)
+                    {
+                        yield return Until(() => SceneManager.GetActiveScene().name == "Menu", "Winner did not exit cleanly", 30);
+                        Assert.AreNotEqual(GameManager.MatchResult.None, GameManager.I.lastMatchResult);
+                        checkedResult = true;
+                    }
+                    else
+                    {
+                        // After one full result per mode, use the normal menu exit
+                        // once the server has awarded its second goal.
+                        GameManager.I.ExitGameToPlayPanel();
+                        yield return Until(() => SceneManager.GetActiveScene().name == "Menu", "Match did not exit", 20);
+                    }
+                    startedPractice = false;
+                    rider = null;
+                    yield return null;
+                }
+                int required = mode == 0 ? Mathf.CeilToInt(count * (29f / 30f)) :
+                    mode == 1 ? Mathf.CeilToInt(count * .9f) : count;
+                if (passed < required) failures.Add($"{label} {passed}/{count} (required {required})");
+            }
+        }
+        finally
+        {
+            Time.captureDeltaTime = captureStep;
+            UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = renderInterval;
+            Random.state = random;
+            if (LoadoutManager.I)
+            {
+                LoadoutManager.I.Clear();
+                foreach (var id in original) LoadoutManager.I.Toggle(id);
+            }
+        }
+        Assert.IsEmpty(failures, string.Join(", ", failures));
+    }
+
     public static IEnumerator CpuScoresFromNativeSpawn() => PlayCpuRound(false);
+
+    public static IEnumerator PracticePilotScoresAcrossStation()
+    {
+        yield return StartHost(liveCombat:true, tactical:new[]{AbilityId.Hollow, AbilityId.AttractThrow, AbilityId.Echo});
+        var match = BoundaryMatchController.Instance;
+        var cpu = Object.FindFirstObjectByType<BoundaryCpuController>().GetComponent<PlayerMovement>();
+        var owner = rider.GetComponent<BoundaryPlayerState>();
+        // Reuse a clear station release and a real residential spawn from the duel trace.
+        // Set up possession only. The brain must choose, release and bat the shot itself.
+        Place(rider, new Vector3(32.1f, 34f, -99f));
+        var stars = match.Stars;
+        stars.ball = rider.transform.position + Vector3.up * .5f;
+        stars.ship = new Vector3(49f, 47.96f, 153f);
+        typeof(BoundaryMatchController).GetField("round", PrivateInstance).SetValue(match, stars);
+        Assert.IsTrue((bool)Server(match, "ServerStarAction", owner, false, Vector3.forward, false));
+        Assert.IsNotNull(BoundaryCpuController.CreatePracticeAutopilot(rider, cpu));
+        float priorScale = Time.timeScale;
+        try
+        {
+            Time.timeScale = 3f;
+            var deadline = Time.time + 7f;
+            bool struck = false;
+            var speed = typeof(BoundaryMatchController).GetProperty("ServerBallVelocity", PrivateInstance);
+            var tick = new WaitForFixedUpdate();
+            while (Time.time < deadline && !match.Stars.energized)
+            {
+                yield return tick;
+                var velocity = (Vector3)speed.GetValue(match);
+                struck |= velocity.magnitude > StarMatchState.BlasterSpeed + 10f;
+            }
+            Assert.IsTrue(struck, "The volley never reached the ball.");
+            Assert.IsTrue(match.Stars.energized, "The volley missed the roof.");
+            Assert.AreEqual(1, match.Side(owner) > 0 ? match.Stars.cyanScore : match.Stars.orangeScore);
+        }
+        finally { Time.timeScale = priorScale; }
+    }
+
+    public static IEnumerator CarrierClearsBrokenWestBridgeAndScores() => WestBridgeGoal(false);
+    public static IEnumerator CarrierClearsMissingJunctionAndScores() => WestBridgeGoal(true);
+    public static IEnumerator CarrierTestsDoubleGapAndScores() => WestBridgeGoal(true, true);
+    public static IEnumerator CarrierEscapesSeveredWestBridge() => WestBridgeGoal(true, true, true);
+    public static IEnumerator CarrierWalksIntactWestBridge() => WestBridgeGoal(true, intact: true);
+
+    private static IEnumerator WestBridgeGoal(bool fromStation, bool doubleGap = false, bool severed = false,
+        bool intact = false)
+    {
+        yield return StartHost(liveCombat:true, autonomous:true);
+        var match = BoundaryMatchController.Instance;
+        var bot = Object.FindFirstObjectByType<BoundaryCpuController>().GetComponent<PlayerMovement>();
+        var fighter = bot.GetComponent<BoundaryPlayerState>();
+        yield return Until(() => match.Stars.active, "No active objective", 4f);
+        Vector3 inner = ColiseumSkybridge.DeckEnd(true), outer = ColiseumSkybridge.DeckEnd(false);
+        Vector3 panel = Vector3.Lerp(inner, outer, (fromStation ? 9.5f : 8.5f) / 31f);
+        Vector3 axis = (inner - outer).normalized;
+        Assert.IsTrue(Physics.Raycast(panel + Vector3.up, Vector3.down, out var broken, 2, 1 << 3));
+        Assert.AreEqual("Solid Amber", broken.collider.name);
+        var missing = broken.collider;
+        Collider adjacent = null, third = null, fourth = null;
+        GameObject blockage = null;
+        missing.enabled = intact;
+        try
+        {
+            // Remove a complete slab between the station turn and the recorded
+            // release position. Stage only the opening state and possession.
+            Place(bot, severed || intact ? new Vector3(-51.7f, 39.25f, -106.1f) :
+                doubleGap ? new Vector3(-50.9f, 39.1f, -105.8f) :
+                fromStation ? new Vector3(-51.5f, 39.25f, -106.4f) : panel - axis * 5.5f);
+            var stars = match.Stars;
+            stars.ship = new Vector3(-135f, 68.96f, -105f);
+            if (doubleGap)
+            {
+                Vector3 next = Vector3.Lerp(inner, outer, 8.5f / 31f);
+                Assert.IsTrue(Physics.Raycast(next + Vector3.up, Vector3.down, out var gap, 2, 1 << 3));
+                Assert.AreEqual("Solid Amber", gap.collider.name);
+                adjacent = gap.collider;
+                adjacent.enabled = false;
+                var brain = bot.GetComponent<BoundaryCpuController>();
+                if (severed)
+                {
+                    Assert.IsTrue(Physics.Raycast(Vector3.Lerp(inner, outer, 7.5f / 31f) + Vector3.up,
+                        Vector3.down, out var gap3, 2, 1 << 3));
+                    third = gap3.collider;
+                    Assert.IsTrue(Physics.Raycast(Vector3.Lerp(inner, outer, 6.5f / 31f) + Vector3.up,
+                        Vector3.down, out var gap4, 2, 1 << 3));
+                    fourth = gap4.collider;
+                    Assert.AreEqual("Solid Amber", third.name);
+                    Assert.AreEqual("Solid Amber", fourth.name);
+                    third.enabled = fourth.enabled = false;
+                    var cable = typeof(BoundaryCpuController).GetMethod("BridgeCable", PrivateInstance);
+                    var anchor = Vector3.Lerp(inner, outer, .31f) + axis * 21.3f +
+                        Vector3.Cross(Vector3.up, axis).normalized * 1.6f;
+                    object[] route = { match, anchor, default(Vector3) };
+                    Assert.IsTrue((bool)cable.Invoke(brain, route), "No legal grapple across the severed bridge");
+                    blockage = new GameObject("West cable obstruction", typeof(BoxCollider)) { layer = 3 };
+                    blockage.transform.position = anchor + Vector3.up;
+                    Physics.SyncTransforms();
+                    Assert.IsFalse((bool)cable.Invoke(brain, route), "Planner accepted an occupied anchor");
+                    blockage.SetActive(false);
+                    Physics.SyncTransforms();
+                }
+                else
+                {
+                    var leap = typeof(BoundaryCpuController).GetMethod("TryBridgeLeap", PrivateInstance);
+                    object[] args = { bot.TransitPhysicsFeet, stars.ship, default(Vector3), 0f, false };
+                    Assert.IsTrue((bool)leap.Invoke(brain, args), "No clear route over the double gap");
+                    Assert.IsTrue((bool)args[4], "The longer transfer needs a running start");
+                    var landing = (Vector3)args[2];
+                    Assert.Greater(landing.y, bot.TransitPhysicsFeet.y, "The landing should be uphill");
+                    blockage = new GameObject("West landing obstruction", typeof(BoxCollider)) { layer = 3 };
+                    blockage.transform.position = landing + Vector3.up;
+                    Physics.SyncTransforms();
+                    Assert.IsFalse((bool)leap.Invoke(brain, args), "Planner accepted an occupied landing");
+                    blockage.SetActive(false);
+                    Physics.SyncTransforms();
+                }
+            }
+            stars.ball = bot.transform.position + Vector3.up * .5f;
+            stars.cyanScore = stars.orangeScore = 1;
+            typeof(BoundaryMatchController).GetField("round", PrivateInstance).SetValue(match, stars);
+            Assert.IsTrue((bool)Server(match, "ServerStarAction", fighter, false, Vector3.forward, false));
+            var jumps = typeof(PlayerMovement).GetProperty("GroundJumpCount", PrivateInstance);
+            uint startJumps = (uint)jumps.GetValue(bot);
+            float start = Time.time, sample = -1;
+            bool crossed = false, passed = false, hooked = false, recovered = false;
+            while (Time.time - start < 16f && !match.Stars.energized)
+            {
+                var feet = bot.TransitPhysicsFeet;
+                passed |= match.Stars.carrier == 0 && !crossed;
+                hooked |= passed && bot.MovementSuppressed;
+                recovered |= hooked && match.CarryingStar(fighter);
+                crossed |= bot.IsGrounded && Vector3.Dot(feet - panel, axis) > (doubleGap ? 8f : 2.7f) && feet.y > 38f;
+                if (Time.time >= sample)
+                {
+                    Debug.Log($"[CPU west] {Time.time-start:F1}s feet {feet:F2} velocity {bot.rb.linearVelocity:F2} Star {match.Stars.ball:F2}");
+                    sample = Time.time + .5f;
+                }
+                yield return null;
+            }
+            if (severed) Assert.IsTrue(recovered, $"Did not catch the self-pass. Passed {passed}, grappled {hooked}");
+            else if (intact) Assert.IsFalse(passed, "An intact junction does not require a self-pass");
+            else Assert.Greater((uint)jumps.GetValue(bot), startJumps, "No physical jump at the broken slab");
+            Assert.IsTrue(crossed, "Carrier did not land on the far side");
+            Assert.IsTrue(match.Stars.energized, "No goal from the western launch lane");
+            Assert.AreEqual(2, match.Side(fighter) > 0 ? match.Stars.cyanScore : match.Stars.orangeScore);
+        }
+        finally
+        {
+            if (missing) missing.enabled = true;
+            if (adjacent) adjacent.enabled = true;
+            if (third) third.enabled = true;
+            if (fourth) fourth.enabled = true;
+            if (blockage) Object.Destroy(blockage);
+        }
+    }
+
+    public static IEnumerator BotClimbsFromEastPromenade()
+    {
+        yield return StartHost(liveCombat:true, autonomous:true);
+        var bot = Object.FindFirstObjectByType<BoundaryCpuController>().GetComponent<PlayerMovement>();
+        var match = BoundaryMatchController.Instance;
+        yield return Until(() => match.Stars.active, "No active objective", 4f);
+        Place(bot, new Vector3(92.3f, -3f, -38.5f));
+        float start = Time.time, sample = -1;
+        bool onRamp = false;
+        while (Time.time - start < 32f)
+        {
+            var feet = bot.TransitPhysicsFeet;
+            onRamp |= feet.y > 3f;
+            if (!onRamp && feet.x < 78f)
+                Assert.Fail($"CPU abandoned the east ramp and grappled away from the corner: {feet:F2}");
+            if (feet.y > ColiseumLandmarks.StationFloor - 1f &&
+                Vector3.Distance(feet, ColiseumLandmarks.Station) < 29f) yield break;
+            if (Time.time >= sample)
+            {
+                var waypoint = ColiseumCpuRoute.NextDeckPoint(feet, match.Stars.ball);
+                Debug.Log($"[CPU ramp] {Time.time-start:F1}s feet {feet:F2} -> {waypoint:F2} speed {bot.rb.linearVelocity:F2}");
+                sample = Time.time + 1;
+            }
+            yield return null;
+        }
+        Assert.Fail($"CPU never climbed the east promenade from the observed stall. Last feet {bot.TransitPhysicsFeet:F2}");
+    }
+
+    public static IEnumerator RecoverFromLowStationDeck()
+    {
+        yield return StartHost(liveCombat:true);
+        var bot = Object.FindFirstObjectByType<BoundaryCpuController>(FindObjectsInactive.Include)
+            .GetComponent<PlayerMovement>();
+        var trapped = new Vector3(32.45f,-4.19f,-92.97f);
+        Assert.IsTrue(Physics.Raycast(trapped + Vector3.up * 2f, Vector3.down, out var deck, 1f, 1<<3));
+        Assert.That(deck.point.y, Is.EqualTo(-3f).Within(.02f));
+        bot.rb.position = bot.transform.position = trapped;
+        bot.rb.linearVelocity = Vector3.zero;
+        Physics.SyncTransforms();
+        yield return Until(() => bot.IsGrounded && Mathf.Abs(bot.TransitPhysicsFeet.y-deck.point.y)<.1f,
+            "The stationary fighter stayed pinned between the roof and glass deck", 3f);
+        var settled = bot.TransitPhysicsFeet;
+        yield return new WaitForSeconds(1.3f);
+        Assert.That(Vector3.Distance(bot.TransitPhysicsFeet,settled), Is.LessThan(.15f),
+            "Recovery moved an already supported fighter");
+    }
 
     private static IEnumerator PlayCpuRound(bool stageScoring)
     {
@@ -407,16 +810,20 @@ public static partial class ColiseumPlayScenarios
             point += new Vector2(-80, 45);
             Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Moved);
             yield return Until(() => Vector3.Angle(before, camera.transform.forward) > 1f, "Fire drag did not aim", 2);
+            // Compare with the displayed view, before the next physics tick rotates the rig.
+            yield return new WaitForEndOfFrame();
             Assert.IsTrue(match.CarryingStar(owner), "Fired before release");
             Vector3 aim = camera.ViewportPointToRay(new Vector3(.5f, .5f, 0f)).direction;
-            Vector3 expected = aim * 20f + Vector3.ClampMagnitude(rider.WorldVelocity, 42f) * .2f;
+            Vector3 expected = aim * StarMatchState.BlasterSpeed + Vector3.ClampMagnitude(rider.WorldVelocity, 42f) * .2f;
+            var bow=rider.transform.Find("Solar blaster");
+            Assert.IsTrue(bow && bow.gameObject.activeInHierarchy);
             Finger(device,2,point,UnityEngine.InputSystem.TouchPhase.Ended);
             yield return Until(() => !match.CarryingStar(owner),"Touch did not fire on release",2);
             var velocity = (Vector3)typeof(BoundaryMatchController).GetField("ballVelocity", PrivateInstance).GetValue(match);
             Assert.Less(Vector3.Distance(expected, velocity), .75f, "Server shot missed the release crosshair");
-            yield return Until(() => rider.transform.Find("Solar blaster/Support forearm").gameObject.activeSelf,"Off hand missed the switch",1);
-            yield return new WaitForSeconds(.16f);
-            Assert.IsFalse(rider.transform.Find("Solar blaster/Support forearm").gameObject.activeSelf);
+            yield return null;
+            Assert.IsFalse(bow.gameObject.activeInHierarchy,"Touch release left the receiver visible");
+            Assert.IsFalse(bow.Find("Support forearm").gameObject.activeInHierarchy);
         }
         finally
         {
@@ -455,6 +862,8 @@ public static partial class ColiseumPlayScenarios
             yield return Photograph("home-2622");
             LoadoutManager.I.Clear();
             yield return TapMenu(device,"Canvas/MainMenu/PlayButton");
+            if (GameObject.Find("EZ First Match/Choices/Play now"))
+                yield return TapMenu(device,"EZ First Match/Choices/Play now");
             yield return TapMenu(device,"Canvas/StartMenu/ServerSelectorButton");
             yield return TapMenu(device,"Canvas/MuiltiplayerMenu/PracticeButton");
             yield return TapMenu(device,"Practice Mode/CPU");
@@ -600,6 +1009,8 @@ public static partial class ColiseumPlayScenarios
                 yield return CaptureDomainView("mobile-main-menu");
                 var play = GameObject.Find("PlayButton").GetComponent<RectTransform>();
                 yield return Tap(device,play);
+                if (GameObject.Find("EZ First Match/Choices/Play now"))
+                    yield return TapMenu(device,"EZ First Match/Choices/Play now");
                 yield return Until(()=>GameObject.Find("AbilitiesButton"),"Touching Play did not expose Abilities",3);
                 yield return new WaitForSecondsRealtime(0.6f);
                 yield return Tap(device,GameObject.Find("AbilitiesButton").GetComponent<RectTransform>());
@@ -742,6 +1153,10 @@ public static partial class ColiseumPlayScenarios
                 yield return Tap(device,action);
                 yield return Until(()=>director.CarryingStar(human) && text.text=="Fire","Touch failed to grab",2);
                 Assert.Less(dash.GetComponentInParent<CanvasGroup>().alpha,.5f);
+                yield return Tap(device, dash);
+                Assert.IsTrue(director.CarryingStar(human));
+                Assert.IsFalse(rider.GetComponent<DashAbility>().IsActive);
+                Assert.AreEqual("Throw the star first", GameObject.Find("Action feedback").GetComponent<Text>().text);
                 var point=RectTransformUtility.WorldToScreenPoint(null,action.TransformPoint(action.rect.center));
                 var viewCamera=rider.GetComponentInChildren<Cam>(true).GameplayCamera;
                 Look(viewCamera.transform.position + Vector3.forward * 45 + Vector3.up * 45);

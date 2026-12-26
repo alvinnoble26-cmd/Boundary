@@ -12,10 +12,12 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     public const int ExpressCar = OrbitalCarCount;
     public const int CarCount = OrbitalCarCount + 1;
     public const double ExpressDwellSeconds = 2.8d;
-    public const double ExpressTravelSeconds = 8d;
-    public const double ExpressCycleSeconds = 2d * (ExpressDwellSeconds + ExpressTravelSeconds);
+    private const double ExpressSpeedMultiplier = 1.5d;
+    public const double ExpressTravelSeconds = 8d / ExpressSpeedMultiplier;
+    public const double ExpressUpperArrival = ExpressDwellSeconds + ExpressTravelSeconds;
+    public const double ExpressCycleSeconds = ExpressUpperArrival + ExpressDwellSeconds + 44d / ExpressSpeedMultiplier;
     // Start the line in service, with the coach already visible on the diagonal.
-    public const double ExpressStartPhase = 6.4d;
+    public const double ExpressStartPhase = ExpressDwellSeconds + .45d * ExpressTravelSeconds;
     public const int StopCount = 8;
     public const float Radius = 121f;
     public const float DeckY = -7f;
@@ -138,13 +140,32 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 
     public static Vector3 ExpressPoint(double seconds)
     {
-        double leg = ExpressTravelSeconds + ExpressDwellSeconds;
         double phase = (Math.Max(0d, seconds) + ExpressStartPhase) % ExpressCycleSeconds;
-        bool returning = phase >= leg;
-        double withinLeg = returning ? phase - leg : phase;
-        float u = Mathf.Clamp01((float)((withinLeg - ExpressDwellSeconds) / ExpressTravelSeconds));
-        float eased = u * u * (3f - 2f * u);
-        return ExpressTrack(returning ? 1f - eased : eased);
+        if (phase <= ExpressUpperArrival)
+            return ExpressTrack(Mathf.SmoothStep(0, 1, (float)((phase - ExpressDwellSeconds) / ExpressTravelSeconds)));
+
+        // Rise clear of the station, circle the skyline, then settle level at the west berth.
+        float t = (float)((phase - ExpressUpperArrival - ExpressDwellSeconds) * ExpressSpeedMultiplier);
+        Vector3 high = ExpressTerminal(true), low = ExpressTerminal(false);
+        Vector3 departure = new Vector3(high.x, 65f, high.z);
+        Vector3 arrival = new Vector3(low.x, 65f, low.z);
+        if (t <= 3f) return Vector3.Lerp(high, departure, Mathf.SmoothStep(0, 1, t / 3f));
+        if (t >= 40f) return Vector3.Lerp(arrival, low, Mathf.SmoothStep(0, 1, (t - 40f) / 4f));
+
+        // Two seconds of acceleration and braking, with constant cruise speed between.
+        float s = t - 3f;
+        float u = (s < 2 ? s * s / 4 : s > 35 ? 35 - (37 - s) * (37 - s) / 4 : s - 1) / 35f;
+        return ExpressOrbit(u);
+    }
+
+    private static Vector3 ExpressOrbit(float u)
+    {
+        Vector3 high = ExpressTerminal(true), low = ExpressTerminal(false);
+        float angle = Vector3.SignedAngle(new Vector3(high.x, 0, high.z), new Vector3(low.x, 0, low.z), Vector3.up);
+        Vector3 radial = new Vector3(high.x, 0, high.z);
+        float radius = Mathf.SmoothStep(radial.magnitude, 176f, u * 11f);
+        radius = Mathf.SmoothStep(radius, new Vector2(low.x, low.z).magnitude, (u - .95f) * 20f);
+        return Vector3.up * 65f + Quaternion.AngleAxis((360f + angle) * u, Vector3.up) * radial.normalized * radius;
     }
 
     public static void Build(ColiseumGeometry geo)
@@ -155,6 +176,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         for (int i = 0; i < StopCount; i++) BuildDock(geo, 22.5f + i * (360f / StopCount));
         geo.BuildStation(BuildExpressLine);
         BuildGuideway(geo);
+        BuildExpressRails(geo);
         for (int i = 0; i < CarCount; i++)
         {
             Transform cabin = Child(geo.Root, i == ExpressCar ? "Sphere express" : "Hover-Bus " + (i + 1));
@@ -287,6 +309,50 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     }
 
     private static readonly int[] BothSides = { -1, 1 };
+
+    private static void BuildExpressRails(ColiseumGeometry geo)
+    {
+        // Trace the same curve as the coach. The lift shafts stay open for the deck and riders.
+        const int segments = 240;
+        Vector3 lastLeft = default, lastRight = default;
+        for (int i = 0; i <= segments; i++)
+        {
+            float u = i / (float)segments;
+            Vector3 center = ExpressOrbit(u) - Vector3.up * 1.35f;
+            Vector3 tangent = ExpressOrbit(Mathf.Min(1f, u + .001f)) - ExpressOrbit(Mathf.Max(0f, u - .001f));
+            Vector3 side = Vector3.Cross(tangent.normalized, Vector3.up) * 1.65f;
+            Vector3 left = center - side, right = center + side;
+            // Leave the full swept length of the coach clear during vertical travel.
+            // Four spans at the upper berth and three at the lower berth cross the shafts.
+            if (i > 0 && (i <= 4 || i > segments - 3))
+            {
+                geo.ReserveAlloyFaces(center, 5 * 12); // Two rails, two light strips and one tie.
+            }
+            else if (i > 0)
+            {
+                geo.RailBeam(lastLeft, left, .48f, ColiseumFinish.Slate);
+                geo.RailBeam(lastRight, right, .48f, ColiseumFinish.Slate);
+                Vector3 trim = Vector3.up * .25f;
+                geo.RailBeam(lastLeft + trim, left + trim, .13f, ColiseumFinish.Magenta);
+                geo.RailBeam(lastRight + trim, right + trim, .13f, ColiseumFinish.Cyan);
+                geo.RailBeam(left, right, .21f, ColiseumFinish.Edge);
+            }
+            lastLeft = left;
+            lastRight = right;
+        }
+        foreach (int end in BothSides)
+        {
+            Vector3 dock = ExpressTerminal(end > 0);
+            foreach (int side in BothSides)
+            {
+                Vector3 shaft = dock + ExpressHeading * (side * 6f) - ExpressSide * 3.6f;
+                Vector3 top = shaft + Vector3.up * (65f - shaft.y);
+                geo.RailBeam(shaft, top, .44f, ColiseumFinish.Slate);
+                Vector3 trim = ExpressSide * .24f;
+                geo.RailBeam(shaft + trim, top + trim, .14f, ColiseumFinish.Magenta);
+            }
+        }
+    }
 
     private static void BuildGuideway(ColiseumGeometry geo)
     {
@@ -486,7 +552,14 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             beforePrevious[i] = continuous ? previous[i] : next;
             previous[i] = continuous ? current[i] : next;
             current[i] = next;
-            if (continuous && Application.isPlaying)
+            // The passenger motor applies the express displacement itself. Put its
+            // deck at the destination before the motor runs so PhysX cannot push
+            // passengers a second time during fast turns or vertical travel.
+            if (continuous && Application.isPlaying && express)
+            {
+                cars[i].position = next.position;
+            }
+            else if (continuous && Application.isPlaying)
             {
                 cars[i].MovePosition(next.position);
                 cars[i].MoveRotation(next.rotation);
@@ -688,14 +761,14 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             indices.Add(start); indices.Add(start+2); indices.Add(start+3);
         }
 
-        public Mesh Make(string name)
+        public Mesh Make(string name, bool keepReadable = false)
         {
             var mesh = new Mesh { name = name };
             mesh.SetVertices(vertices);
             mesh.SetUVs(0, faceUv);
             mesh.SetTriangles(indices, 0);
             mesh.RecalculateNormals();
-            mesh.UploadMeshData(true);
+            if (!keepReadable) mesh.UploadMeshData(true);
             return mesh;
         }
     }

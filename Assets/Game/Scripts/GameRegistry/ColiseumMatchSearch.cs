@@ -9,17 +9,33 @@ using UnityEngine.UI;
 public sealed class ColiseumMatchSearch : MonoBehaviour
 {
     public const int TimeoutSeconds = 120;
+    private const int TeamFillSeconds = 90;
+    private const string Protocol = "coliseum-teams-1";
+    private const string ServerVersion = "v23";
+    internal static int SelectedSize { get; private set; } = 2;
+    internal static bool RiftSelected { get; private set; }
+    internal Button Dyson { get; private set; }
+    internal Button Grab { get; private set; }
+    internal Button FindDuel { get; private set; }
+    internal Button FindTeams { get; private set; }
+    internal Button HostDuel { get; private set; }
+    internal Button HostTeams { get; private set; }
+    private Button host, enter, practice;
+    private int searchSize, count;
+    private bool allocated;
     [Serializable] private class Payload
     {
-        public string protocol = FirebaseLobbyManager.Protocol;
+        public string protocol = Protocol;
         public string clientVersion = Application.version;
-        public string serverVersion = FirebaseLobbyManager.ServerVersion;
-        public string attempt, action;
+        public string serverVersion = ServerVersion;
+        public string attempt, action, code;
+        public string mode;
+        public int size;
     }
-    [Serializable] internal class Reply { public string status = "", host = ""; public int port = 0; public string protocol, clientVersion, serverVersion; }
-    internal Button control;
+    [Serializable] internal class Reply { public string status = "", host = ""; public int port = 0; public string protocol, clientVersion, serverVersion, seat, code, mode, ascentSlot; public int pairLeft = -1; public int size = 0, count = 0; }
+    private Button control;
     private TMP_Text label;
-    private string attempt;
+    private string attempt, searchMode;
     private double started;
     private int shown = -1;
     private bool cancelRequested;
@@ -63,7 +79,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 #if UNITY_EDITOR
         if (testSend != null) return new Reply { status = await testSend(token, id, action) };
 #endif
-        return await Send(token, id, action);
+        return await Send(token, id, action, searchSize, mode: searchMode);
     }
 
     private static string Endpoint
@@ -74,46 +90,152 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
             string local = Environment.GetEnvironmentVariable("BOUNDARY_COLISEUM_QUEUE_URL");
             if (!string.IsNullOrEmpty(local)) return local;
 #endif
-            return "https://us-central1-entropy-7c113.cloudfunctions.net/coliseumMatch";
+            return "https://us-central1-entropy-7c113.cloudfunctions.net/teamMatch";
         }
     }
 
-    internal Button Build()
+    internal static Button MakeButton(Transform parent, string name, string caption, UnityEngine.Events.UnityAction action)
     {
-        if (control) return control;
-        var face = new GameObject("Random Match", typeof(RectTransform), typeof(Image), typeof(Button));
-        face.transform.SetParent(transform,false);
-        face.GetComponent<Image>().color = new Color(.035f,.09f,.14f,.98f);
-        control = face.GetComponent<Button>();
+        var face = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+        face.transform.SetParent(parent,false);
+        var button = face.GetComponent<Button>();
+        button.targetGraphic = face.GetComponent<Image>();
+        button.image.color = new Color(.035f,.09f,.14f,.98f);
         var text = new GameObject("Label", typeof(TextMeshProUGUI));
         text.transform.SetParent(face.transform,false);
-        label = text.GetComponent<TMP_Text>();
-        label.rectTransform.anchorMin = Vector2.zero; label.rectTransform.anchorMax = Vector2.one;
-        label.rectTransform.offsetMin = label.rectTransform.offsetMax = Vector2.zero;
-        UIStyle.ApplyText(label,32,Color.white,FontStyles.Bold);
-        label.alignment = TextAlignmentOptions.Center;
-        label.raycastTarget = false;
-        label.text = "Find Match";
-        control.onClick.AddListener(Press);
-        return control;
+        var title = text.GetComponent<TMP_Text>();
+        title.rectTransform.anchorMin = Vector2.zero;
+        title.rectTransform.anchorMax = Vector2.one;
+        title.rectTransform.offsetMin = title.rectTransform.offsetMax = Vector2.zero;
+        UIStyle.ApplyText(title,34,Color.white,FontStyles.Bold);
+        title.enableAutoSizing = true;
+        title.fontSizeMin = 19;
+        title.fontSizeMax = 36;
+        title.alignment = TextAlignmentOptions.Center;
+        title.raycastTarget = false;
+        title.text = caption;
+        // Configure the selection effect before the first input, even when this
+        // panel opens between the UI kit's periodic styling passes.
+        EZRestyle.ApplyButton(button, EZRestyle.Variant.Secondary);
+        button.onClick.AddListener(action);
+        return button;
+    }
+
+    internal void Build(Button create, Button join, Button offline)
+    {
+        if (Dyson) return;
+        host = create;
+        enter = join;
+        practice = offline;
+        // Keep the scene's navigation and CreateLobby event together. Either
+        // private action supplies its size before invoking that same event.
+        host.gameObject.SetActive(false);
+        Button Add(string name, string text, UnityEngine.Events.UnityAction click, bool primary = false) =>
+            EZRestyle.MakeButton(transform, name, text, Vector2.zero,
+                primary ? EZRestyle.Variant.Primary : EZRestyle.Variant.Secondary, click);
+
+        Dyson = Add("Dyson", "DYSON", () => SelectMode(false));
+        Grab = Add("Grab", "RIFT RINGS", () => SelectMode(true));
+        FindDuel = Add("Random Match", "Find 1v1 Match", () => Press(2), true);
+        FindTeams = Add("Team Match", "Find 2v2 Match", () => Press(4), true);
+        MatchMenuGlyph.SetQueue(FindDuel, false);
+        MatchMenuGlyph.SetQueue(FindTeams, true);
+        HostDuel = Add("Host 1v1", "Host 1v1", () => Host(2));
+        HostTeams = Add("Host 2v2", "Host 2v2", () => Host(4));
+        SelectMode(false);
+    }
+
+    // The selection belongs to this menu. GameManager keeps the active match mode for a rematch.
+    private void OnDestroy() => RiftSelected = false;
+
+    private void SelectMode(bool grab)
+    {
+        if (attempt != null) return;
+        RiftSelected = grab;
+        EZRestyle.SetSelected(Dyson, !grab);
+        EZRestyle.SetSelected(Grab, grab);
+        MatchMenuGlyph.SetMode(Dyson, false, !grab);
+        MatchMenuGlyph.SetMode(Grab, true, grab);
+        ResetLabels();
+    }
+
+    internal void Repeat(GameManager.MatchEntry entry, bool rift, int size)
+    {
+        if (!isActiveAndEnabled || attempt != null || !Dyson || (size != 2 && size != 4)) return;
+        SelectMode(rift);
+        SelectedSize = size;
+        switch (entry)
+        {
+            case GameManager.MatchEntry.Public: Press(size); break;
+            case GameManager.MatchEntry.Host: Host(size); break;
+            case GameManager.MatchEntry.Guest: enter.onClick.Invoke(); break;
+        }
+    }
+
+    private void ResetLabels()
+    {
+        // The cancellation reply can arrive after Back has hidden this panel.
+        FindDuel.GetComponentInChildren<TMP_Text>(true).text = "Find 1v1 Match";
+        FindTeams.GetComponentInChildren<TMP_Text>(true).text = "Find 2v2 Match";
+    }
+
+    private void Host(int size)
+    {
+        if (attempt != null) return;
+        SelectedSize = size;
+        host.onClick.Invoke();
+    }
+
+    private void LockSelection(bool locked)
+    {
+        MatchMenuGlyph.SetQueue(control, control == FindTeams, locked);
+        Dyson.interactable = Grab.interactable = !locked;
+        HostDuel.interactable = HostTeams.interactable = !locked;
+        FindDuel.interactable = !locked || control == FindDuel;
+        FindTeams.interactable = !locked || control == FindTeams;
+        if (enter) enter.interactable = !locked;
+        if (practice) practice.interactable = !locked;
     }
 
     private void Update()
     {
-        if (attempt == null || cancelRequested || !control.interactable) return;
+        if (attempt == null || allocated || cancelRequested || !control.interactable) return;
         int seconds = Mathf.Min(TimeoutSeconds,(int)(QueueTime-started));
         if (seconds == shown) return;
         shown = seconds;
-        label.text = $"Searching… {seconds/60}:{seconds%60:00}     Cancel";
+        if (searchSize == 4)
+        {
+            // Estimate only. Another player may already have been waiting longer.
+            int left = TeamFillSeconds - seconds;
+            label.text = left > 0 ? $"2v2   {count}/4   CPU in {left/60}:{left%60:00}   Cancel" :
+                $"Filling 2v2   {count}/4   Cancel";
+        }
+        else label.text = $"Searching 1v1   {count}/2   {seconds/60}:{seconds%60:00}   Cancel";
     }
 
-    private void Press()
+    private void Press(int size)
     {
-        if (attempt != null) { cancelRequested = true; control.interactable = false; label.text="Cancelling…"; return; }
+        if (attempt != null)
+        {
+            if (size != searchSize || allocated || cancelRequested) return;
+            cancelRequested = true;
+            control.interactable = false;
+            label.text = "Cancelling…";
+            return;
+        }
+        ResetLabels();
+        searchSize = size;
+        searchMode = RiftSelected ? "rift" : "dyson";
+        control = size == 2 ? FindDuel : FindTeams;
+        label = control.GetComponentInChildren<TMP_Text>();
+        allocated = false;
+        count = 1;
+        LockSelection(true);
         started = QueueTime;
         attempt = Guid.NewGuid().ToString("N");
         shown = -1;
         cancelRequested = false;
+        Update();
         _ = Search(attempt);
     }
 
@@ -134,13 +256,18 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         string token = null;
         bool joined = false;
         int terminalRetries = 0;
+        string account = AscentClient.Uid;
         try
         {
             token = await SignInForSearch();
-            if (string.IsNullOrEmpty(token)) throw new InvalidOperationException();
+            if (string.IsNullOrEmpty(token) || (account!=null && account!=AscentClient.Uid))
+                throw new InvalidOperationException();
+            account = AscentClient.Uid;
             while (this && attempt == id)
             {
-                string action = NextAction(QueueTime - started, joined, cancelRequested);
+                if (account!=AscentClient.Uid) throw new InvalidOperationException();
+                if (allocated && (!isActiveAndEnabled || QueueTime - started > TimeoutSeconds + 185)) throw new TimeoutException();
+                string action = allocated ? "poll" : NextAction(QueueTime - started, joined, cancelRequested);
                 Reply reply;
                 try
                 {
@@ -154,32 +281,54 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                     continue;
                 }
                 if (!this || attempt != id) return;
-                if (reply.status == "waiting") joined = true;
+                if (account!=AscentClient.Uid) throw new InvalidOperationException();
+                if (reply.status == "paired" && (reply.size != searchSize || (reply.mode ?? "dyson") != searchMode)) throw new NotSupportedException();
+                if (reply.status == "waiting") { joined = true; count = Mathf.Max(1,reply.count); }
+                else if (reply.status == "starting")
+                {
+                    if (!isActiveAndEnabled) return;
+                    // A committed roster wins a concurrent cancellation, as on the server.
+                    cancelRequested = false;
+                    allocated = true;
+                    control.interactable = false;
+                    label.text = "Match full · Starting server…";
+                }
                 else if (reply.status == "paired")
                 {
-                    attempt = null;
                     if (isActiveAndEnabled)
                     {
+                        attempt = null;
                         label.text = "Match found";
-                        GameManager.I.SetLobbyInfo("", "");
-                        GameManager.I.ConnectRandomMatch(reply.host,reply.port);
+                        AscentClient.Slot = reply.ascentSlot;
+                        GameManager.I.JoinAllocation(reply.size, reply.seat, reply.host, reply.port, true, reply.mode == "rift");
                     }
                     return;
                 }
                 else if (reply.status == "timeout" && !cancelRequested && isActiveAndEnabled)
                 {
-                    attempt = null;
+                    if (searchSize == 4) { label.text = "2v2 timed out · Retry"; return; }
                     label.text = "No opponent found · Starting CPU match";
                     control.interactable = false;
                     await Task.Delay(850);
-                    if (this && isActiveAndEnabled) GameManager.I.PlayCpuPractice();
+                    // Keep the attempt until finally unlocks the menu. Back during
+                    // the notice cancels the handoff even if the panel reopens.
+                    if (this && attempt == id && !cancelRequested && isActiveAndEnabled && account==AscentClient.Uid)
+                    {
+                        ResetLabels();
+                        GameManager.I.PlayCpuMatch(searchMode == "rift");
+                    }
                     return;
                 }
-                else if (reply.status != "waiting") break;
-                for (int i=0; i<10 && !cancelRequested && QueueTime-started<TimeoutSeconds; i++)
+                else if (reply.status != "waiting")
+                {
+                    if (reply.status == "cancelled") break;
+                    label.text = reply.status == "busy" ? "Already searching · Retry" : "Match unavailable · Retry";
+                    return;
+                }
+                for (int i=0; i<10 && !cancelRequested && (allocated || QueueTime-started<TimeoutSeconds); i++)
                     await Task.Delay(100);
             }
-            if (this) label.text = "Find Match";
+            if (this && !cancelRequested) ResetLabels();
         }
         catch (NotSupportedException)
         {
@@ -193,7 +342,12 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         }
         finally
         {
-            if (this && attempt == id) { attempt=null; control.interactable=true; }
+            if (this && attempt == id)
+            {
+                attempt = null;
+                LockSelection(false);
+                if (cancelRequested) ResetLabels();
+            }
         }
     }
 
@@ -219,10 +373,39 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 
     [Serializable] private class Guest { public string idToken = ""; }
 
-    internal static async Task<Reply> Send(string token,string id,string action)
+    internal static async Task<Reply> Send(string token,string id,string action,int size = 2,string code = null,string mode = "dyson")
     {
-        using var request = new UnityWebRequest(Endpoint,"POST");
-        request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(JsonUtility.ToJson(new Payload{attempt=id,action=action})));
+        var payload = new Payload { attempt = id, action = action, size = size, code = code, mode = mode };
+#if DEVELOPMENT_BUILD && UNITY_STANDALONE && !BOUNDARY_LEGACY_STADIUM
+        // The original two-process smoke fixture seeds a v22 localhost server.
+        // Normal clients and all allocated servers always use the team protocol.
+        if (MetroLoopbackSmoke.LegacyQueueFixture && new Uri(Endpoint).IsLoopback)
+        {
+            payload.protocol = FirebaseLobbyManager.Protocol;
+            payload.serverVersion = FirebaseLobbyManager.ServerVersion;
+        }
+#endif
+        byte[] body = Encoding.UTF8.GetBytes(JsonUtility.ToJson(payload));
+        for (int retry = 0; ; retry++)
+        {
+            // A transient gateway rejection returns HTML before teamMatch runs.
+            // Reuse the same ticket. A JSON rejection from Firebase is final.
+            using var request = new UnityWebRequest(Endpoint,"POST");
+            try { return await Post(request, token, body, payload); }
+            catch (Exception) when (RetryGateway(retry, request.responseCode, request.GetResponseHeader("Content-Type")))
+            {
+                await Task.Delay(500 * (retry + 1));
+            }
+        }
+    }
+
+    private static bool RetryGateway(int retry, long status, string contentType) =>
+        retry < 2 && status == 401 && contentType != null &&
+        contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<Reply> Post(UnityWebRequest request, string token, byte[] body, Payload payload)
+    {
+        request.uploadHandler = new UploadHandlerRaw(body);
         request.downloadHandler = new DownloadHandlerBuffer();
         request.timeout = 6;
         request.SetRequestHeader("Content-Type","application/json");
@@ -239,9 +422,16 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
             throw new InvalidOperationException("Queue request rejected");
         }
         var reply = JsonUtility.FromJson<Reply>(request.downloadHandler.text);
-        if (reply.status == "paired" && (!FirebaseLobbyManager.Compatible(reply.protocol, reply.clientVersion, reply.serverVersion) ||
+        if (reply.status != "paired") return reply;
+        if (reply.protocol != payload.protocol || reply.serverVersion != payload.serverVersion ||
+            reply.clientVersion != Application.version ||
             Application.version != FirebaseLobbyManager.ClientVersion || string.IsNullOrWhiteSpace(reply.host) ||
-            reply.port < 1 || reply.port > 65535)) throw new NotSupportedException();
+            reply.port < 1 || reply.port > 65535) throw new NotSupportedException();
+        if (payload.protocol == Protocol)
+        {
+            if ((reply.size != 2 && reply.size != 4) || reply.seat?.Length != 48) throw new NotSupportedException();
+        }
+        else reply.size = 2;
         return reply;
     }
 }

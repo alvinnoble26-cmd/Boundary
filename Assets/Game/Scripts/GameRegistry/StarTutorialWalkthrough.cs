@@ -7,6 +7,9 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
 {
     private static readonly Color Signal = new Color(.42f, .96f, 1f);
     private static StarTutorialWalkthrough active;
+    private static bool offeredThisSession;
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetOffer() => offeredThisSession = false;
     private Transform main, start, abilities, multiplayer;
     private Button openAbilities, closeAbilities, openMultiplayer, openPractice;
     private RectTransform loadout;
@@ -27,16 +30,16 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         var safe = CreateRect(mainMenu, name);
         EZ.Stretch(safe);
         safe.gameObject.AddComponent<SafeAreaFitter>();
+        play.onClick.AddListener(() =>
+        {
+            // The scene's original Play action opens StartMenu before runtime listeners.
+            var game = GameManager.I;
+            if (!game || game.State != GameManager.GameState.Menu || StartedFromHome ||
+                game.HasStarTutorialFeat || game.LocalMatchesStarted > 0 || offeredThisSession) return;
+            ShowChoice(mainMenu, play, true);
+        });
         var button = EZRestyle.MakeButton(safe, "Tutorial", "TUTORIAL", new Vector2(skinsLength, 52),
-            EZRestyle.Variant.Secondary, () =>
-            {
-                if (!GameManager.I || GameManager.I.State != GameManager.GameState.Menu) return;
-                if (active) Destroy(active.gameObject);
-                var root = CreateRect(mainMenu.parent, "EZ Tutorial Walkthrough");
-                active = root.gameObject.AddComponent<StarTutorialWalkthrough>();
-                active.Build(mainMenu);
-                play.onClick.Invoke();
-            });
+            EZRestyle.Variant.Secondary, () => ShowChoice(mainMenu, play, false));
         var rect = (RectTransform)button.transform;
         // Keep the tutorial entry in the same column as Play and the secondary actions.
         rect.anchorMin = rect.anchorMax = new Vector2(0, .5f);
@@ -44,6 +47,65 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         float leftMargin = Mathf.Max(96f, mainMenu.rect.width * .05f);
         rect.anchoredPosition = new Vector2(leftMargin, -350f);
         FitButtonLabel(button);
+    }
+
+    private static void ShowChoice(RectTransform mainMenu, Button play, bool fromPlay)
+    {
+        if (!GameManager.I || GameManager.I.State != GameManager.GameState.Menu ||
+            mainMenu.parent.Find("EZ First Match")) return;
+
+        offeredThisSession = true;
+        var root = CreateRect(mainMenu.parent, "EZ First Match");
+        EZ.Stretch(root);
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        canvas.overrideSorting = true;
+        canvas.sortingOrder = 195;
+        root.gameObject.AddComponent<GraphicRaycaster>();
+        var shade = EZ.Img(root, "Backdrop", null, new Color(.01f, .023f, .065f, .98f));
+        EZ.Stretch(shade.rectTransform);
+        shade.raycastTarget = true;
+        var safe = CreateRect(root, "Choices");
+        EZ.Stretch(safe);
+        safe.gameObject.AddComponent<SafeAreaFitter>();
+        var title = EZ.Txt(safe, "Learn by playing", "LEARN BY PLAYING", 48, Signal, TextAlignmentOptions.Center, true);
+        EZ.Center(title.rectTransform, new Vector2(850, 74), new Vector2(0, 235));
+        var detail = EZ.Txt(safe, "Practice only", "Guided practice  /  No trophies at stake", 23, Color.white, TextAlignmentOptions.Center, false);
+        EZ.Center(detail.rectTransform, new Vector2(850, 44), new Vector2(0, 179));
+
+        void Choice(string id, string label, float x, float y, float width, bool primary, UnityEngine.Events.UnityAction action)
+        {
+            var button = EZRestyle.MakeButton(safe, id, label, new Vector2(width, 78),
+                primary ? EZRestyle.Variant.Primary : EZRestyle.Variant.Secondary, () =>
+                {
+                    if (!root.gameObject.activeSelf || !GameManager.I || GameManager.I.State != GameManager.GameState.Menu) return;
+                    root.gameObject.SetActive(false);
+                    Destroy(root.gameObject);
+                    action();
+                });
+            FitButtonLabel(button);
+            ((RectTransform)button.transform).anchoredPosition = new Vector2(x, y);
+        }
+        Choice("Learn Dyson", "DYSON    /    Throw the star into the sphere twice", 0, 92, 760, true,
+            () => GameManager.I.PlayStarTutorial());
+        Choice("Learn Rift", "RIFT RINGS    /    Reach 10 and lead for 10 seconds", 0, -4, 760, true,
+            () => GameManager.I.PlayStarTutorial(true));
+        Choice("Play now", "PLAY NOW", 0, -100, 760, false, () =>
+        {
+            if (!fromPlay) play.onClick.Invoke();
+        });
+        Choice("Menu tour", "MENU TOUR", -194, -196, 372, false, () =>
+        {
+            if (active) Destroy(active.gameObject);
+            active = CreateRect(mainMenu.parent, "EZ Tutorial Walkthrough").gameObject.AddComponent<StarTutorialWalkthrough>();
+            active.Build(mainMenu);
+            if (!fromPlay) play.onClick.Invoke();
+        });
+        Choice("Back", "BACK", 194, -196, 372, false, () =>
+        {
+            var startPanel = mainMenu.parent.Find("StartMenu");
+            if (startPanel) startPanel.gameObject.SetActive(false);
+            mainMenu.gameObject.SetActive(true);
+        });
     }
 
     private void Build(Transform mainMenu)
@@ -180,7 +242,7 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
             if (!practice.StartingMatch)
             {
                 target = practice.TutorialButton;
-                message = "Start Tutorial for a guided round. Grab the Star Ball and fire it into the Dyson Sphere. In a full match, two ignitions win.";
+                message = "Start Tutorial for a guided round. Launch the Star Ball into the Dyson Sphere twice to complete the tutorial.";
             }
         }
         else if (abilities && abilities.gameObject.activeInHierarchy)

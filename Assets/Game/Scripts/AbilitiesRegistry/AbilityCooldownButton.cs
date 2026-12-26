@@ -16,6 +16,7 @@ public class AbilityCooldownButton : MonoBehaviour
     private float cooldownStart;
     private float cooldownDuration;
     private bool coolingDown;
+    internal bool IsCoolingDown => coolingDown && Time.time < cooldownStart + cooldownDuration;
     private bool readinessHighlighted;
 
     public void Initialize(Button targetButton)

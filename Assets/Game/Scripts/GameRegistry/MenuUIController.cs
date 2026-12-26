@@ -50,13 +50,21 @@ public class MenuUIController : MonoBehaviour
     private void OnEnable()
     {
         if (GameManager.I != null)
+        {
             GameManager.I.RematchStatusChanged += ShowRematchStatus;
+            GameManager.I.RepeatOnline += RepeatOnline;
+            GameManager.I.PracticeStartFailed += PracticeFailed;
+        }
     }
 
     private void OnDisable()
     {
         if (GameManager.I != null)
+        {
             GameManager.I.RematchStatusChanged -= ShowRematchStatus;
+            GameManager.I.RepeatOnline -= RepeatOnline;
+            GameManager.I.PracticeStartFailed -= PracticeFailed;
+        }
     }
 
     private void ShowMainMenu()
@@ -111,17 +119,126 @@ public class MenuUIController : MonoBehaviour
             heading.Equals("Game over", System.StringComparison.OrdinalIgnoreCase))
             detail = string.Empty;
         SetResultText(cause, FormatResultDetail(detail, won));
+        var panel = won ? winPanel : losePanel;
+        Button again = ReplayButton(panel);
+        if (again && GameManager.I)
+        {
+            again.interactable = true;
+            var caption = again.GetComponentInChildren<TMP_Text>(true);
+            if (caption)
+            {
+                caption.enableAutoSizing = true;
+                caption.fontSizeMin = 18;
+                caption.fontSizeMax = 32;
+                caption.textWrappingMode = TextWrappingModes.NoWrap;
+                caption.text = ReplayLabel(GameManager.I);
+            }
+        }
+        if (Application.isPlaying && cause && ColiseumMap.Selected)
+        {
+            var root = (won ? winPanel : losePanel).transform;
+            ConfigurePracticeLink(root, detail);
+            if (GameManager.I && GameManager.I.Entry != GameManager.MatchEntry.Legacy)
+                StartCoroutine(ObserveResultAccount(panel));
+            var rewards = root.Find("EZ Duel rewards")?.GetComponent<TMP_Text>() ??
+                EZ.Txt(root,"EZ Duel rewards","",23,new Color(.4f,1f,.86f),TextAlignmentOptions.Center,false);
+            var rt = rewards.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(.5f,1);
+            rt.anchoredPosition = new Vector2(0,-85);
+            rt.sizeDelta = new Vector2(1030,82);
+            _ = AscentClient.LoadResult(rewards);
+        }
         ShowRematchStatus(GameManager.I != null ? GameManager.I.RematchStatus : string.Empty);
+    }
+
+    private System.Collections.IEnumerator ObserveResultAccount(GameObject panel)
+    {
+        var interval = new WaitForSecondsRealtime(.5f);
+        while (panel && panel.activeInHierarchy && GameManager.I && GameManager.I.lastMatchResult != GameManager.MatchResult.None)
+        {
+            if (GameManager.I.ResultOwnerChanged)
+            {
+                GameManager.I.ClearLastResult();
+                ShowMainMenu();
+                yield break;
+            }
+            yield return interval;
+        }
+    }
+
+    private void ConfigurePracticeLink(Transform panel, string detail)
+    {
+        var link = panel.Find("EZ Result lesson")?.GetComponent<Button>();
+        bool rift = detail.StartsWith("Rift Rings (", System.StringComparison.Ordinal);
+        if (!rift && !detail.StartsWith("Dyson ignition (", System.StringComparison.Ordinal))
+        {
+            if (link) link.gameObject.SetActive(false);
+            return;
+        }
+        if (!link)
+        {
+            link = EZRestyle.MakeButton(panel, "EZ Result lesson", "", new Vector2(460, 54),
+                EZRestyle.Variant.Secondary, () =>
+                {
+                    if (!GameManager.I || leavingResultScreen || GameManager.I.State != GameManager.GameState.Menu) return;
+                    leavingResultScreen = true;
+                    GameManager.I.ClearLastResult();
+                    GameManager.I.PlayStarTutorial(GameManager.I.RiftMatch);
+                });
+            ((RectTransform)link.transform).anchoredPosition = new Vector2(0,-259f);
+            var card = panel.Find("ResultCard") as RectTransform;
+            if (card && card.rect.height < 620f)
+                card.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 620f);
+        }
+        link.gameObject.SetActive(true);
+        var label = link.GetComponentInChildren<TMP_Text>(true);
+        label.text = rift ? "PRACTICE RIFT RINGS" : "PRACTICE STAR SHOTS";
+        label.enableAutoSizing = true;
+        label.fontSizeMin = 17;
+        label.fontSizeMax = 25;
+    }
+
+    private static Button ReplayButton(GameObject panel)
+    {
+        if (!panel) return null;
+        var button = panel.transform.Find("PlayAgainButton") ?? panel.transform.Find("PlayAgainButton (1)");
+        return button ? button.GetComponent<Button>() : null;
+    }
+
+    private static string ReplayLabel(GameManager game) => game.Entry switch
+    {
+        GameManager.MatchEntry.Public => game.TeamMatch ? "FIND ANOTHER 2v2" : "FIND ANOTHER 1v1",
+        GameManager.MatchEntry.Host => "CREATE ROOM",
+        GameManager.MatchEntry.Guest => "JOIN WITH CODE",
+        _ => game.LastMatchWasPlayground ? "PRACTICE AGAIN" : "PLAY AGAIN"
+    };
+
+    private void RepeatOnline(GameManager.MatchEntry entry, bool rift, int size)
+    {
+        ShowServerSelector();
+        if (!serverSelectorPanel || entry == GameManager.MatchEntry.Legacy) return;
+        Canvas.ForceUpdateCanvases();
+        EZLayouts.Apply((RectTransform)serverSelectorPanel.transform);
+        var search = serverSelectorPanel.GetComponent<ColiseumMatchSearch>();
+        if (search) search.Repeat(entry, rift, size);
+    }
+
+    private void PracticeFailed()
+    {
+        if (!leavingResultScreen) return;
+        ShowServerSelector();
+        PracticeModePanel.Show(serverSelectorPanel);
     }
 
     private static string FormatResultDetail(string detail, bool won)
     {
         // The existing result message carries the final score on every client.
-        var score = Regex.Match(detail, @"^Dyson ignition \(Cyan ([0-9]+), Orange ([0-9]+)\)$");
+        var score = Regex.Match(detail, @"^(?:Dyson ignition|Rift Rings) \(Cyan ([0-9]+), Orange ([0-9]+)\)$");
         if (!score.Success || !int.TryParse(score.Groups[1].Value, out int cyan) ||
             !int.TryParse(score.Groups[2].Value, out int orange))
             return detail;
 
+        if (GameManager.I && GameManager.I.TeamMatch) return $"Cyan {cyan}   ·   Orange {orange}";
         int winner = Mathf.Max(cyan, orange);
         int runnerUp = Mathf.Min(cyan, orange);
         return won ? $"Me: {winner}\nRival: {runnerUp}" : $"Me: {runnerUp}\nRival: {winner}";
@@ -161,7 +278,9 @@ public class MenuUIController : MonoBehaviour
 
         UITheme theme = UIStyle.Theme;
         float size = status ? (theme != null ? theme.captionSize : 24f) : (theme != null ? theme.bodySize : 32f);
-        Color color = theme != null ? (status ? theme.muted : theme.text) : Color.white;
+        // A decisive play carries information the score alone cannot explain.
+        if (status) size = Mathf.Max(26f, size);
+        Color color = status ? new Color(.62f, .91f, 1f) : theme != null ? theme.text : Color.white;
         UIStyle.ApplyText(label, size, color);
         if (Application.isPlaying) EZRestyle.SetupText(label, false);
         label.alignment = TextAlignmentOptions.Center;
@@ -221,12 +340,20 @@ public class MenuUIController : MonoBehaviour
 
     public void PlayAgain()
     {
-        if (GameManager.I != null)
-            GameManager.I.RequestPlayAgain();
+        var game = GameManager.I;
+        if (!game || leavingResultScreen || game.lastMatchResult == GameManager.MatchResult.None) return;
+        if (game.Entry != GameManager.MatchEntry.Legacy || game.LastMatchWasCpu || game.LastMatchWasPlayground)
+        {
+            leavingResultScreen = true;
+            var again = ReplayButton(game.lastMatchResult == GameManager.MatchResult.Win ? winPanel : losePanel);
+            if (again) again.interactable = false;
+        }
+        game.RequestPlayAgain();
     }
 
     private void ShowRematchStatus(string message)
     {
+        if (string.IsNullOrWhiteSpace(message) && GameManager.I) message = GameManager.I.LastHighlight;
         if (winPanel != null && winPanel.activeSelf)
             SetResultText(winRematchText, message);
         if (losePanel != null && losePanel.activeSelf)

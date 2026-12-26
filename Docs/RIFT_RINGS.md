@@ -1,0 +1,45 @@
+# Rift Rings
+
+Choose Rift Rings in Multiplayer, then find or host a 1v1 or 2v2 match.
+Joining a room by code adopts its mode. Practice → CPU uses the selected mode.
+Playground and the Star Ball tutorial keep their existing rules.
+
+## How to win
+
+Collect at least ten rings and hold a clear lead for ten seconds.
+Teammates pool their scores, but each player carries their own rings.
+Gaining more rings while ahead keeps the clock running. A tie or a drop below
+ten cancels the clock. The next qualifying lead starts a fresh ten seconds.
+
+The server shuffles twenty deck sites without repeating the last site at the
+start of a new cycle. A violet preview marks the next site for five seconds.
+The gold ring is live until a player touches it. That pickup starts the next
+preview, including after ten rings. A marker stays visible through buildings
+and changes to a directional arrow off screen.
+
+Combat deaths scatter the carrier's rings. Anyone can recover them on contact
+after the landing animation. Void falls give the carrier's rings to the other
+side. Two opponents split them evenly, with any extra going to the player
+holding fewer. A sole opponent receives all of them. A disconnect leaves
+the rings on the deck and the player can reclaim their seat with empty hands.
+
+## Multiplayer checks
+
+1. Open Boot on two local clients using a matched test server and allocator.
+   Host a Rift Rings duel and join by code from the Dyson card. Check the mode,
+   roster and start control. In a separate search, verify different modes never pair.
+2. Watch a preview from behind a building. Stand on it before it opens. Confirm
+   both views show one pickup at activation, a new preview and a ring orbiting
+   the carrier. Verify pickup, beacon, drop and countdown audio.
+3. Repeat in 2v2 with four clients. Split ten rings 3 and 7. Eliminate the
+   seven-ring carrier. Verify the other three stay with the teammate, the hold
+   stops and either team can collect each drop only once. Repeat with a void
+   fall and check the 4 and 3 transfer against the previous opponent counts.
+4. Reach 10–9, then 10–10 before the clock ends. Confirm the tie cancels it.
+   Reach 11–10 and hold the lead. Check both winners dance, each side sees
+   the correct result and the next round starts with empty inventories.
+
+The server resolves contact, loss, countdown and victory. Clients display the
+signed seat counts, absolute deadlines and loose ring records. Pickup and loss
+events only drive local feedback. The standalone test scripts player positions
+and the combat hit while physics, replication and deadlines run in real time.

@@ -267,7 +267,7 @@ public sealed class EZBackdrop : MonoBehaviour
             float size = Random.Range(95f, 250f) * (1f - 0.45f * menu);
             float alpha = Random.Range(0.70f, 1f) * (1f - 0.62f * menu);
 
-            var img = EZ.Img(bg, "EZ Cloud", EZSprites.InkCloud(i), new Color(0.96f, 0.98f, 1f, alpha));
+            var img = EZ.Img(bg, "EZ Cloud", EZSprites.InkCloud(i), new Color(0.96f, 0.98f, 1f, 0f));
             var rt = img.rectTransform;
             rt.anchorMin = rt.anchorMax = Vector2.zero;
             rt.pivot = new Vector2(0.5f, 0.5f);
@@ -408,7 +408,9 @@ public sealed class EZBackdrop : MonoBehaviour
             float breathe = 1f + 0.045f * Mathf.Sin(t * 0.21f + cl.phase);
             cl.rt.localScale = new Vector3(breathe, breathe, 1f);
             Color cc = cl.img.color;
-            cc.a = cl.alpha * (0.86f + 0.14f * Mathf.Sin(t * 0.33f + cl.phase));
+            // Keep bright clouds away from the title, centered menus and the Ascent shortcut.
+            float clearSpace = Mathf.InverseLerp(.42f, .62f, cl.norm.x) * Mathf.InverseLerp(.88f, .68f, cl.norm.y);
+            cc.a = Mathf.Lerp(.08f, .42f, e * clearSpace) * cl.alpha * (0.86f + 0.14f * Mathf.Sin(t * 0.33f + cl.phase));
             cl.img.color = cc;
         }
 

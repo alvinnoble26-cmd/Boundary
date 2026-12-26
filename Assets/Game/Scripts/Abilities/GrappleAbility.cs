@@ -9,8 +9,8 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     public const float MaximumRange = 50f;
     public const float MaximumActiveDuration = 4f;
     public const float MaximumServerFacingAngle = 60f;
-    public const float MaximumTraversalSpeed = 100f;
-    public const float MinimumTraversalSpeed = 48f;
+    public const float MaximumTraversalSpeed = 70f;
+    public const float MinimumTraversalSpeed = 52f;
     public const float TraversalAcceleration = 360f;
     private const float SwingSteeringAcceleration = 38f;
     public const float ReleaseDistance = 4f;
@@ -39,6 +39,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     private bool followingMovingSupport;
     private Cam localCamera;
     private Material electricMaterial;
+    private bool paperRibbon;
     private ParticleSystem anchorSparks;
     private ParticleSystem cableParticles;
     private float nextCableParticleTime;
@@ -115,7 +116,8 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
             if (cableGlow != null)
                 cableGlow.SetPosition(index, point);
         }
-        rope.widthMultiplier = 0.08f + snap * 0.12f;
+        rope.widthMultiplier = (paperRibbon ? .195f : .08f) + snap * 0.12f;
+        if (paperRibbon) return;
         if (cableGlow != null)
         {
             cableGlow.widthMultiplier = 0.42f + snap * 0.5f;
@@ -162,7 +164,13 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
             localCamera = GetComponentInChildren<Cam>(true);
             localCamera?.SetGrappleArmActive(true, hitPoint - transform.position);
         }
-        if (electricMaterial == null)
+        bool paper = !Application.isBatchMode && TryGetComponent<PlayerAbilities>(out var caster) &&
+            caster.EquippedSkinId == "flipshred";
+        if (paper != paperRibbon) ClearElectricEffects();
+        paperRibbon = paper;
+        if (paperRibbon && !electricMaterial)
+            electricMaterial = SkinCombatEffects.PaperCable(presentationStart);
+        else if (electricMaterial == null)
             electricMaterial = CreateMobileSafeRopeMaterial();
         if (rope == null)
         {
@@ -173,15 +181,16 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
             rope.numCornerVertices = 3;
             rope.numCapVertices = 3;
         }
-        rope.material = electricMaterial;
+        rope.sharedMaterial = electricMaterial;
+        rope.textureMode = paperRibbon ? LineTextureMode.Tile : LineTextureMode.Stretch;
         rope.startColor = CableWhite;
-        rope.endColor = CableCyan;
+        rope.endColor = paperRibbon ? CableWhite : CableCyan;
         rope.enabled = true;
-        EnsureCableGlow();
+        if (!paperRibbon) EnsureCableGlow();
         if (cableGlow != null)
-            cableGlow.enabled = true;
+            cableGlow.enabled = !paperRibbon;
         SfxManager.PlayGrappleActivation(transform.position);
-        CreateLaunchEffects();
+        if (!paperRibbon) CreateLaunchEffects();
     }
 
     public void EndPresentation()
@@ -225,10 +234,10 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
         float inwardSpeed=Vector3.Dot(currentVelocity,inward);
         Vector3 lateral=currentVelocity-inward*inwardSpeed;
         if(catchTick)
-            inwardSpeed+=Mathf.Lerp(MinimumTraversalSpeed,64.8f,tension);
+            inwardSpeed+=MinimumTraversalSpeed;
         // Accelerate along the tether. Crosswise velocity carries the fighter around the anchor.
         float pull=TraversalAcceleration*Mathf.Lerp(.40f,.70f,tension);
-        inwardSpeed+=pull*deltaTime;
+        if (!catchTick) inwardSpeed+=pull*deltaTime;
         lateral+=Vector3.ProjectOnPlane(steering,inward)*(SwingSteeringAcceleration*deltaTime);
         return Vector3.ClampMagnitude(lateral+inward*inwardSpeed,MaximumTraversalSpeed);
     }
@@ -264,7 +273,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
             windPresentation?.TriggerAbilityWind(0.88f, 0.16f);
             localCamera?.PlayGrappleYank();
         }
-        CreateAnchorEffects();
+        if (!paperRibbon) CreateAnchorEffects();
         PlayAttachSnap(anchorPosition);
     }
 

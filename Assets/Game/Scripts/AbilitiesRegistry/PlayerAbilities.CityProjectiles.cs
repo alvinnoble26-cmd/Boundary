@@ -166,12 +166,24 @@ public partial class PlayerAbilities
         void AcquireTarget()
         {
             damage = 0;
-            if (actor == null || !BoundaryPlayerState.TryGetOpponent(actor,out target)) return;
+            if (!actor) return;
             Vector3 direction = velocity.normalized;
-            targetDistance = Vector3.Dot(BullseyeAbility.TargetCenter(target.transform.position)-position,direction);
-            if (targetDistance > 0)
-                damage = CityShotAim.BullseyeScore(Physics.defaultPhysicsScene,
-                    position, direction, target.transform.position, out critical);
+            targetDistance = float.PositiveInfinity;
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int i = 0; i < fighters.Count; i++)
+            {
+                var candidate = fighters[i];
+                if (!actor.IsOpponent(candidate)) continue;
+                float along = Vector3.Dot(BullseyeAbility.TargetCenter(candidate.transform.position)-position,direction);
+                if (along <= 0 || along >= targetDistance) continue;
+                float score = CityShotAim.BullseyeScore(Physics.defaultPhysicsScene,
+                    position, direction, candidate.transform.position, out bool center);
+                if (score <= 0) continue;
+                target = candidate;
+                damage = score;
+                targetDistance = along;
+                critical = center;
+            }
         }
         AcquireTarget();
         float distanceLeft = BoundarySkyline.Radius*3;

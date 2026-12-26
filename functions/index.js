@@ -53,6 +53,9 @@ const SKIN_PRODUCTS = Object.freeze({
   [SUN_DUCKER_PRODUCT_ID]: "sun_ducker",
   [TURTLE_PRODUCT_ID]: "turtle",
   [STRIPES_PRODUCT_ID]: "stripes",
+  "com.alvin.entropy.skin.burponaut": "burponaut",
+  "com.alvin.entropy.skin.flipshred": "flipshred",
+  "com.alvin.entropy.skin.solmolt": "solmolt",
 });
 
 function sendJson(res, status, body) {
@@ -325,6 +328,28 @@ async function verifyAppleReceipt(receiptData, sandbox = false) {
   return payload;
 }
 
+// A signed refund can remove the matching Apple transaction only. Road, capsule
+// and Shard grants are independent entitlements under the same legacy skin ID.
+async function revokeAppleSkin(uid,skinId,transactions) {
+  const profile = db.collection("players").doc(uid);
+  const skin = profile.collection("skins").doc(skinId);
+  return db.runTransaction(async tx => {
+    const [record,player] = await Promise.all([tx.get(skin),tx.get(profile)]);
+    const item = record.data();
+    if (!item || !item.transactionId || !transactions.includes(item.transactionId))
+      throw new Error("Refund does not match active purchase");
+    if (item.ascentOwned === true) {
+      tx.set(skin,{owned:true,ascentOwned:true,ascentSource:item.ascentSource,
+        ascentEarnedAt:item.ascentEarnedAt,acquisitionType:"ascent"});
+      return true;
+    }
+    tx.delete(skin);
+    if (player.data()?.selectedSkin === skinId)
+      tx.set(profile,{selectedSkin:"beard",purchaseRevokedAt:FieldValue.serverTimestamp()},{merge:true});
+    return false;
+  });
+}
+
 exports.verifyAppleSkinPurchase = onRequest({
   region: "us-central1",
   timeoutSeconds: 60,
@@ -351,7 +376,7 @@ exports.verifyAppleSkinPurchase = onRequest({
     // raised a JavaScript temporal-dead-zone ReferenceError for every StoreKit
     // 2 transaction and made successful purchases appear recoverable.
     const productId = String(req.body && req.body.productId || SUN_DUCKER_PRODUCT_ID);
-    const skinId = SKIN_PRODUCTS[productId];
+    const skinId = Object.hasOwn(SKIN_PRODUCTS, productId) ? SKIN_PRODUCTS[productId] : null;
     if (!skinId) throw new Error("Unsupported skin product ID");
     let unityReceipt = null;
     if (rawReceipt) {
@@ -361,9 +386,12 @@ exports.verifyAppleSkinPurchase = onRequest({
       const transaction = await verifyAppleJws(jws);
       if (transaction.bundleId !== APPLE_BUNDLE_ID) throw new Error("Transaction bundle ID does not match");
       if (transaction.productId !== productId) throw new Error("Transaction product ID does not match");
-      if (transaction.revocationDate) throw new Error("Transaction has been revoked");
       if (!transaction.transactionId) throw new Error("Transaction ID is missing");
       const transactionId = String(transaction.originalTransactionId || transaction.transactionId);
+      if (transaction.revocationDate) {
+        const owned = await revokeAppleSkin(caller.uid,skinId,[transactionId,String(transaction.transactionId)]);
+        return sendJson(res,200,{owned,skinId,revoked:!owned});
+      }
       const entitlementRef = db.collection("purchaseEntitlements").doc(transactionId);
       const skinRef = db.collection("players").doc(caller.uid).collection("skins").doc(skinId);
       await db.runTransaction(async (transactionWriter) => {
@@ -391,21 +419,13 @@ exports.verifyAppleSkinPurchase = onRequest({
       !item.cancellation_date).sort((a, b) =>
       Number(b.purchase_date_ms || 0) - Number(a.purchase_date_ms || 0))[0];
 
-    // A validated Apple receipt with only cancelled/refunded transactions
-    // transactions is authoritative. Remove the entitlement from this Firebase
-    // profile so refunded content is not left playable indefinitely.
+    // A refund removes only the Apple entitlement. A separate earned unlock survives.
     if (!purchase || !purchase.transaction_id) {
       if (skinPurchases.some((item) => item.cancellation_date)) {
-        const profileRef = db.collection("players").doc(caller.uid);
-        await db.runTransaction(async (transaction) => {
-          transaction.delete(profileRef.collection("skins").doc(skinId));
-          transaction.set(profileRef, {
-            selectedSkin: "beard",
-            purchaseRevokedAt: FieldValue.serverTimestamp(),
-          }, {merge: true});
-        });
-        logger.info("Removed refunded skin entitlement", {uid: caller.uid, skinId});
-        return sendJson(res, 200, {owned: false, skinId, revoked: true});
+        const ids = skinPurchases.filter(x => x.cancellation_date)
+          .flatMap(x => [x.transaction_id,x.original_transaction_id]).filter(Boolean).map(String);
+        const owned = await revokeAppleSkin(caller.uid,skinId,ids);
+        return sendJson(res,200,{owned,skinId,revoked:!owned});
       }
       throw new Error("Skin purchase not found");
     }
@@ -441,6 +461,9 @@ exports.verifyAppleSkinPurchase = onRequest({
   }
 });
 
+exports.playerAccount = onRequest({region:"us-central1", timeoutSeconds:30, invoker:"public"},
+    (req, res) => require("./player-accounts").account(db, getAuth(), req, res));
+
 exports.deletePlayerAccount = onRequest({
   region: "us-central1",
   timeoutSeconds: 60,
@@ -453,27 +476,41 @@ exports.deletePlayerAccount = onRequest({
   const idToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
   let caller;
   try {
-    caller = await getAuth().verifyIdToken(idToken);
+    caller = await getAuth().verifyIdToken(idToken, true);
   } catch (_) {
     return sendJson(res, 401, {error: "Firebase authentication required"});
   }
 
   try {
-    const entitlementSnapshots = await db.collection("purchaseEntitlements")
-        .where("uids", "array-contains", caller.uid).get();
-    const batch = db.batch();
-    for (const document of entitlementSnapshots.docs) {
-      const update = {uids: FieldValue.arrayRemove(caller.uid)};
-      if (document.data().uid === caller.uid) update.uid = FieldValue.delete();
-      batch.update(document.ref, update);
+    const user = await getAuth().getUser(caller.uid);
+    if (user.providerData.length && (!caller.auth_time || Date.now()/1000 - caller.auth_time > 300))
+      return sendJson(res, 403, {error:"Please sign in again"});
+    await require("./player-accounts").erase(db, caller.uid);
+    // Older receipts may only have a primary owner. Keep proof of purchase
+    // and any other owners, and never overwrite a concurrent restoration.
+    const receipts = db.collection("purchaseEntitlements");
+    for (const [field, operator, value] of [
+      ["uids", "array-contains", FieldValue.arrayRemove(caller.uid)],
+      ["uid", "==", FieldValue.delete()],
+    ]) {
+      for (;;) {
+        const page = await receipts.where(field, operator, caller.uid).limit(400).get();
+        if (page.empty) break;
+        const batch = db.batch();
+        for (const doc of page.docs)
+          batch.update(doc.ref, {[field]: value}, {lastUpdateTime: doc.updateTime});
+        await batch.commit();
+      }
     }
-    await batch.commit();
+    await db.recursiveDelete(db.collection("ascentPlayers").doc(caller.uid));
+    const orders = await db.collection("ascentOrders").where("uid","==",caller.uid).get();
+    for (const order of orders.docs) await order.ref.update({uid:FieldValue.delete(),deleted:true});
     await db.recursiveDelete(db.collection("players").doc(caller.uid));
     await getAuth().deleteUser(caller.uid);
-    logger.info("Deleted player account", {uid: caller.uid});
+    await db.collection("gameAccounts").doc(caller.uid).delete();
     return sendJson(res, 200, {deleted: true});
   } catch (error) {
-    logger.error("Player account deletion failed", {uid: caller.uid, error: error.message});
+    logger.error("Player account deletion failed");
     return sendJson(res, 500, {error: "Account deletion failed"});
   }
 });
@@ -706,4 +743,85 @@ exports.coliseumMatch = onRequest({region: "us-central1", timeoutSeconds: 20}, a
     logger.warn("Coliseum queue unavailable", {message: error.message});
     return sendJson(res, 503, {error: "Please retry"});
   }
+});
+
+const teams = require("./team-match");
+exports.teamMatch = onRequest({region: "us-central1", timeoutSeconds: 20, invoker: "public"}, async (req, res) => {
+  if (req.method !== "POST") return sendJson(res, 405, {error: "POST required"});
+  if (!teams.compatible(req.body)) return sendJson(res, 409, {error: "Incompatible client"});
+  const token = /^Bearer (.+)$/.exec(req.get("Authorization") || "");
+  if (!token) return sendJson(res, 401, {error: "Sign in required"});
+  let caller;
+  try { caller = await getAuth().verifyIdToken(token[1]); }
+  catch { return sendJson(res, 401, {error: "Invalid sign-in"}); }
+  try { return sendJson(res, 200, {...teams.route, ...await teams.update(db, caller.uid, req.body)}); }
+  catch { return sendJson(res, 503, {error: "Please retry"}); }
+});
+
+exports.provisionTeamMatch = onDocumentCreated({
+  document: "coliseumQueues/coliseum-teams-1/servers/{slot}", region: "us-central1",
+  timeoutSeconds: 180, maxInstances: 4, secrets: [edgegapToken],
+}, event => routing.provision(event.data.ref, edgegapFetch, sleep, teams));
+
+exports.cleanupTeamMatches = onSchedule({schedule: "every 1 minutes", region: "us-central1",
+  timeoutSeconds: 120, secrets: [edgegapToken]}, () => routing.cleanup(db, edgegapFetch, teams));
+
+const ascent = require("./ascent");
+const ascentOptions = {region:"us-central1", timeoutSeconds:30, invoker:"public"};
+exports.ascentResult = onRequest(ascentOptions, async (req,res) => {
+  if (req.method !== "POST" || process.env.ASCENT_REWARDS !== "1")
+    return sendJson(res,403,{error:"Rewards unavailable"});
+  try {
+    return sendJson(res,200,await ascent.settle(db,req.body,req.get("X-Ascent-Key")));
+  } catch (e) {
+    return sendJson(res,e.code ? 503 : 403,{error:"Settlement unavailable"});
+  }
+});
+
+const ascentCommerce = {...ascentOptions,secrets:["APPLE_APP_ID"]};
+exports.ascentAccount = onRequest(ascentCommerce, async (req,res) => {
+  const token = /^Bearer (.+)$/.exec(req.get("Authorization") || "");
+  if (!token || req.method !== "POST") return sendJson(res,401,{error:"Sign in required"});
+  try {
+    const caller = await getAuth().verifyIdToken(token[1],true);
+    const linked = !!caller.firebase?.identities && caller.firebase.sign_in_provider !== "anonymous";
+    const environment = process.env.ASCENT_APPLE_ENV;
+    const configured = [Environment.PRODUCTION,Environment.SANDBOX].includes(environment) &&
+      Number(process.env.APPLE_APP_ID) > 0;
+    if (req.body.action === "verify") {
+      if (!configured || !linked) throw new Error("Unavailable");
+      const t = await verifyAppleJws(req.body.jws);
+      if (t.productId !== req.body.id) throw new Error("Product mismatch");
+      return sendJson(res,200,await ascent.apple(db,caller.uid,t,environment));
+    }
+    return sendJson(res,200,await ascent.account(db,caller.uid,req.body,linked,
+      configured && process.env.ASCENT_SALES === "1"));
+  } catch {
+    return sendJson(res,400,{error:"Unable to complete request. Refresh and try again."});
+  }
+});
+
+// Signed StoreKit notifications can reverse purchases even when the app is offline.
+exports.ascentRefund = onRequest(ascentCommerce, async (req,res) => {
+  const env = process.env.ASCENT_APPLE_ENV;
+  if (req.method !== "POST" || ![Environment.PRODUCTION,Environment.SANDBOX].includes(env))
+    return sendJson(res,403,{});
+  try {
+    const verifier = new SignedDataVerifier([APPLE_ROOT_CA],true,env,APPLE_BUNDLE_ID,Number(process.env.APPLE_APP_ID));
+    const notice = await verifier.verifyAndDecodeNotification(req.body.signedPayload);
+    if (notice.notificationType !== "REFUND") return sendJson(res,200,{});
+    const t = await verifier.verifyAndDecodeTransaction(notice.data.signedTransactionInfo);
+    if (!t.revocationDate || !t.productId.startsWith("com.alvin.entropy.shards.")) return sendJson(res,200,{});
+    const order = await db.collection("ascentOrders").doc(t.transactionId).get();
+    if (!order.exists) {
+      // A refund notification can beat the first client delivery of a pending order.
+      if (!t.appAccountToken) return sendJson(res,503,{});
+      const owners = await db.collection("ascentPlayers")
+          .where("token","==",t.appAccountToken.toLowerCase()).limit(2).get();
+      if (owners.size !== 1) return sendJson(res,503,{});
+      return sendJson(res,200,await ascent.apple(db,owners.docs[0].id,t,env));
+    }
+    if (order.get("deleted")) return sendJson(res,200,{});
+    return sendJson(res,200,await ascent.apple(db,order.get("uid"),t,env));
+  } catch { return sendJson(res,503,{}); }
 });

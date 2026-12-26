@@ -38,7 +38,10 @@ public static class EZLayouts
                 case "StartMenu": StartMenu(panel); break;
                 case "MuiltiplayerMenu": Multiplayer(panel); break;
                 case "JoinLobbyPanel":
-                case "HostLobbyPanel": Header(panel); break;
+                case "HostLobbyPanel":
+                    Header(panel);
+                    if (ColiseumMap.Selected) Lobby(panel);
+                    break;
                 case "OptionsMenu": Options(panel); break;
                 case "AbilitiesMenu": Abilities(panel); break;
             }
@@ -250,6 +253,7 @@ public static class EZLayouts
         const float skinsLength = 250f;
         Place(p, skins, leftX + skinsLength * .5f, -235f, skinsLength, 88f);
         Place(p, options, leftX + 395f, -235f, 250f, 88f);
+        AscentPanel.Install(p);
         StarTutorialWalkthrough.InstallEntry(p, play, skinsLength);
         LayoutButtonTexts(play);
         LayoutButtonTexts(skins);
@@ -271,25 +275,100 @@ public static class EZLayouts
         LayoutButtonTexts(c);
     }
 
+    static void MatchBackdrop(RectTransform panel)
+    {
+        if (panel.Find("EZ Match Shade")) return;
+        var shade = EZ.Img(panel, "EZ Match Shade", null, new Color(.018f, .034f, .087f, .83f));
+        EZ.Stretch(shade.rectTransform);
+        shade.transform.SetAsFirstSibling();
+    }
+
+    static void Lobby(RectTransform panel)
+    {
+        MatchBackdrop(panel);
+        var status = panel.Find("ERROR TEXT")?.GetComponent<TMP_Text>() ??
+                     panel.Find("LobbyPresentationContent/Status")?.GetComponent<TMP_Text>();
+        if (!status) return;
+        status.transform.localScale = Vector3.one;
+        status.color = EZTheme.Ink;
+        status.raycastTarget = false;
+        Place(panel, status, 0, panel.name == "HostLobbyPanel" ? -15 : -130,
+            Mathf.Min(1200, panel.rect.width - 120), 84);
+        FitLabel(status, 26, 40, TextAlignmentOptions.Center);
+    }
+
     static void Multiplayer(RectTransform p)
     {
         Header(p);
-        Button host = Find(p, "HOST", "CREATE");
-        Button join = Find(p, "JOIN");
-        Button prac = Find(p, "PRACTICE");
-        float cw = Mathf.Min(640f, (p.rect.width - 240f) * 0.5f);
-        Place(p, host, -(cw * 0.5f + 24f), 40f, cw, 320f);
-        Place(p, join, cw * 0.5f + 24f, 40f, cw, 320f);
-        if (ColiseumMap.Selected)
+        if (!ColiseumMap.Selected)
         {
-            var search = p.GetComponent<ColiseumMatchSearch>() ?? p.gameObject.AddComponent<ColiseumMatchSearch>();
-            Place(p, search.Build(), -(cw * .5f + 24f), -205f, cw, 96f);
-            Place(p, prac, cw * .5f + 24f, -205f, cw, 96f);
+            Button create = Find(p, "HOST", "CREATE");
+            Button join = Find(p, "JOIN");
+            Button practice = Find(p, "PRACTICE");
+            float cw = Mathf.Min(640f, (p.rect.width - 240f) * 0.5f);
+            Place(p, create, -(cw * 0.5f + 24f), 40f, cw, 320f);
+            Place(p, join, cw * 0.5f + 24f, 40f, cw, 320f);
+            Place(p, practice, 0f, -205f, cw * 2f + 48f, 96f);
+            LayoutButtonTexts(create);
+            LayoutButtonTexts(join);
+            LayoutButtonTexts(practice);
+            return;
         }
-        else Place(p, prac, 0f, -205f, cw * 2f + 48f, 96f);
-        LayoutButtonTexts(host);
-        LayoutButtonTexts(join);
-        LayoutButtonTexts(prac);
+
+        MatchBackdrop(p);
+        p.Find("MultiplayerHeading/Subtitle")?.gameObject.SetActive(false);
+        Button host = p.Find("HOST").GetComponent<Button>();
+        Button code = p.Find("JOIN").GetComponent<Button>();
+        Button offline = p.Find("PracticeButton").GetComponent<Button>();
+        var menu = p.GetComponent<ColiseumMatchSearch>() ?? p.gameObject.AddComponent<ColiseumMatchSearch>();
+        menu.Build(host, code, offline);
+
+        // Mode and action are independent. Keep both queue sizes and both
+        // private sizes visible, with the shared code entry below them.
+        float width = Mathf.Min(1610f, p.rect.width - 160f);
+        float height = Mathf.Min(580f, p.rect.height - 290f);
+        float gap = Mathf.Min(24f, height * .04f);
+        float leftWidth = (width - 2 * gap) * .405f;
+        float rightWidth = width - leftWidth - 2 * gap;
+        float left = (leftWidth - width) / 2;
+        float right = (width - rightWidth) / 2;
+        float top = height / 2 - 55f;
+        float tile = (height - gap) / 2;
+        float find = (height - 3 * gap) * .281f;
+        float other = (height - 3 * gap) / 2 - find;
+
+        void Action(Button button, float x, float y, float w, float h, float size, float inset = 0f)
+        {
+            Place(p, button, x, y, w, h);
+            var text = button.GetComponentInChildren<TMP_Text>();
+            EZ.Stretch(text.rectTransform, 20 + inset, 8, 20 + inset, 8);
+            FitLabel(text, 21, size, TextAlignmentOptions.Center);
+            text.fontStyle = FontStyles.Bold;
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+        }
+
+        void Mode(Button button, float y)
+        {
+            Place(p, button, left, y, leftWidth, tile);
+            var title = button.GetComponentInChildren<TMP_Text>();
+            EZ.Stretch(title.rectTransform, .435f * leftWidth, 12, .15f * leftWidth, 12);
+            FitLabel(title, 21, 52, TextAlignmentOptions.Left);
+            title.fontStyle = FontStyles.Bold;
+            title.characterSpacing = 5;
+        }
+
+        Mode(menu.Dyson, top - tile / 2);
+        Mode(menu.Grab, top - tile * 1.5f - gap);
+        Action(menu.FindDuel, right, top - find / 2, rightWidth, find, 48, rightWidth * .145f);
+        Action(menu.FindTeams, right, top - find * 1.5f - gap, rightWidth, find, 48, rightWidth * .145f);
+        float hostY = top - 2 * (find + gap) - other / 2;
+        float dx = (rightWidth + gap) / 4;
+        Action(menu.HostDuel, right - dx, hostY, (rightWidth - gap) / 2, other, 42);
+        Action(menu.HostTeams, right + dx, hostY, (rightWidth - gap) / 2, other, 42);
+        code.transform.Find("StyleCaption")?.gameObject.SetActive(false);
+        code.transform.Find("Text (TMP)").GetComponent<TMP_Text>().text = "Join with code";
+        Action(code, right, hostY - other - gap, rightWidth, other, 40);
+        Action(offline, p.rect.width / 2 - 212, p.rect.height / 2 - 90, 312, 84, 34);
     }
 
     static void Options(RectTransform p)
@@ -510,12 +589,13 @@ public sealed class EZCarouselHandle : MonoBehaviour, IPointerClickHandler, IBeg
 
 public sealed class EZSkinCarousel : MonoBehaviour
 {
-    static readonly string[] Names = { "BEARD", "TURTLE", "SUN DUCKER", "STRIPES" };
+    static readonly string[] Names = System.Array.ConvertAll(SkinAssetCatalog.Skins, skin => skin.name.ToUpperInvariant());
     static EZSkinCarousel instance;
 
     readonly List<RectTransform> cards = new List<RectTransform>();
     readonly List<CanvasGroup> groups = new List<CanvasGroup>();
     readonly List<Image> catchers = new List<Image>();
+    readonly List<SkinPreview3D> previews = new List<SkinPreview3D>();
     readonly List<Vector3> baseScales = new List<Vector3>();
     readonly List<Image> dots = new List<Image>();
     // Buttons that already lived on the panel before the carousel attached (e.g. a
@@ -622,6 +702,7 @@ public sealed class EZSkinCarousel : MonoBehaviour
             cardH = Mathf.Max(cardH, size.y);
             cards.Add(rt);
             baseScales.Add(rt.localScale);
+            previews.Add(rt.GetComponentInChildren<SkinPreview3D>(true));
 
             var cg = rt.GetComponent<CanvasGroup>();
             if (cg == null) cg = rt.gameObject.AddComponent<CanvasGroup>();
@@ -723,14 +804,19 @@ public sealed class EZSkinCarousel : MonoBehaviour
         {
             if (cards[i] == null) continue;
             float o = i - current, ao = Mathf.Abs(o);
+            // Suspend off-screen preview cameras and their animated models.
             float near = Mathf.Clamp01(ao);
-            float x = Mathf.Sign(o) * (ao <= 1f ? ao * spacing : spacing + (ao - 1f) * spacing * 0.6f);
+            float x = o * spacing;
+            // Fade the outer cards away before they reach the navigation arrows.
+            float edge = Mathf.Clamp01(2f - ao);
+            bool visible = edge > 0f;
+            if (previews[i] && previews[i].enabled != visible) previews[i].enabled = visible;
             cards[i].anchoredPosition = new Vector2(x, 0f);
             cards[i].localScale = baseScales[i] * Mathf.Lerp(1.10f, 0.78f, near);
             bool focus = ao < 0.5f;
-            groups[i].alpha = Mathf.Lerp(1f, 0.42f, near);
+            groups[i].alpha = edge * Mathf.Lerp(1f, 0.52f, near);
             groups[i].interactable = focus;
-            groups[i].blocksRaycasts = true;
+            groups[i].blocksRaycasts = visible;
             if (catchers[i].raycastTarget == focus) catchers[i].raycastTarget = !focus;   // neighbours: tap to focus
         }
 
@@ -741,6 +827,169 @@ public sealed class EZSkinCarousel : MonoBehaviour
             float f = 1f - Mathf.Clamp01(Mathf.Abs(i - current));
             dots[i].color = Color.Lerp(EZTheme.WithAlpha(EZTheme.Muted, 0.5f), EZTheme.Accent, f);
             dots[i].rectTransform.localScale = Vector3.one * Mathf.Lerp(0.8f, 1.5f, f);
+        }
+    }
+}
+
+// One non-interactive mesh per tile. Artwork scales with the button, so the
+// visible icon and text share a single touch target even on short screens.
+public sealed class MatchMenuGlyph : MaskableGraphic
+{
+    private bool queue, variant, selected;
+
+    private static MatchMenuGlyph Attach(Button button)
+    {
+        var art = button.GetComponentInChildren<MatchMenuGlyph>(true);
+        if (art) return art;
+        var go = new GameObject("EZ Match artwork", typeof(RectTransform), typeof(CanvasRenderer));
+        go.transform.SetParent(button.transform, false);
+        art = go.AddComponent<MatchMenuGlyph>();
+        art.raycastTarget = false;
+        EZ.Stretch(art.rectTransform);
+        return art;
+    }
+
+    internal static void SetMode(Button button, bool grab, bool active)
+    {
+        var art = Attach(button);
+        var surface = button.transform.Find("EZ Mode surface")?.GetComponent<Image>();
+        if (!surface)
+        {
+            surface = EZ.Img(button.transform, "EZ Mode surface", EZSprites.Rounded, Color.white, true);
+            EZ.Stretch(surface.rectTransform, 4, 4, 4, 4);
+            surface.transform.SetSiblingIndex(button.transform.Find("Label").GetSiblingIndex());
+        }
+        surface.color = active ? new Color32(6, 33, 50, 217) : new Color32(10, 16, 35, 194);
+        button.GetComponentInChildren<TMP_Text>().color = active ? EZTheme.Accent : EZTheme.Ink;
+        art.variant = grab;
+        art.selected = active;
+        art.SetVerticesDirty();
+    }
+
+    internal static void SetQueue(Button button, bool teams, bool searching = false)
+    {
+        var art = Attach(button);
+        art.queue = true;
+        art.variant = teams;
+        art.selected = searching;
+        art.SetVerticesDirty();
+    }
+
+    protected override void OnPopulateMesh(VertexHelper vh)
+    {
+        vh.Clear();
+        Rect r = rectTransform.rect;
+        float scale = Mathf.Min(r.width / (queue ? 920 : 630), r.height / (queue ? 140 : 275));
+        if (scale <= 0) return;
+        Vector2 origin = new Vector2(r.xMin + r.width * (queue ? .092f : .215f), r.center.y);
+        float right = (r.xMax - origin.x - r.width * .092f) / scale;
+        void Vertex(Vector2 point, Color tint) => vh.AddVert(origin + point * scale, tint, Vector2.zero);
+        void Line(Vector2 a, Vector2 b, float width, Color tint)
+        {
+            Vector2 n = Vector2.Perpendicular(b - a).normalized * (width * .5f);
+            int i = vh.currentVertCount;
+            Vertex(a - n, tint); Vertex(a + n, tint); Vertex(b + n, tint); Vertex(b - n, tint);
+            vh.AddTriangle(i, i+1, i+2); vh.AddTriangle(i+2, i+3, i);
+        }
+        void Disc(Vector2 center, float radius, Color fill, bool glow = false)
+        {
+            int i = vh.currentVertCount;
+            Vertex(center, fill);
+            if (glow) fill.a = 0;
+            int steps = radius < 8 ? 12 : 40;
+            for (int k = 0; k <= steps; k++)
+            {
+                float t = k * 2 * Mathf.PI / steps;
+                Vertex(center + new Vector2(Mathf.Cos(t), Mathf.Sin(t)) * radius, fill);
+                if (k > 0) vh.AddTriangle(i, i+k+1, i+k);
+            }
+        }
+        void Arc(Vector2 center, float x, float y, float tilt, float start, float sweep, float width, Color tint)
+        {
+            var q = Quaternion.Euler(0, 0, tilt);
+            int steps = Mathf.CeilToInt(sweep / 6);
+            for (int k = 0; k <= steps; k++)
+            {
+                float t = (start + sweep * k / steps) * Mathf.Deg2Rad;
+                var axis = new Vector3(Mathf.Cos(t), Mathf.Sin(t));
+                var point = center + (Vector2)(q * new Vector3(axis.x*x, axis.y*y));
+                var half = (Vector2)(q * new Vector3(axis.x*y, axis.y*x).normalized) * (width * .5f);
+                int i = vh.currentVertCount;
+                Vertex(point - half, tint);
+                Vertex(point + half, tint);
+                if (k == 0) continue;
+                vh.AddTriangle(i-2, i, i-1);
+                vh.AddTriangle(i-1, i, i+1);
+            }
+        }
+
+        if (queue)
+        {
+            var ink = EZTheme.DarkOnAccent;
+            void Fighter(float x)
+            {
+                Disc(new Vector2(x, 14), 12, ink);
+                Arc(new Vector2(x, -21), 13, 10, 0, 0, 180, 14, ink);
+                Line(new Vector2(x-20, -21), new Vector2(x+20, -21), 6, ink);
+            }
+            if (variant) { Fighter(-23); Fighter(23); }
+            else Fighter(0);
+            if (selected)
+            {
+                Line(new Vector2(right-12, 12), new Vector2(right+12, -12), 5, ink);
+                Line(new Vector2(right-12, -12), new Vector2(right+12, 12), 5, ink);
+            }
+            else
+            {
+                Line(new Vector2(right-7, 15), new Vector2(right+8, -1), 5, ink);
+                Line(new Vector2(right-7, -15), new Vector2(right+8, 1), 5, ink);
+            }
+            return;
+        }
+
+        Vector2 check = new Vector2(right, 0);
+        if (selected)
+        {
+            Disc(check, 21, EZTheme.Accent);
+            Line(check + new Vector2(-10, 1), check + new Vector2(-2, -7), 5, EZTheme.DarkOnAccent);
+            Line(check + new Vector2(-5, -7), check + new Vector2(11, 8), 5, EZTheme.DarkOnAccent);
+        }
+        else Arc(check, 19, 19, 0, 0, 360, 3, EZTheme.Muted);
+
+        var light = variant ? new Color32(177, 139, 255, 255) : new Color32(255, 160, 67, 255);
+        Disc(Vector2.zero, 128, EZTheme.WithAlpha(light, .58f), true);
+        for (int k = 0; k < 26; k++)
+        {
+            float a = k * 2.4f;
+            Disc(new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * (76 + k * 17 % 43), 1 + k % 3 * .55f, light);
+        }
+        if (!variant)
+        {
+            // A solar core behind tilted, interrupted orbital bands.
+            Arc(Vector2.zero, 81, 81, 0, 26, 124, 3, light);
+            Arc(Vector2.zero, 81, 81, 0, 206, 124, 3, light);
+            Arc(Vector2.zero, 109, 42, 26, 0, 180, 7, EZTheme.Amber);
+            Disc(Vector2.zero, 48, light);
+            Disc(new Vector2(-5, 6), 43, new Color32(255, 220, 113, 255));
+            Disc(new Vector2(-10, 12), 35, Color.white, true);
+            Arc(Vector2.zero, 66, 66, 0, 12, 336, 6, EZTheme.Ink);
+            Arc(Vector2.zero, 109, 42, 26, 180, 180, 13, EZTheme.Glass);
+            Arc(Vector2.zero, 109, 42, 26, 180, 180, 5, EZTheme.Amber);
+            Disc(new Vector2(96, 47), 8, Color.white);
+            Disc(new Vector2(-96, -47), 7, EZTheme.Amber);
+        }
+        else
+        {
+            // A dark aperture, swept by two luminous arcs of lensed light.
+            Arc(Vector2.zero, 112, 29, 24, 0, 180, 9, light);
+            Disc(Vector2.zero, 64, new Color32(6, 4, 22, 255));
+            Arc(Vector2.zero, 63, 63, 0, 0, 360, 13, EZTheme.Violet);
+            Arc(Vector2.zero, 60, 60, 0, 16, 278, 5, Color.white);
+            Arc(Vector2.zero, 78, 78, 0, 65, 131, 3, light);
+            Arc(Vector2.zero, 112, 29, 24, 180, 180, 11, EZTheme.Violet);
+            Arc(Vector2.zero, 112, 29, 24, 180, 180, 4, Color.white);
+            Disc(new Vector2(98, 33), 12, EZTheme.Accent);
+            Disc(new Vector2(98, 33), 6, Color.white);
         }
     }
 }

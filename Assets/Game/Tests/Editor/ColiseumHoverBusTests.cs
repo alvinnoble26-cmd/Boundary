@@ -227,27 +227,35 @@ public sealed class ColiseumHoverBusTests
     }
 
     [Test]
-    public void StationExpressStartsInViewAndCarriesAlongTheSameLineInBothDirections()
+    public void StationExpressCirclesMapAndStopsAtBothBerths()
     {
         Vector3 west = ColiseumHoverBus.ExpressTerminal(false), east = ColiseumHoverBus.ExpressTerminal(true);
-        Vector3 opening = ColiseumHoverBus.ExpressPoint(0);
-        Assert.That(Vector3.Distance(opening, west) / Vector3.Distance(east, west), Is.InRange(0.4f, 0.46f));
-        Assert.That(east.y - west.y, Is.EqualTo(21.8f).Within(0.05f));
-        double leg = ColiseumHoverBus.ExpressTravelSeconds + ColiseumHoverBus.ExpressDwellSeconds;
-        double eastStop = leg - ColiseumHoverBus.ExpressStartPhase;
-        double westStop = eastStop + leg;
-        for (int i = 0; i < 2; i++)
+        double cycle = ColiseumHoverBus.ExpressCycleSeconds;
+        Assert.AreEqual(8d / 1.5d, ColiseumHoverBus.ExpressTravelSeconds, .0001);
+        Assert.AreEqual(52d / 1.5d + 2 * 2.8d, cycle, .0001);
+        double eastStop = ColiseumHoverBus.ExpressUpperArrival - ColiseumHoverBus.ExpressStartPhase;
+        double westStop = cycle - ColiseumHoverBus.ExpressStartPhase;
+        Assert.That(Vector3.Distance(ColiseumHoverBus.ExpressPoint(0), west) / Vector3.Distance(east, west),
+            Is.InRange(.4f, .46f));
+        foreach (bool upper in new[] { true, false })
         {
-            double t = (i == 0 ? westStop : eastStop) + 0.15d;
-            Vector3 target = i == 0 ? west : east;
-            Assert.That(Vector3.Distance(target, ColiseumHoverBus.ExpressPoint(t)), Is.LessThan(0.001f));
-            Assert.That(Vector3.Distance(target, ColiseumHoverBus.ExpressPoint(t + ColiseumHoverBus.ExpressDwellSeconds - 0.3d)),
-                Is.LessThan(0.001f));
-            double mid = t - 0.15d + ColiseumHoverBus.ExpressDwellSeconds + ColiseumHoverBus.ExpressTravelSeconds * 0.5d;
-            Assert.That(Vector3.Distance(ColiseumHoverBus.ExpressTrack(0.5f), ColiseumHoverBus.ExpressPoint(mid)), Is.LessThan(0.001f));
-            Assert.That(Vector3.Distance(ColiseumHoverBus.ExpressPoint(mid + 2000d * ColiseumHoverBus.ExpressCycleSeconds),
-                ColiseumHoverBus.ExpressPoint(mid)), Is.LessThan(0.001f));
+            double stop = upper ? eastStop : westStop;
+            Vector3 target = upper ? east : west;
+            Assert.Less(Vector3.Distance(target, ColiseumHoverBus.ExpressPoint(stop)), .001f);
+            Assert.Less(Vector3.Distance(target, ColiseumHoverBus.ExpressPoint(stop + ColiseumHoverBus.ExpressDwellSeconds - .01)), .001f);
         }
+        float sweep = 0;
+        Vector3 previous = east;
+        for (double t = eastStop + .05; t <= westStop; t += .05)
+        {
+            Vector3 point = ColiseumHoverBus.ExpressPoint(t);
+            Assert.Less(Vector3.Distance(previous, point), 4.5f);
+            Assert.Less(Vector3.Distance(point, ColiseumHoverBus.ExpressPoint(t + 2000 * cycle)), .001f);
+            sweep += Vector3.SignedAngle(Vector3.ProjectOnPlane(previous, Vector3.up),
+                Vector3.ProjectOnPlane(point, Vector3.up), Vector3.up);
+            previous = point;
+        }
+        Assert.Greater(sweep, 360f);
     }
 
     [Test]
@@ -274,12 +282,13 @@ public sealed class ColiseumHoverBusTests
         {
             using var geo = new ColiseumGeometry(root.transform, false);
             ColiseumSkybridge.Build(geo);
+            int liftCount = root.GetComponentsInChildren<Rigidbody>().Length;
             ColiseumHoverBus.Build(geo);
             ColiseumHoverBus.Build(geo);
             geo.Bake();
             Physics.SyncTransforms();
             Assert.IsEmpty(root.GetComponentsInChildren<Renderer>(), "Headless transit geometry must have no renderers");
-            Assert.AreEqual(ColiseumHoverBus.CarCount, root.GetComponentsInChildren<Rigidbody>().Length, "Duplicate or missing orbital/express coach");
+            Assert.AreEqual(ColiseumHoverBus.CarCount, root.GetComponentsInChildren<Rigidbody>().Length - liftCount, "Duplicate or missing orbital/express coach");
 
             for (int stop = 0; stop < ColiseumHoverBus.StopCount; stop++)
             {

@@ -143,6 +143,7 @@ internal sealed class AlienRematerialization : MonoBehaviour
             var shader=Resources.Load<Shader>("Boundary/AlienAssembly");
             image=new GameObject("Skin reconstruction").transform;
             image.SetParent(transform,false);
+            var tilt=fighter.Find("Visual/Tilt");
             foreach(var root in new[]{fighter.Find("Visual"),fighter.Find("eye")})
             {
                 if(!root || !root.gameObject.activeInHierarchy) continue;
@@ -155,8 +156,9 @@ internal sealed class AlienRematerialization : MonoBehaviour
                     if(!mesh) continue;
                     var part=new GameObject(src.name);
                     part.transform.SetParent(image,false);
-                    part.transform.localPosition=src.transform.position-fighter.position;
-                    part.transform.rotation=src.transform.rotation;
+                    PlayerMovement.UprightPartPose(fighter,tilt,src.transform,out var position,out var rotation);
+                    part.transform.localPosition=position-fighter.position;
+                    part.transform.rotation=rotation;
                     part.transform.localScale=src.transform.lossyScale;
                     part.AddComponent<MeshFilter>().sharedMesh=mesh;
                     var draw=part.AddComponent<MeshRenderer>();

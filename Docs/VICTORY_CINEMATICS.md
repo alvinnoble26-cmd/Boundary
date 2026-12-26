@@ -1,6 +1,6 @@
 # Victory cinematics
 
-Completed online matches use the winner's already-replicated equipped skin. Star Ball uses the winner ID in the existing result notification. The legacy arena uses the confirmed lobby result and the two registered players. Each client plays the same local edit and retains its own win or loss. CPU Practice, Playground and the tutorial retain their existing presentation.
+Completed online matches use the winners' already-replicated equipped skins. In 2v2, the result notification identifies the winning side. Each client shows both winning players side by side, ordered by seat, with a Cyan or Orange divider. Each performance has its own camera and sound. Both start together, and the shorter performance holds its last pose until the shared fade. If one winner has already left, the remaining winner fills the screen. Each viewer retains their own win or loss. Duels and practice keep their single-winner presentation.
 
 | Registered skin | Asset used | Main cue | Results transition |
 | --- | --- | --- | --- |

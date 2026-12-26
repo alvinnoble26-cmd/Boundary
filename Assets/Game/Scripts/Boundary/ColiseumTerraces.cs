@@ -42,8 +42,7 @@ public static class ColiseumTerraces
         {
             float a = i * SegmentAngle;
             float b = (i + 1) * SegmentAngle;
-            // The southern promenade looks down through the city into the disk. Its
-            // load-bearing glass carries the same continuous route as the stone deck.
+            // Keep the outer court on the same chords as the lower overlooks.
             bool overlook = inner == 182f ? a >= 168.75f && a < 208.125f : a >= 157.5f && a < 230.625f;
             if (overlook)
             {
@@ -139,19 +138,23 @@ public static class ColiseumTerraces
     private static void BuildOverlookBay(ColiseumGeometry geo, int index, float a, float b,
         float inner, float outer, float y, float stepWidth, float stepDrop)
     {
-        bool viewingBay = a >= 174.375f && a < 208.125f;
-        Floor(geo, a, b, inner, outer, y, ColiseumFinish.Glass, true);
-        Wall(geo, a, b, inner, y - 0.16f, y, true,
-            viewingBay ? ColiseumFinish.Glass : ColiseumFinish.Metal, true);
-        Wall(geo, a, b, outer, y - 0.16f, y, false, ColiseumFinish.Metal, true);
+        // The south court uses the regular patterned alloy. Emit one registered
+        // walking surface so a fracture opens a hole through the full deck.
+        bool court = inner == 182f;
+        var deck = court ? ColiseumFinish.Slate : ColiseumFinish.Glass;
+        var edge = court ? ColiseumFinish.Obsidian :
+            a >= 174.375f && a < 208.125f ? ColiseumFinish.Glass : ColiseumFinish.Metal;
+        float thickness = court ? 1.15f : .16f;
+        Floor(geo, a, b, inner, outer, y, deck, true);
+        Wall(geo, a, b, inner, y - thickness, y, true, edge, true);
+        Wall(geo, a, b, outer, y - thickness, y, false, court ? edge : ColiseumFinish.Metal, true);
 
         int cell = index % (Segments / SpokeCount);
         if (cell > 0 && cell < Segments / SpokeCount - 1)
         {
             float shelf = y - stepDrop;
-            Floor(geo, a, b, inner - stepWidth, inner + 0.24f, shelf, ColiseumFinish.Glass, true);
-            Wall(geo, a, b, inner - stepWidth, shelf - 0.16f, shelf, true,
-                viewingBay ? ColiseumFinish.Glass : ColiseumFinish.Metal, true);
+            Floor(geo, a, b, inner - stepWidth, inner + 0.24f, shelf, court ? ColiseumFinish.Metal : deck, true);
+            Wall(geo, a, b, inner - stepWidth, shelf - (court ? .45f : .16f), shelf, true, edge, true);
             if (cell == 1 || cell == Segments / SpokeCount - 2)
                 StepEnd(geo, cell == 1 ? a : b, inner - stepWidth, inner, shelf, cell != 1);
         }

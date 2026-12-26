@@ -164,6 +164,16 @@ public sealed class SliceSwipeArc : MonoBehaviour
         Apply(0f);
     }
 
+    internal void ApplyInk()
+    {
+        material.shader = Resources.Load<Shader>(SkinCombatEffects.ShaderPath);
+        material.SetFloat("_Style",5);
+        bodyColor = Color.white;
+        edgeColor = new Color(2f,.08f,.04f,1);
+        flash.color = edgeColor;
+        Apply(0);
+    }
+
     private void LateUpdate()
     {
         if (HitStopDriver.IsFrozen)

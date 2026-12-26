@@ -12,7 +12,22 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
     private const float HealthTickSeconds = 0.1f;
     private const float ContactGraceSeconds = 0.05f;
     private const float OutOfBoundsRadiusMultiplier = 1.2f;
-    private static readonly List<BoundaryPlayerState> ActivePlayers = new List<BoundaryPlayerState>(2);
+    private static readonly List<BoundaryPlayerState> ActivePlayers = new List<BoundaryPlayerState>(4);
+    internal static IReadOnlyList<BoundaryPlayerState> Fighters => ActivePlayers;
+    private readonly SyncVar<int> seat = new(0, ownerAuth: false);
+    internal int Seat => seat.value;
+    internal void AssignSeat(int index)
+    {
+        if (isServer && index >= 0 && index < ColiseumAdmission.MatchSeats)
+            seat.value = (index % 2 == 0 ? 1 : -1) * (1 + index / 2);
+    }
+
+    internal bool IsAlly(BoundaryPlayerState other) =>
+        other && other != this && Seat * other.Seat > 0;
+
+    internal bool IsOpponent(BoundaryPlayerState other) =>
+        other && other != this && other.gameObject.scene == gameObject.scene &&
+        other.transform.root != transform.root && (Seat == 0 ? other.Seat == 0 : Seat * other.Seat < 0);
 
     [Header("Event horizon")]
     [SerializeField, Min(2f)] private float horizonDistanceBelowCore = 5.5f;
@@ -108,19 +123,18 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
 
     public static bool TryGetOpponent(BoundaryPlayerState player, out BoundaryPlayerState opponent)
     {
-        for (int index = 0; index < ActivePlayers.Count; index++)
-        {
-            BoundaryPlayerState candidate = ActivePlayers[index];
-            if (candidate != null && candidate != player &&
-                candidate.transform.root != player.transform.root)
-            {
-                opponent = candidate;
-                return true;
-            }
-        }
-
         opponent = null;
-        return false;
+        if (!player) return false;
+        float nearest = float.PositiveInfinity;
+        foreach (var candidate in ActivePlayers)
+        {
+            if (!player.IsOpponent(candidate)) continue;
+            float distance = (candidate.transform.position - player.transform.position).sqrMagnitude;
+            if (distance >= nearest) continue;
+            nearest = distance;
+            opponent = candidate;
+        }
+        return opponent != null;
     }
 
     public static bool HasVoidHealthAdvantage(float casterHealth, float opponentHealth)
@@ -128,8 +142,10 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
         return opponentHealth < casterHealth;
     }
 
+    internal Collider RiderCollider { get; private set; }
     private void Awake()
     {
+        RiderCollider = GetComponent<Collider>();
         movement = GetComponent<PlayerMovement>();
     }
 
@@ -357,7 +373,7 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
     public void ServerRegisterBlackHoleContact(int sourceInstanceId, float damageMultiplier = 1f,
         BoundaryPlayerState caster = null)
     {
-        if (!isServer || sourceInstanceId == 0 || health.value <= 0f)
+        if (!isServer || sourceInstanceId == 0 || health.value <= 0f || IsAlly(caster))
             return;
 
         serverBlackHoleContacts[sourceInstanceId] = new BlackHoleContact
@@ -400,7 +416,7 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
     {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         var match = BoundaryMatchController.Instance;
-        if (!isServer || !BoundarySkyline.Enabled || match == null || match.Phase == BoundaryPhase.Waiting ||
+        if (!isServer || IsAlly(attacker) || !BoundarySkyline.Enabled || match == null || match.Phase == BoundaryPhase.Waiting ||
             health.value <= 0f || IsServerInvulnerable || !(damage > 0f) || float.IsInfinity(damage))
             return false;
         float previous = health.value;
@@ -712,6 +728,7 @@ internal sealed class BoundaryWorldHealthBar : MonoBehaviour
     private BoundaryPlayerState playerState;
     private Canvas canvas;
     private Image fill;
+    private Text username;
 
     public void Initialize(BoundaryPlayerState state)
     {
@@ -736,15 +753,19 @@ internal sealed class BoundaryWorldHealthBar : MonoBehaviour
         if (canvas == null || playerState == null)
             return;
 
-        // Host-created CPU objects briefly inherit local ownership before it is removed.
-        // CPU identity wins over that transient state; normal multiplayer still hides only
-        // the local player's own world bar and shows the replicated remote player's bar.
-        bool visible = (playerState.IsCpu || !playerState.isOwner) &&
-            playerState.CurrentHealth > 0f;
+        // The owner already has a HUD. Their overhead canvas intersects the
+        // first-person view when aiming up, sometimes filling it with a flipped name.
+        bool visible = playerState.CurrentHealth > 0f &&
+            (playerState.IsCpu || !playerState.isOwner || (!ColiseumMap.Selected && GameManager.I &&
+             !GameManager.I.IsPlayground && !GameManager.I.IsStarTutorial));
         canvas.enabled = visible;
         if (!visible)
             return;
 
+        string name = FirebaseManager.FighterName(playerState);
+        if (username.text != name) username.text = name;
+        if (playerState.Seat != 0)
+            fill.color = playerState.Seat > 0 ? new Color(.14f,.9f,1f) : new Color(1f,.47f,.1f);
         SetFillWidth(fill.rectTransform, playerState.Health01);
         Camera targetCamera = Camera.main;
         if (targetCamera != null)
@@ -764,8 +785,30 @@ internal sealed class BoundaryWorldHealthBar : MonoBehaviour
         canvas = root.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.sortingOrder = 40;
+        canvas.enabled = !ColiseumMap.Selected || !playerState || playerState.IsCpu || !playerState.isOwner;
         RectTransform rootRect = (RectTransform)root.transform;
         rootRect.sizeDelta = new Vector2(120f, 14f);
+
+        // Keep the entire bar available for damage and stock dividers.
+        var label = new GameObject("Username", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+        label.layer = root.layer;
+        label.transform.SetParent(root.transform, false);
+        username = label.GetComponent<Text>();
+        username.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        username.fontStyle = FontStyle.Bold;
+        username.alignment = TextAnchor.MiddleCenter;
+        username.supportRichText = false;
+        username.raycastTarget = false;
+        username.fontSize = 52;
+        username.resizeTextForBestFit = true;
+        username.resizeTextMinSize = 24;
+        username.resizeTextMaxSize = 52;
+        username.rectTransform.sizeDelta = new Vector2(440f, 68f);
+        username.rectTransform.localScale = Vector3.one * 0.5f;
+        username.rectTransform.anchoredPosition = new Vector2(0f, 25f);
+        var outline = label.AddComponent<Outline>();
+        outline.effectColor = new Color(0.02f, 0.02f, 0.08f, 0.94f);
+        outline.effectDistance = new Vector2(2.5f, -2.5f);
 
         Image background = CreateImage(root.transform, "Background", new Color(0.25f, 0.25f, 0.25f, 0.95f));
         Stretch(background.rectTransform);

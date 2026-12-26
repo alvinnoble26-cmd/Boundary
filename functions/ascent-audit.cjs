@@ -1,0 +1,83 @@
+"use strict";
+// Offline only. One sanitized {snapshot,ledger} object per line, from a consistent export.
+// Include document IDs as eventId. Omit UID, account token and allocation secrets.
+const {shop,skins,road}=require("./ascent.json");
+const priced=[...shop,...skins.filter(x=>x.amount>0)];
+// Earlier builds could sell or award these four characters. Only the offline
+// auditor accepts the former prices. Current checkout always uses ascent.json.
+const formerPrices={sun_ducker:[2500,5000],stripes:[2500,5000],burponaut:[5000,10000],flipshred:[7500,15000]};
+const assert=require("node:assert/strict");
+const day=ms=>Math.floor(ms/86400000);
+function audit({snapshot,ledger}) {
+  const ids=new Set(),days=new Set(),items=new Set();
+  let earned=0,paid=0,trophies=0,boxes=0,credits=0,choices=0,wins=0,rounds=0,limit=0;
+  let income=0,icon=null,rare=null,epic=null,firstBuy=null,thousand=null;
+  for(const e of [...ledger].sort((a,b)=>(a.ended??a.time)-(b.ended??b.time))) {
+    assert.ok(e.eventId && !ids.has(e.eventId) && e.version===1,"duplicate or invalid receipt");
+    ids.add(e.eventId);
+    if(e.source==="duel") {
+      assert.equal(e.slot,e.eventId);
+      if(e.reason) {
+        assert.equal(e.shards,0);
+        assert.equal(e.trophies,0);
+        if(e.reason==="Pair limit reached") limit++;
+        continue;
+      }
+      if (typeof e.won==="boolean") {
+        assert.equal(e.trophies,Math.max(0,Math.min(e.won?10:3,road.at(-1).at-trophies)));
+        assert.deepEqual(e.capsules.map(c=>c.shards),e.drops);
+        for(const [i,c] of e.capsules.entries()) {
+          assert.equal(c.id,e.slot+"-"+i);
+          assert.equal(c.shards,[10,20,50,125,500][c.tier]);
+          if(c.skin) assert.ok(Object.hasOwn(formerPrices,c.skin) && e.grants.includes(c.skin));
+        }
+      } else assert.ok([3,10].includes(e.trophies));
+      assert.equal(e.shards,e.match+e.daily+e.milestones+e.drops.reduce((s,x)=>s+x,0));
+      rounds++;
+      if(e.won ?? e.trophies===10) wins++;
+      days.add(day(e.ended));
+      earned+=e.shards;
+      income+=e.shards;
+      trophies+=e.trophies;
+      const crossed = Math.floor((boxes+e.drops.length)/10)-Math.floor(boxes/10);
+      const granted = e.choiceCredits ?? crossed;
+      assert.ok(Number.isInteger(granted) && granted>=0 && granted<=crossed);
+      credits+=granted;
+      boxes+=e.drops.length;
+      if(income>=100) icon??=rounds;
+      if(income>=2500) rare??=days.size;
+      if(income>=5000) epic??=days.size;
+      if(trophies>=1000) thousand??=days.size;
+    } else if(e.source==="buy" || e.source==="choose") {
+      assert.ok(!items.has(e.id));
+      items.add(e.id);
+      if(e.source==="choose") choices++;
+      else {
+        const cost=-e.earned-e.paid;
+        assert.ok(priced.find(x=>x.id===e.id)?.amount===cost ||
+          (Object.hasOwn(formerPrices,e.id) && formerPrices[e.id].includes(cost)));
+        if(e.paid===0) firstBuy??=days.size;
+      }
+      earned+=e.earned;
+      paid+=e.paid;
+    } else {
+      assert.ok(e.eventId.startsWith(e.reversed?"refund-":"apple-"));
+      assert.ok(Number.isSafeInteger(e.paid));
+      paid+=e.paid;
+    }
+  }
+  assert.deepEqual([earned,paid,trophies,boxes,credits-choices],
+    [snapshot.earned,snapshot.paid,snapshot.trophies+(snapshot.trophyOverflow||0),snapshot.boxes,snapshot.choices],"wallet mismatch");
+  assert.ok(earned>=0 && paid>=0 && (rounds<3 || (icon && icon<=3)));
+  const left=priced.filter(x=>!snapshot.owned.includes(x.id));
+  const first=days.values().next().value;
+  return {rounds,wins,activeDays:days.size,icon,rare,epic,firstBuy,thousand,limit,
+    firstDay:first,returnedD1:days.has(first+1),returnedD7:days.has(first+7),
+    balance:earned+paid,shopOwned:priced.length-left.length,
+    covered:earned+paid>=left.reduce((s,x)=>s+x.amount,0)};
+}
+module.exports=audit;
+if(require.main===module) {
+  const lines=require("node:readline").createInterface({input:process.stdin});
+  lines.on("line",line=>{if(line.trim()) console.log(JSON.stringify(audit(JSON.parse(line))));});
+}

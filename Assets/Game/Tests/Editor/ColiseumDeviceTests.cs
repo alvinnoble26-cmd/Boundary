@@ -6,6 +6,43 @@ using UnityEngine.SceneManagement;
 
 public sealed class ColiseumDeviceTests
 {
+    [Test]
+    public void InfillAddsFortyFiveDistinctBuildingsWithInwardTiltAndMatchingHulls()
+    {
+        var root = new GameObject("Building test");
+        try
+        {
+            using var geometry = new ColiseumGeometry(root.transform, false);
+            typeof(ColiseumUndercity).GetMethod("BuildInfill",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(null, new object[] { geometry });
+            var footprints = new System.Collections.Generic.HashSet<Vector2>();
+            var heights = new System.Collections.Generic.HashSet<int>();
+            var sites = ((float angle, float radius, float y, float tilt)[])typeof(ColiseumUndercity)
+                .GetField("Infill", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+            Assert.AreEqual(45, sites.Length);
+            int tilted = 0;
+            foreach (var shell in root.GetComponentsInChildren<BoxCollider>())
+            {
+                var t = shell.transform;
+                float angle = Vector3.Angle(t.up, Vector3.up);
+                Assert.LessOrEqual(angle, 70.001f);
+                var basePoint = t.localPosition - t.up * shell.size.y * .5f;
+                if (!System.Array.Exists(sites, site => (ColiseumGeometry.Polar(site.angle, site.radius, site.y)
+                    - basePoint).sqrMagnitude < .0001f)) continue;
+                Assert.IsTrue(footprints.Add(new Vector2(shell.size.x, shell.size.z)));
+                if (angle < 1) continue;
+                tilted++;
+                Assert.Less(Vector3.Dot(Vector3.ProjectOnPlane(basePoint, Vector3.up), t.up), 0);
+                heights.Add(Mathf.RoundToInt(basePoint.y));
+            }
+            Assert.AreEqual(45, footprints.Count);
+            Assert.AreEqual(14, tilted);
+            Assert.AreEqual(14, heights.Count);
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
     [TestCase(0.00003f, 0)]
     [TestCase(0.1f, 3)]
     public void DecorativeTriangleDriftCannotAbortArenaStartup(float drift, int remainingIndices)

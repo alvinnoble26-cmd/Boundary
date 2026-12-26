@@ -61,9 +61,27 @@ public partial class PlayerAbilities
         }
     }
 
+    private bool ExplainCastLock(RectTransform control)
+    {
+        if (!isOwner || !ColiseumMap.Selected || !CityCastLocked) return false;
+        var match = BoundaryMatchController.Instance;
+        if (cityState && match && match.CarryingStar(cityState))
+            BoundaryHUD.ActionHint(this, "Throw the star first", control);
+        else if (Time.time < cityStunnedUntil)
+            BoundaryHUD.ActionHint(this, "Stunned", control);
+        else if (match && match.PhaseBreakFrozen)
+            BoundaryHUD.ActionHint(this, "Wait for the next round", control);
+        return true;
+    }
+
     internal void BasePress(AbilityId id)
     {
-        if (!isOwner || CityCastLocked || VoidShotActive) return;
+        if (!isOwner || VoidShotActive || ExplainCastLock(TutorialBaseControl(id)) || CityCastLocked) return;
+        bool releasing = id == AbilityId.Grapple && grappleAbility && grappleAbility.IsActive;
+        // The server still receives each attempt. A displayed cooldown can be
+        // slightly behind when a field accelerates recovery.
+        bool cooling = !releasing && coliseumControls != null && coliseumControls.Cooling(id);
+        if (cooling) BoundaryHUD.ActionHint(this, "Cooling down", TutorialBaseControl(id));
         if (id == AbilityId.Slice) RequestSetSliceHold(true);
         else if (id == AbilityId.Grapple)
         {
@@ -75,6 +93,7 @@ public partial class PlayerAbilities
             }
             if (TryCaptureGrappleRequest(out var eye, out var point, out var target))
                 RequestGrapple(eye, point, target, PermanentSlot);
+            else if (!cooling) BoundaryHUD.ActionHint(this, "Aim at a reachable surface", TutorialBaseControl(id));
         }
         else if (id == AbilityId.Dash)
         {
@@ -275,7 +294,12 @@ public partial class PlayerAbilities
             }
         }
 
-        internal void SetStarDimmed(bool carrying) => SetStarDim(root, carrying);
+        internal void SetStarDimmed(bool carrying)
+        {
+            SetStarDim(root, carrying);
+            for (int i = 0; i < 3; i++)
+                owner.SetCarryInput(root.transform.GetChild(i).gameObject, carrying);
+        }
 
         internal void CancelHeldInput()
         {
@@ -299,8 +323,12 @@ public partial class PlayerAbilities
             for (int i=0;i<readyAt.Length;i++) if (readyAt[i]>Time.time) readyAt[i] -= extra;
         }
 
+        internal bool Cooling(AbilityId id) =>
+            Time.time < readyAt[id == AbilityId.Dash ? 0 : id == AbilityId.Grapple ? 1 : 2];
+
         internal void MarkUsed(AbilityId id, float duration)
         {
+            BoundaryHUD.ActionHint(owner, null);
             int index = id == AbilityId.Dash ? 0 : id == AbilityId.Grapple ? 1 : 2;
             durations[index] = duration;
             readyAt[index] = Time.time + duration;

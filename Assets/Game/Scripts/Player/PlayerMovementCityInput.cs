@@ -73,6 +73,8 @@ public partial class PlayerMovement
              !IsNewCitySequence(sequence, receiveSequence)))) return;
 
         bool freshJump = IsNewCitySequence(jumpId, receivedJumpSequence);
+        if (freshJump || held || stick.sqrMagnitude > .001f)
+            BoundaryMatchController.Instance?.NoteDuelInput(boundaryState);
         if (freshJump) receivedJumpSequence = jumpId;
         receivedJump |= freshJump && (BoundaryMatchController.Instance == null ||
             !BoundaryMatchController.Instance.PhaseBreakFrozen);

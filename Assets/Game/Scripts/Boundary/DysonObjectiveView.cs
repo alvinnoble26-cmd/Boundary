@@ -92,9 +92,9 @@ public sealed class DysonObjectiveView : MonoBehaviour
         hullRim.widthMultiplier=Mathf.Max(.075f,diskPixel*2.8f);
         hullRim.transform.rotation=view.transform.rotation;
     }
-    private BoundaryPlayerState first, second;
-    private PlayerAbilities firstKit,secondKit;
-    private Cam firstCamera,secondCamera;
+    private BoundaryPlayerState localFighter, presentedCarrier;
+    private PlayerAbilities localKit, carrierKit;
+    private Cam localCamera;
     private static readonly Color Gold = new(2.2f, .92f, .13f);
 
     internal void Build(ColiseumGeometry city)
@@ -229,7 +229,7 @@ public sealed class DysonObjectiveView : MonoBehaviour
         }
 
         if (feat == null || featSkinRenderer) return;
-        var local = first && first.isOwner && !first.IsCpu ? first : second;
+        var local = localFighter;
         if (!local || !local.isOwner || local.IsCpu) return;
         var capsule = local.transform.Find("Visual/Tilt/Capsule");
         if (!capsule || !capsule.TryGetComponent(out Renderer body)) return;
@@ -243,15 +243,18 @@ public sealed class DysonObjectiveView : MonoBehaviour
     private void LateUpdate()
     {
         var match = BoundaryMatchController.Instance;
-        if (!match || !disk) return;
+        if (!match || !disk)
+        {
+            ClearCarrier();
+            return;
+        }
         var state = match.Stars;
         bool fresh = disk.gameObject.activeSelf != state.active;
         if (fresh) disk.gameObject.SetActive(state.active);
         bubble.Contain(state.ball,state.active && state.bubble && !state.energized);
         if (!state.active)
         {
-            firstKit?.PresentBow(false, first && !first.IsCpu ? firstCamera : null, false, 0);
-            secondKit?.PresentBow(false, second && !second.IsCpu ? secondCamera : null, false, 0);
+            ClearCarrier();
             previousCarrier = 0;
             star.gameObject.SetActive(false);
             ResetAbsorption();
@@ -279,24 +282,31 @@ public sealed class DysonObjectiveView : MonoBehaviour
         Vector3 lastPosition = star.position;
         star.position = fresh || (star.position - state.ball).sqrMagnitude > 144 ? state.ball :
             Vector3.Lerp(star.position, state.ball, smooth);
-        if (!first || !second || !first.isSpawned || !second.isSpawned)
+        if (!localFighter || !localFighter.isSpawned || !localFighter.isOwner)
         {
-            if (BoundaryPlayerState.TryGetMatchPair(gameObject.scene,out first,out second))
-            {
-                firstKit=first.GetComponent<PlayerAbilities>(); secondKit=second.GetComponent<PlayerAbilities>();
-                firstCamera=first.GetComponentInChildren<Cam>(true); secondCamera=second.GetComponentInChildren<Cam>(true);
-            }
+            localFighter = BoundaryPlayerState.LocalHuman(gameObject.scene);
+            localKit = localFighter ? localFighter.GetComponent<PlayerAbilities>() : null;
+            localCamera = localFighter ? localFighter.GetComponentInChildren<Cam>(true) : null;
         }
         UpdateFeatCosmetics();
-        bool firstHeld=match.CarryingStar(first),secondHeld=match.CarryingStar(second);
-        bool localFirst = first && first.isOwner && !first.IsCpu;
-        bool localSecond = second && second.isOwner && !second.IsCpu;
+        if (!presentedCarrier || !presentedCarrier.isSpawned || !match.CarryingStar(presentedCarrier))
+        {
+            ClearCarrier();
+            var roster = BoundaryPlayerState.Fighters;
+            for (int i = 0; state.carrier != 0 && i < roster.Count; i++)
+            {
+                var candidate = roster[i];
+                if (!candidate || !candidate.isSpawned || candidate.gameObject.scene != gameObject.scene ||
+                    !match.CarryingStar(candidate)) continue;
+                presentedCarrier = candidate;
+                carrierKit = candidate.GetComponent<PlayerAbilities>();
+                break;
+            }
+        }
         bool charging = state.chargeStarted > 0;
         float progress = charging ? Mathf.Clamp01((float)(match.NetworkTime-state.chargeStarted)/StarMatchState.ChargeSeconds) : 0;
-        var firstBow = firstKit ? firstKit.PresentBow(firstHeld, localFirst ? firstCamera : null, charging, progress) : null;
-        var secondBow = secondKit ? secondKit.PresentBow(secondHeld, localSecond ? secondCamera : null, charging, progress) : null;
-        var heldBow = firstHeld ? firstBow : secondHeld ? secondBow : null;
-        bool heldLocally = (firstHeld && localFirst) || (secondHeld && localSecond);
+        bool heldLocally = presentedCarrier && presentedCarrier == localFighter;
+        var heldBow = carrierKit ? carrierKit.PresentBow(true, heldLocally ? localCamera : null, charging, progress) : null;
         star.localScale = Vector3.one * (heldBow ? (heldLocally ? .092f : .16f) : 2*StarMatchState.BallRadius);
         if (heldBow && heldBow.PreviewingShot)
         {
@@ -417,8 +427,7 @@ public sealed class DysonObjectiveView : MonoBehaviour
         lotus?.Render(Time.deltaTime, match.NetworkTime, state.energized && age < StarMatchState.CoreAbsorbed,
             age, appliedFeat?.dysonRim);
         bool grappleHighlight = state.carrier == 0 && !state.energized &&
-            ((first && first.isOwner && !first.IsCpu && firstKit && firstKit.HighlightGrappleStar) ||
-             (second && second.isOwner && !second.IsCpu && secondKit && secondKit.HighlightGrappleStar));
+            localKit && localKit.HighlightGrappleStar;
         UpdateRims(heldLocally, grappleHighlight);
         bool flaring = state.energized && age < StarMatchState.CoreAbsorbed;
         hullRim.forceRenderingOff = lotus != null && !flaring;
@@ -443,8 +452,16 @@ public sealed class DysonObjectiveView : MonoBehaviour
             foreach (var panel in hullPanels) panel.SetPropertyBlock(null);
     }
 
+    private void ClearCarrier()
+    {
+        if (carrierKit) carrierKit.PresentBow(false, presentedCarrier == localFighter ? localCamera : null, false, 0);
+        presentedCarrier = null;
+        carrierKit = null;
+    }
+
     private void OnDisable()
     {
+        ClearCarrier();
         if (disk) ResetAbsorption();
         if (absorptionAudio) absorptionAudio.Stop();
     }

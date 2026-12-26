@@ -31,7 +31,12 @@ public sealed class PlayerPresentationBalanceTests
     public void RequestedMovementAndKnifeSpeedMultipliersAreApplied()
     {
         Assert.AreEqual(570f, BullseyeAbility.ProjectileSpeed, 0.001f);
-        Assert.AreEqual(25f, PlayerMovement.DefaultMaxSpeed, 0.001f);
+        Assert.AreEqual(25f * .9f, PlayerMovement.DefaultMaxSpeed, 0.001f);
+        var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Items/Models & Prefabs/Player.prefab");
+        var movement = prefab.GetComponent<PlayerMovement>();
+        Assert.AreEqual(PlayerMovement.DefaultMaxSpeed, movement.maxSpeed);
+        Assert.AreEqual(25.5f * .9f, movement.jumpForce, .001f);
+        Assert.AreEqual(50f * .9f, movement.wallJumpUp + movement.wallJumpSide, .001f);
     }
 
     [Test]

@@ -6,7 +6,7 @@ public partial class PlayerMovement : NetworkBehaviour
 {
     public const float CharacterScale = 1.3f;
     public const float StandingCenterHeight = 1.15f * CharacterScale;
-    public const float DefaultMaxSpeed = 25f;
+    public const float DefaultMaxSpeed = 22.5f;
     private const float SpiderRecoilMomentumCarrySeconds = 1.25f;
 
     [Header("Slope Movement")]
@@ -19,7 +19,7 @@ public partial class PlayerMovement : NetworkBehaviour
     public float airborneAcceleration = 90f;
     public float maxSpeed = DefaultMaxSpeed;
     public float deceleration = 20f;
-    public float jumpForce = 25.5f;
+    public float jumpForce = 22.95f;
     internal const float GravityY = -35f;
     // Retained for prefab serialization compatibility.
     public float fallGravityMultiplier = 1f;
@@ -41,8 +41,8 @@ public partial class PlayerMovement : NetworkBehaviour
     public float wallSphereRadius = 0.35f;
 
     [Header("Wall Settings")]
-    public float wallJumpUp = 25f;
-    public float wallJumpSide = 25f;
+    public float wallJumpUp = 22.5f;
+    public float wallJumpSide = 22.5f;
     public float wallStickTime = 0.25f;
     public float wallSlideSpeed = 3.5f;
     public float wallAttachForce = 15f;
@@ -157,6 +157,7 @@ public partial class PlayerMovement : NetworkBehaviour
 
     private Vector3 wallNormal;
     private float wallStickCounter;
+    private float uprightUntil;
 
     private Collider myCol;
     private Vector2 smoothedMoveInput;
@@ -168,7 +169,7 @@ public partial class PlayerMovement : NetworkBehaviour
     {
         get
         {
-            if (!IsWallRunning)
+            if (!IsWallRunning || Time.time < uprightUntil)
                 return 0f;
 
             Transform basis = orientation ? orientation : transform;
@@ -228,6 +229,7 @@ private void ConfigurePhysicsAuthority()
     if (HasSimulationAuthority)
     {
         rb.isKinematic = false;
+        if (ColiseumMap.Selected) ResetArrivalPose();
         rb.interpolation = RigidbodyInterpolation.Interpolate;
         rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
     }
@@ -846,6 +848,33 @@ void HandleJump()
             maximumBoundaryVerticalSpeed, slideJumpVerticalSpeedAllowance);
         if (velocity.y > verticalSpeedCap)
             rb.linearVelocity = new Vector3(velocity.x, verticalSpeedCap, velocity.z);
+    }
+
+    internal void ResetArrivalPose()
+    {
+        wallStickCounter = 0f;
+        wallNormal = Vector3.zero;
+        uprightUntil = Time.time + .35f;
+        if (!rb.isKinematic) rb.angularVelocity = Vector3.zero;
+        rb.rotation = transform.rotation = Quaternion.Euler(0f, FacingYaw, 0f);
+    }
+
+    // Capture a neutral pose without changing the live fighter. A remote snapshot
+    // can still contain wall roll and the additive hit reaction on Visual/Tilt.
+    internal static void UprightPartPose(Transform fighter, Transform tilt, Transform part,
+        out Vector3 position, out Quaternion rotation)
+    {
+        position = part.position;
+        rotation = part.rotation;
+        if (tilt && part.IsChildOf(tilt))
+        {
+            Quaternion undoFlinch = tilt.parent.rotation * Quaternion.Inverse(tilt.rotation);
+            position = tilt.position + undoFlinch * (position - tilt.position);
+            rotation = undoFlinch * rotation;
+        }
+        Quaternion level = Quaternion.Euler(0, fighter.eulerAngles.y, 0) * Quaternion.Inverse(fighter.rotation);
+        position = fighter.position + level * (position - fighter.position);
+        rotation = level * rotation;
     }
 
     void ApplyMasterRotation()

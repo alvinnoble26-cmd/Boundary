@@ -113,8 +113,121 @@ catch (System.InvalidOperationException)
             codeInput.onValueChanged.RemoveListener(OnCodeTyped);
     }
 
+    private bool startRequested, canStart;
+    private string roomAttempt;
+    internal void StartFullRoom()
+    {
+        if (!canStart || roomAttempt == null) return;
+        canStart = false;
+        startRequested = true;
+    }
+
+    private async Task RunRoom(bool hosting, string code)
+    {
+        string id = Guid.NewGuid().ToString("N");
+        roomAttempt = id;
+        canStart = startRequested = false;
+        HideError();
+        var view = hostCodeText.GetComponentInParent<LobbyPresentation>(true);
+        int size = ColiseumMatchSearch.SelectedSize;
+        string gameMode = ColiseumMatchSearch.RiftSelected ? "rift" : "dyson";
+        if (hosting)
+        {
+            hostCodeText.text = "····";
+            view.ShowRoom("Creating room…", false, 0);
+        }
+        else
+        {
+            codeInput.interactable = false;
+            ShowError("Joining room…");
+        }
+        string token = null;
+        bool connecting = false;
+        bool Visible() => this && roomAttempt == id &&
+            (hosting ? hostCodeText.gameObject.activeInHierarchy : codeInput.gameObject.activeInHierarchy);
+        void Status(string message, bool ready = false, float progress = 0)
+        {
+            if (hosting) view.ShowRoom(message, ready, progress);
+            else ShowError(message);
+        }
+        try
+        {
+            token = await ColiseumMatchSearch.SignIn();
+            string action = hosting ? "host" : "enter";
+            int retries = 0;
+            while (Visible())
+            {
+                if (hosting && startRequested)
+                {
+                    action = "start";
+                    startRequested = false;
+                    Status("Checking players…");
+                }
+                ColiseumMatchSearch.Reply reply;
+                try { reply = await ColiseumMatchSearch.Send(token, id, action, size, code, gameMode); }
+                catch (System.IO.IOException) when (++retries < 4)
+                {
+                    await Task.Delay(500);
+                    continue;
+                }
+                if (reply.status == "collision" && action == "host" && ++retries < 12) continue;
+                retries = 0;
+                if (!string.IsNullOrEmpty(reply.code)) code = reply.code;
+                if (!string.IsNullOrEmpty(reply.mode)) gameMode = reply.mode;
+                if (!Visible()) return;
+                if (reply.status == "paired")
+                {
+                    connecting = true;
+                    Status("Connecting…", false, 1);
+                    AscentClient.Slot = reply.ascentSlot;
+                    GameManager.I.JoinAllocation(reply.size, reply.seat, reply.host, reply.port, false, gameMode == "rift", hosting);
+                    return;
+                }
+                if (reply.status != "waiting" && reply.status != "starting" &&
+                    !(reply.status == "busy" && action == "start"))
+                {
+                    Status(reply.status == "full" ? "Room full" : "Room unavailable · Check the code");
+                    return;
+                }
+                size = reply.size;
+                if (hosting) hostCodeText.text = code;
+                bool launching = reply.status == "starting";
+                canStart = hosting && !launching && reply.count == size;
+                string mode = (gameMode == "rift" ? "Rift Rings " : "Dyson ") + (size == 4 ? "2v2" : "1v1");
+                string detail = launching ? "Starting server…" : !hosting ? "Waiting for host" :
+                    reply.status == "busy" ? "Servers busy · Retry" : canStart ? "Ready" : "Waiting";
+                if (reply.count == 2 && reply.size == 2 && reply.pairLeft >= 0) detail += $"   ·   {reply.pairLeft} rewarded duels left today";
+                Status($"{mode}   ·   {reply.count}/{size} players   ·   {detail}", canStart, (float)reply.count / size);
+                action = "room";
+                for (int i = 0; i < 12 && Visible() && !startRequested; i++) await Task.Delay(100);
+            }
+        }
+        catch (Exception e)
+        {
+            if (Visible()) Status(e is NotSupportedException ? "Update required" : "Room unavailable · Retry");
+        }
+        finally
+        {
+            if (this && roomAttempt == id)
+            {
+                if (!hosting && !Visible()) HideError();
+                roomAttempt = null;
+                canStart = false;
+                if (!hosting && codeInput)
+                {
+                    codeInput.interactable = true;
+                    if (!connecting) codeInput.SetTextWithoutNotify("");
+                }
+            }
+            if (!connecting && !string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(code))
+                try { await ColiseumMatchSearch.Send(token, id, "leave", size, code, gameMode); }
+                catch (Exception) { /* A lost leave is covered by the membership lease. */ }
+        }
+    }
+
     public async void CreateLobby()
     {
+        if (ColiseumMap.Selected) { await RunRoom(true, ""); return; }
         if (createInProgress)
             return;
 
@@ -258,6 +371,11 @@ catch (System.InvalidOperationException)
         if (joinInProgress)
             return;
 
+        if (ColiseumMap.Selected)
+        {
+            if (roomAttempt == null) _ = RunRoom(false, value);
+            return;
+        }
         TryJoinLobby(value);
     }
 
@@ -594,9 +712,12 @@ catch (System.InvalidOperationException)
         errorText.text = message;
         errorText.fontSize = 32f;
         errorText.enableVertexGradient = false;
-        errorText.outlineColor = Color.black;
-        errorText.outlineWidth = 0.08f;
         errorText.gameObject.SetActive(true);
+        if (!ColiseumMap.Selected)
+        {
+            errorText.outlineColor = Color.black;
+            errorText.outlineWidth = 0.08f;
+        }
     }
 
     public void ReportConnectionFailure(string message)

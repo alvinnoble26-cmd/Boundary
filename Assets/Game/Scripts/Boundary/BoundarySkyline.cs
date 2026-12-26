@@ -212,6 +212,12 @@ public sealed class BoundarySkyline : MonoBehaviour
                         // The local spawner may pick either human marker. In Practice
                         // both put the human west, opposite the CPU or stationary dummy.
                         bool localCity = active.concentric && GameManager.I != null && GameManager.I.IsPracticeMode;
+                        if (localCity && human && GameManager.I.TeamPractice)
+                        {
+                            var seat = ColiseumAdmission.SpawnForSeat(0);
+                            marker.SetPositionAndRotation(seat.position,seat.rotation);
+                            continue;
+                        }
                         bool west = localCity ? human : marker.name == "Spawn Point 1";
                         marker.position = active.concentric ? ColiseumMap.Spawn(west) : DuelSpawn(west);
                         Vector3 facing = active.concentric

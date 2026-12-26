@@ -66,8 +66,8 @@ public static class ColiseumCpuRoute
             Extend(threshold, ColiseumHoverBus.DockPoint(i));
         }
 
-        int innerGate = AddLift(true, rings, 0);
-        int outerGate = AddLift(false, rings, 2);
+        int innerGate = AddInnerLift(rings);
+        int outerGate = Add(ColiseumSkybridge.OuterGate);
 
 
         Vector3 station = ColiseumLandmarks.Station;
@@ -160,13 +160,13 @@ public static class ColiseumCpuRoute
         return rings[tier, Mathf.RoundToInt(angle * RingPoints / 360f) % RingPoints];
     }
 
-    private static int AddLift(bool inner, int[,] rings, int tier)
+    private static int AddInnerLift(int[,] rings)
     {
-        int gate = Add(inner ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate);
-        int top = Extend(gate, ColiseumSkybridge.LiftStop(inner, true));
-        int bottom = Extend(top, ColiseumSkybridge.LiftStop(inner, false));
-        int lobby = Extend(bottom, ColiseumSkybridge.Lobby(inner));
-        Link(lobby, NearestRing(rings, tier, Points[lobby]));
+        int gate = Add(ColiseumSkybridge.InnerGate);
+        int top = Extend(gate, ColiseumSkybridge.LiftStop(true, true));
+        int bottom = Extend(top, ColiseumSkybridge.LiftStop(true, false));
+        int lobby = Extend(bottom, ColiseumSkybridge.Lobby(true));
+        Link(lobby, NearestRing(rings, 0, Points[lobby]));
         return gate;
     }
 
@@ -204,8 +204,56 @@ public static class ColiseumCpuRoute
         return new Anchor(nearest, progress);
     }
 
+    private static bool StationGoal(Vector3 goal) =>
+        Mathf.Abs(goal.y - ColiseumLandmarks.StationFloor) < 5f &&
+        (goal - ColiseumLandmarks.Station).sqrMagnitude < 34f * 34f;
+
+    internal static bool TurningOntoEastRamp(Vector3 foot, Vector3 goal)
+    {
+        var ramp = ColiseumLandmarks.AdditionalApproaches[0];
+        return StationGoal(goal) && (foot - ramp[ramp.Length - 1]).sqrMagnitude < 49f;
+    }
+
     public static Vector3 NextDeckPoint(Vector3 foot, Vector3 goal)
     {
+        // The west connector meets the span at a right angle. Once on its
+        // deck, commit uphill instead of alternately aiming back at the seam.
+        var inner = ColiseumSkybridge.DeckEnd(true);
+        if (goal.x < inner.x && goal.y > inner.y)
+        {
+            var outer = ColiseumSkybridge.DeckEnd(false);
+            var turn = Vector3.Lerp(inner, outer, .31f);
+            if ((foot - turn).sqrMagnitude < 16f && Mathf.Abs(foot.y - turn.y) < .6f)
+            {
+                var uphill = (inner - outer).normalized;
+                return turn + uphill * (Vector3.Dot(foot - turn, uphill) + 4f);
+            }
+        }
+        // A ramp apron can overlap the nearest ring chord. Commit to the
+        // uphill leg while crossing that seam instead of turning down the ring.
+        if (StationGoal(goal))
+        {
+            foreach (var approach in ColiseumLandmarks.AdditionalApproaches)
+            {
+                Vector3 toe = approach[approach.Length - 1];
+                if (Mathf.Abs(foot.y - toe.y) > .75f || (foot - toe).sqrMagnitude > 7f * 7f) continue;
+                Vector3 uphill = approach[approach.Length - 2] - toe;
+                Vector3 forward = Vector3.ProjectOnPlane(uphill, Vector3.up).normalized;
+                Vector3 side = Vector3.Cross(Vector3.up, forward);
+                float along = Vector3.Dot(foot - toe, forward);
+                float across = Vector3.Dot(foot - toe, side);
+                // The 2.95-wide half ramp has a solid side hull. At the east
+                // landing the ring chord meets that hull, not the ramp mouth.
+                // Step around the corner, center up, then take the incline.
+                if (Mathf.Abs(across) > 2.5f && along > .25f)
+                    return toe + side * (Mathf.Sign(across) * 4f) - forward * 2.5f;
+                // Keep the new aim behind the lip until centered. Otherwise
+                // braking at the corner can alternate between two waypoints.
+                if (Mathf.Abs(across) > 1.4f && along <= .25f) return toe - forward * 2.5f;
+                if (along < -.6f) return toe + uphill.normalized * 1.5f;
+                if (along < 2f) return toe + uphill.normalized * 4f;
+            }
+        }
         Anchor source = Nearest(foot), target = Nearest(goal);
         Edge e = Edges[source.edge], g = Edges[target.edge];
         Vector3 here = e.At(source.progress);
@@ -239,10 +287,9 @@ public static class ColiseumCpuRoute
         if (car == ColiseumHoverBus.ExpressCar)
         {
             double leg = ColiseumHoverBus.ExpressTravelSeconds + ColiseumHoverBus.ExpressDwellSeconds;
-            double cycle = (System.Math.Max(0, seconds) + ColiseumHoverBus.ExpressStartPhase) % (2 * leg);
-            bool travelsDown = cycle >= leg;
-            bool underway = cycle % leg >= ColiseumHoverBus.ExpressDwellSeconds;
-            return ColiseumHoverBus.ExpressDock(travelsDown != underway);
+            double cycle = (System.Math.Max(0, seconds) + ColiseumHoverBus.ExpressStartPhase) % ColiseumHoverBus.ExpressCycleSeconds;
+            return ColiseumHoverBus.ExpressDock(cycle >= ColiseumHoverBus.ExpressDwellSeconds &&
+                cycle < leg + ColiseumHoverBus.ExpressDwellSeconds);
         }
         double segment = ColiseumHoverBus.TravelSeconds + ColiseumHoverBus.DwellSeconds;
         double local = System.Math.Max(0, seconds) % ColiseumHoverBus.LapSeconds;

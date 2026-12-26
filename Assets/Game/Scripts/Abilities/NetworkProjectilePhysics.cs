@@ -20,12 +20,12 @@ public class NetworkProjectilePhysics : MonoBehaviour
     internal BoundaryPlayerState ColiseumCaster => cityBlackHole != null ? cityBlackHole.CityCaster : null;
     public bool IsCityBlackHole => cityBlackHole != null;
 
-    internal static bool SingularityAt(Vector3 point, UnityEngine.SceneManagement.Scene scene)
+    internal static bool SingularityAt(Vector3 point, UnityEngine.SceneManagement.Scene scene, float radius=3f)
     {
         foreach (var projectile in ActiveProjectiles)
         {
             if (projectile == null || projectile.ColiseumCaster == null || projectile.gameObject.scene != scene) continue;
-            if ((projectile.transform.position - point).sqrMagnitude <= 3f * 3f) return true;
+            if ((projectile.transform.position - point).sqrMagnitude <= radius * radius) return true;
         }
         return false;
     }

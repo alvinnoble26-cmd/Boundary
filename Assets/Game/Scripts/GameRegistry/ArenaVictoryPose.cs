@@ -7,13 +7,19 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
     private Camera lens;
     private string skin;
     private Quaternion facing, bladeRotation;
-    private Vector3 origin, bladeOffset, landing;
-    private Material gleam;
+    private Vector3 origin, bladeOffset, landing, bodyCenter;
+    private bool onPodium;
+    private Material gleam, podium, rim;
     private float size;
+    private int ascentPose;
 
-    internal void Initialize(string id, Transform winner, RenderTexture target)
+    internal void Initialize(string id, Transform winner, RenderTexture target, int pane = 0)
     {
         skin = id;
+        var appearance = winner.GetComponent<AscentAppearance>();
+        // Keep Ascent portraits clear of the live objective even in a single-pane duel.
+        onPodium = pane != 0 || appearance;
+        ascentPose = appearance && PlayerPrefs.GetInt("ascent.motion",1)!=0 ? appearance.Pose : 0;
         origin = winner.position;
         facing = Quaternion.Euler(0,winner.eulerAngles.y,0);
         actor = new GameObject("Winner pose").transform;
@@ -22,14 +28,45 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
         var tilt = winner.Find("Visual/Tilt");
         var model = tilt ? tilt.Find(id == "beard" ? "Capsule" : "EquippedSkin") : null;
         if (!model && tilt) model = tilt.Find("Capsule");
-        if (model) CopyMeshes(model,actor);
+        if (model && !model.gameObject.activeSelf) model = tilt.Find("EquippedSkin");
+        if (model && model.TryGetComponent<AscentSuit>(out var suit))
+        {
+            // Keep moving parts alive independently of the network fighter and
+            // leave transient team outlines and hit flashes in the arena.
+            var copy=AscentSuit.Create(actor,suit.Style).transform;
+            PlayerMovement.UprightPartPose(winner,tilt,model,out var location,out var rotation);
+            copy.SetPositionAndRotation(location,rotation);
+            copy.localScale=model.lossyScale;
+        }
+        else if (model) CopyMeshes(model,actor,winner,tilt);
         var eye = winner.Find("eye");
-        if (id=="beard" && eye) CopyMeshes(eye,actor);
+        if (eye && !eye.gameObject.activeSelf) eye = null;
+        if (id=="beard" && eye) CopyMeshes(eye,actor,winner,tilt);
         var bounds = new Bounds(origin,Vector3.one);
         foreach (var part in actor.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(part.bounds);
         size = Mathf.Max(1,bounds.extents.y);
+        bodyCenter = actor.InverseTransformPoint(bounds.center);
+        Vector3 glintWorld = bounds.center;
+        if (eye) PlayerMovement.UprightPartPose(winner,tilt,eye,out glintWorld,out _);
+        Vector3 glintPoint = actor.InverseTransformPoint(glintWorld);
+        if (onPodium)
+        {
+            // A winning player may be inside the Dyson ignition or behind a wall.
+            // Stage only the copied meshes above the open central void.
+            origin = new Vector3(pane*12f,112f,32f);
+            facing = Quaternion.identity;
+            actor.SetPositionAndRotation(origin,facing);
+            float floorY = origin.y + bodyCenter.y - bounds.extents.y;
+            bool cyan = winner.GetComponent<BoundaryPlayerState>().Seat > 0;
+            podium = SkinAssetCatalog.CreateRuntimeColorMaterial("Victory podium",new Color(.045f,.065f,.14f),.55f,.4f);
+            rim = SkinAssetCatalog.CreateRuntimeColorMaterial("Victory rim",
+                cyan ? new Color(.08f,.8f,1.4f) : new Color(1.4f,.4f,.04f),.4f,0,true);
+            Disc(podium, floorY, 4.6f, .18f);
+            Disc(rim, floorY-.16f*size, 4.65f, .05f);
+        }
         landing = origin + facing * new Vector3(size*1.5f,-size*.8f,.4f*size);
-        if (Physics.Raycast(landing+Vector3.up*size,Vector3.down,out var floor,size*3,1<<3))
+        if (onPodium) landing.y = origin.y + bodyCenter.y - bounds.extents.y;
+        else if (Physics.Raycast(landing+Vector3.up*size,Vector3.down,out var floor,size*3,1<<3))
             landing = floor.point;
         if (prop)
         {
@@ -42,7 +79,7 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
         glint.GetComponent<Collider>().enabled = false;
         glint.GetComponent<Renderer>().sharedMaterial = gleam;
         glint.SetParent(actor,false);
-        glint.localPosition = Quaternion.Inverse(facing)*((eye ? eye.position : bounds.center)-origin) + Vector3.forward*.2f*size;
+        glint.localPosition = glintPoint + Vector3.forward*.2f*size;
         lens = new GameObject("Arena victory camera").AddComponent<Camera>();
         lens.transform.SetParent(transform,false);
         lens.targetTexture = target;
@@ -52,11 +89,23 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
         Pose(0);
     }
 
-    private void CopyMeshes(Transform source,Transform parent)
+    private void Disc(Material material,float top,float diameter,float height)
     {
+        var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        disc.GetComponent<Collider>().enabled = false;
+        disc.GetComponent<Renderer>().sharedMaterial = material;
+        disc.transform.SetParent(transform,false);
+        disc.transform.position = new Vector3(origin.x,top-height*size*.5f,origin.z);
+        disc.transform.localScale = new Vector3(diameter,height*.5f,diameter)*size;
+    }
+
+    private void CopyMeshes(Transform source,Transform parent,Transform winner,Transform tilt)
+    {
+        if (source.GetComponent<PlayerOutlineCloneMarker>() || source.GetComponent<PlayerHitFlashCloneMarker>()) return;
         var node = new GameObject(source.name).transform;
         node.SetParent(parent,false);
-        node.SetPositionAndRotation(source.position,source.rotation);
+        PlayerMovement.UprightPartPose(winner,tilt,source,out var position,out var rotation);
+        node.SetPositionAndRotation(position,rotation);
         var scale = source.lossyScale;
         var p = parent.lossyScale;
         node.localScale = new Vector3(scale.x/p.x,scale.y/p.y,scale.z/p.z);
@@ -66,14 +115,20 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
             node.gameObject.AddComponent<MeshRenderer>().sharedMaterials = renderer.sharedMaterials;
         }
         if (source.name == "Firebrand Sword") prop = node;
-        foreach (Transform child in source) if (child.gameObject.activeSelf) CopyMeshes(child,node);
+        foreach (Transform child in source) if (child.gameObject.activeSelf) CopyMeshes(child,node,winner,tilt);
     }
 
     internal void Pose(float time)
     {
         float t = Mathf.Clamp01((time-.5f)/1.45f);
         float arc = 4*t*(1-t);
-        if (skin=="turtle")
+        if (ascentPose > 0)
+        {
+            AscentStyle.Victory(ascentPose,t,out var displacement,out var rotation);
+            actor.position = origin+facing*(size*displacement);
+            actor.rotation = facing*rotation;
+        }
+        else if (skin=="turtle")
         {
             actor.position = origin+Vector3.up*size*(1.9f*arc-.16f*Mathf.Sin(Mathf.PI*Mathf.Clamp01(time/.5f)));
             actor.rotation = facing*Quaternion.Euler(16*arc,360*Mathf.SmoothStep(0,1,t),-15*arc);
@@ -89,7 +144,17 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
         glint.localScale = new Vector3(.75f,.105f,.1f)*(flash*size);
         Vector3 focus = origin + Vector3.up*(size*(.26f+(skin=="turtle" ? arc*.72f : 0)));
         Vector3 offset = facing*new Vector3(1.8f-time*.37f,.84f,3.9f)*size;
-        if (Physics.SphereCast(focus,.12f,offset.normalized,out var hit,offset.magnitude,1<<3))
+        if (onPodium)
+        {
+            // Keep the jumping performer in the narrow frame at the top of the arc.
+            focus = actor.TransformPoint(bodyCenter);
+            if (prop)
+            {
+                focus = Vector3.Lerp(focus,prop.position,.35f);
+                offset *= 1.16f + .22f*arc;
+            }
+        }
+        if (!onPodium && Physics.SphereCast(focus,.12f,offset.normalized,out var hit,offset.magnitude,1<<3))
             offset = offset.normalized*Mathf.Max(.22f,hit.distance-.12f);
         lens.transform.SetPositionAndRotation(focus+offset,Quaternion.LookRotation(-offset));
     }
@@ -98,5 +163,7 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
     {
         if (lens) lens.targetTexture = null;
         Destroy(gleam);
+        if (podium) Destroy(podium);
+        if (rim) Destroy(rim);
     }
 }

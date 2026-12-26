@@ -49,7 +49,7 @@ public sealed class CityCombatImpact : MonoBehaviour
 
     public static void ArmSlam(BoundaryPlayerState victim, BoundaryPlayerState attacker, Vector3 impulse)
     {
-        if (!BoundarySkyline.Enabled || victim == null || !victim.isServer || attacker == victim) return;
+        if (!BoundarySkyline.Enabled || victim == null || !victim.isServer || attacker == victim || victim.IsAlly(attacker)) return;
         if (ColiseumMap.Selected) victim.RecordOverthrowDisplacement(attacker,impulse);
         if (impulse.sqrMagnitude < MinSlamSpeed * MinSlamSpeed) return;
         var impact = For(victim);
@@ -108,22 +108,29 @@ public sealed class CityCombatImpact : MonoBehaviour
         point = from;
         reflected = velocity;
         reflector = null;
-        if (!BoundarySkyline.Enabled || shooter == null ||
-            !BoundaryPlayerState.TryGetOpponent(shooter, out var opponent)) return false;
-#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
-        if (ColiseumMap.Selected)
+        if (!BoundarySkyline.Enabled || !shooter) return false;
+        var fighters = BoundaryPlayerState.Fighters;
+        for (int i = 0; i < fighters.Count; i++)
         {
-            if (!opponent.TryGetComponent<PlayerAbilities>(out var kit) || !kit.ShowingParry) return false;
-        }
-        else
+            var opponent = fighters[i];
+            if (!shooter.IsOpponent(opponent)) continue;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            if (ColiseumMap.Selected)
+            {
+                if (!opponent.TryGetComponent<PlayerAbilities>(out var kit) || !kit.ShowingParry) continue;
+            }
+            else
 #endif
-        if (!shooter.isServer || !opponent.TryGetComponent(out CityCombatImpact field) || field.repelUntil <= Time.time) return false;
-        Vector3 center = opponent.transform.position + Vector3.up*0.6f;
-        if (!ReflectSegment(from, velocity, distance, center, RepelRadius, out point, out reflected)) return false;
-        if (!CityShotAim.HasExposure(Physics.defaultPhysicsScene, point, opponent.transform.position)) return false;
-        if (ColiseumMap.Selected) reflected *= 2;
-        reflector = opponent;
-        return true;
+            if (!shooter.isServer || !opponent.TryGetComponent(out CityCombatImpact field) || field.repelUntil <= Time.time) continue;
+            Vector3 center = opponent.transform.position + Vector3.up*.6f;
+            if (!ReflectSegment(from, velocity, distance, center, RepelRadius, out var contact, out var bounce) ||
+                !CityShotAim.HasExposure(Physics.defaultPhysicsScene, contact, opponent.transform.position)) continue;
+            distance = Vector3.Distance(from, contact);
+            point = contact;
+            reflected = ColiseumMap.Selected ? bounce * 2 : bounce;
+            reflector = opponent;
+        }
+        return reflector != null;
     }
 
     public static bool ReflectSegment(Vector3 from, Vector3 velocity, float distance,

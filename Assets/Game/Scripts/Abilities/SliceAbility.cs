@@ -122,7 +122,12 @@ public sealed class SlicePresentation : MonoBehaviour
         Quaternion rotation = Quaternion.LookRotation(flat, Vector3.up);
         // Mesh sword swipe: arc traced by the sword tip, filled as a mesh,
         // tail faded, slash texture panned along it. Hit and miss differ.
-        SliceSwipeArc.Spawn(origin + Vector3.up, rotation, hit, energyTexture);
+        var arc = SliceSwipeArc.Spawn(origin + Vector3.up, rotation, hit, energyTexture);
+        if (arc && TryGetComponent<PlayerAbilities>(out var caster) && caster.EquippedSkinId == "flipshred")
+        {
+            arc.ApplyInk();
+            SkinCombatEffects.InkScraps(origin+Vector3.up,flat);
+        }
     }
 
     public static void TintParticles(GameObject root, Color purple, Color blue,

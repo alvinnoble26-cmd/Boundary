@@ -1,0 +1,221 @@
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEditor;
+using System.Reflection;
+using System.Collections.Generic;
+
+#if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
+public static partial class ColiseumPlayScenarios
+{
+    public static System.Collections.IEnumerator SkinsButtonOpensAscentGalleryWithAudio()
+    {
+        yield return EnterPracticeMenu();
+        yield return Until(()=>Object.FindFirstObjectByType<AscentPanel>()!=null,"Ascent menu did not load",15);
+        var view=Object.FindFirstObjectByType<AscentPanel>();
+        // Wait for MainMenu's staggered entrance and the first layout maintenance pass.
+        yield return new WaitForSecondsRealtime(1.15f);
+        var skins=view.transform.parent.Find("SkinButton").GetComponent<UnityEngine.UI.Button>();
+        var source=SfxManager.I.GetComponent<AudioSource>();
+        int sound=PlayerPrefs.GetInt("ascent.sound",-1);
+        try
+        {
+            PlayerPrefs.SetInt("ascent.sound",0); // Old shop-only mute no longer overrides global volume.
+            source.Stop();
+            skins.onClick.Invoke();
+            Assert.IsTrue(source.isPlaying,"The installed SkinButton should play the menu click");
+            for(int i=0;i<12;i++) yield return null;
+            yield return new WaitForSecondsRealtime(.5f);
+            Assert.IsNotNull(view.GetComponentsInChildren<Transform>().FirstOrDefault(t=>t.name=="EZ Gallery"));
+            Assert.AreEqual(7,view.GetComponentsInChildren<Transform>().Count(t=>t.name=="EZ Portrait"));
+            var emotes=view.GetComponentsInChildren<TMPro.TMP_Text>().First(t=>t.text=="EMOTES");
+            var canvas=emotes.GetComponentInParent<Canvas>().rootCanvas;
+            var camera=canvas.renderMode==RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            var system=UnityEngine.EventSystems.EventSystem.current;
+            var pointer=new UnityEngine.EventSystems.PointerEventData(system) {
+                position=RectTransformUtility.WorldToScreenPoint(camera,emotes.transform.position)
+            };
+            var hits=new List<UnityEngine.EventSystems.RaycastResult>();
+            system.RaycastAll(pointer,hits);
+            Assert.IsNotEmpty(hits);
+            Assert.AreEqual(emotes.transform.parent.gameObject,hits[0].gameObject,"Shop must receive taps above the main menu");
+            var shots=System.Environment.GetEnvironmentVariable("ASCENT_SHOTS");
+            if(!string.IsNullOrEmpty(shots))
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shots,"MENU-SHOP.png"));
+            yield return new WaitForSecondsRealtime(.2f);
+            void Tap(string text)=>view.GetComponentsInChildren<TMPro.TMP_Text>().First(t=>t.text==text)
+                .GetComponentInParent<UnityEngine.UI.Button>().onClick.Invoke();
+            source.Stop();
+            Tap("EMOTES");
+            Assert.IsTrue(source.isPlaying,"Dynamically created controls must play audio");
+            Assert.IsFalse(view.GetComponentsInChildren<TMPro.TMP_Text>().Any(t=>t.text.StartsWith("SOUND ")));
+            source.Stop();
+            Tap("SUITS");
+            Assert.IsTrue(source.isPlaying,"Old shop mute must not silence the shared click");
+            Tap("BACK");
+            yield return null;
+            Assert.IsFalse(view.GetComponentsInChildren<Transform>().Any(t=>t.name=="EZ Gallery"));
+        }
+        finally
+        {
+            if(sound<0) PlayerPrefs.DeleteKey("ascent.sound");
+            else PlayerPrefs.SetInt("ascent.sound",sound);
+        }
+    }
+}
+#endif
+
+public class AscentTests
+{
+    [TestCase(0,5)] [TestCase(4,5)] [TestCase(5,10)] [TestCase(9,10)] [TestCase(10,20)]
+    [TestCase(999,1000)] [TestCase(1000,1125)] [TestCase(19999,20000)] [TestCase(20000,20125)]
+    [TestCase(49999,50000)] [TestCase(50000,-1)] [TestCase(50001,-1)]
+    public void NextMilestone(int trophies,int expected)
+    {
+        var c = AscentCatalog.Load();
+        int i = c.Next(trophies);
+        Assert.AreEqual(expected,i < 0 ? -1 : c.road[i].at);
+    }
+
+    [Test] public void LocalPricesAndExactTopUps()
+    {
+        decimal[] prices={.49m,2.49m,4.99m};
+        CollectionAssert.AreEqual(new[]{3,0,0},SkinPurchaseManager.LowestCost(1500,prices));
+        CollectionAssert.AreEqual(new[]{9,2,1},SkinPurchaseManager.LowestCost(15000,prices));
+        CollectionAssert.AreEqual(new[]{5,0,0},SkinPurchaseManager.LowestCost(2500,prices));
+        CollectionAssert.AreEqual(new[]{10,0,0},SkinPurchaseManager.LowestCost(5000,prices));
+        CollectionAssert.AreEqual(new[]{0,1,0},SkinPurchaseManager.LowestCost(2501,prices));
+        CollectionAssert.AreEqual(new[]{0,0,1},SkinPurchaseManager.LowestCost(5000,new[]{0m,0m,9.99m}));
+    }
+
+    [Test]
+    public void EveryThresholdAdvancesOnceAndStopsAfterTheSummit()
+    {
+        var c=AscentCatalog.Load();
+        for(int i=0;i<c.road.Length;i++)
+        {
+            var node=c.road[i];
+            Assert.AreSame(node,c.Find(node.id));
+            Assert.AreEqual(i,c.Next(node.at-1));
+            Assert.AreEqual(i==c.road.Length-1?-1:i+1,c.Next(node.at));
+        }
+        Assert.AreEqual(-1,c.Next(50000));
+    }
+
+    [Test]
+    public void EverySuitFitsPlayerRigWithoutPhysicsAndHasAnimatedGeometry()
+    {
+        var c=AscentCatalog.Load();
+        var shader=Resources.Load<Shader>("AscentEnamel");
+        Assert.IsNotNull(shader);
+        Assert.IsFalse(ShaderUtil.ShaderHasError(shader));
+        var prefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Items/Models & Prefabs/Player.prefab");
+        var looks=new HashSet<string>();
+        foreach(var item in c.road.Concat(c.shop).Where(x=>x.Skin))
+        {
+            var player=Object.Instantiate(prefab);
+            try
+            {
+                var count=player.GetComponentsInChildren<Collider>(true).Length;
+                var appearance=player.AddComponent<AscentAppearance>();
+                typeof(AscentAppearance).GetMethod("Apply",BindingFlags.Instance|BindingFlags.NonPublic)
+                    .Invoke(appearance,new object[]{item,true});
+                var root=player.transform.Find("Visual/Tilt/EquippedSkin");
+                Assert.IsNotNull(root,item.id);
+                Assert.IsFalse(player.transform.Find("Visual/Tilt/Capsule").gameObject.activeSelf);
+                Assert.IsFalse(player.transform.Find("eye").gameObject.activeSelf);
+                Assert.AreEqual(count,player.GetComponentsInChildren<Collider>(true).Length);
+                Assert.IsEmpty(root.GetComponentsInChildren<Rigidbody>(true));
+                Assert.IsEmpty(root.GetComponentsInChildren<Collider>(true));
+                var meshes=root.GetComponentsInChildren<MeshFilter>();
+                Assert.AreEqual(3,meshes.Length);
+                foreach(var part in meshes)
+                {
+                    Assert.AreEqual(root.gameObject.layer,part.gameObject.layer);
+                    Assert.AreSame(shader,part.GetComponent<Renderer>().sharedMaterial.shader);
+                    Assert.Less(part.sharedMesh.vertexCount,12000);
+                    Assert.AreEqual(part.sharedMesh.vertexCount,part.sharedMesh.colors32.Length);
+                }
+                var gear=root.Find("Crest");
+                var before=gear.localToWorldMatrix;
+                var rig=root.GetComponent("AscentSuit");
+                rig.GetType().GetMethod("Sample",BindingFlags.Instance|BindingFlags.NonPublic)
+                    .Invoke(rig,new object[]{.31f});
+                Assert.AreNotEqual(before,gear.localToWorldMatrix,item.id);
+                Assert.IsTrue(looks.Add(string.Join(",",meshes.Select(x=>x.sharedMesh.bounds.ToString("F4")))),item.id);
+            }
+            finally { Object.DestroyImmediate(player); }
+        }
+        Assert.AreEqual(8,looks.Count);
+    }
+
+    [Test]
+    public void FourPoseCurvesAreDistinctAndLandAtRest()
+    {
+        var method=typeof(AscentAppearance).Assembly.GetType("AscentStyle")
+            .GetMethod("Victory",BindingFlags.NonPublic|BindingFlags.Static);
+        var mids=new HashSet<Quaternion>();
+        for(int pose=1;pose<=4;pose++)
+        {
+            foreach(float t in new[]{0f,.4f,1f})
+            {
+                object[] args={pose,t,null,null};
+                method.Invoke(null,args);
+                if(t==.4f) Assert.IsTrue(mids.Add((Quaternion)args[3]));
+                else
+                {
+                    Assert.That(((Vector3)args[2]).magnitude,Is.LessThan(.001f));
+                    Assert.That(Quaternion.Angle(Quaternion.identity,(Quaternion)args[3]),Is.LessThan(.01f));
+                }
+            }
+        }
+    }
+
+    [Test] public void EconomyMatchesPlan()
+    {
+        var c = AscentCatalog.Load();
+        Assert.AreEqual(432,c.road.Length);
+        Assert.IsTrue(c.road.Select(x=>x.at).SequenceEqual(c.road.Select(x=>x.at).Distinct().OrderBy(x=>x)));
+        Assert.AreEqual(3850,c.road.Where(x=>x.name=="Shards").Sum(x=>x.amount));
+        Assert.AreEqual(353,c.road.Count(x=>x.name=="Capsule"));
+        Assert.AreEqual(35300,c.shop.Sum(x=>x.amount));
+        Assert.AreEqual(493,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
+        Assert.AreEqual(AscentCatalog.Chapters.Length,AscentCatalog.Thresholds.Length);
+        for (int i=0;i<AscentCatalog.Thresholds.Length;i++) Assert.AreEqual(i,AscentCatalog.Chapter(AscentCatalog.Thresholds[i]));
+        foreach(var hero in c.skins)
+        {
+            Assert.IsTrue(hero.Skin);
+            Assert.IsNull(c.Find(hero.id),"Original characters must not use the procedural suit renderer");
+            if(hero.at>0)
+            {
+                Assert.AreEqual(hero.id=="turtle"?1500:15000,hero.amount);
+                Assert.AreEqual(hero.id,c.road.Single(x=>x.at==hero.at).skin);
+            }
+        }
+        Assert.AreEqual(20000,c.Character("turtle").at);
+        Assert.AreEqual(50000,c.Character("solmolt").at);
+        Assert.AreEqual(3,c.skins.Count(x=>x.amount>0));
+        CollectionAssert.AreEquivalent(new[]{"stripes","burponaut","flipshred"},c.skins
+            .Where(x=>x.id!="beard" && x.amount==0 && x.at==0).Select(x=>x.id));
+        CollectionAssert.AreEqual(new[]{5000},c.skins.Where(x=>x.amount>0 && x.at==0).Select(x=>x.amount));
+        CollectionAssert.AreEqual(new[]{3,3,5},c.mastery.Select(x=>x.amount));
+        foreach(var crest in c.mastery) Assert.AreSame(crest,c.Find(crest.id));
+    }
+
+    [Test]
+    public void CapsuleGesturesRequireDistanceAndDirection()
+    {
+        var method=typeof(AscentPanel).GetMethod("ValidSwipe",BindingFlags.NonPublic|BindingFlags.Static);
+        bool Valid(Vector2 delta,int step)=>(bool)method.Invoke(null,new object[]{delta,step});
+        Assert.IsFalse(Valid(Vector2.zero,0));
+        Assert.IsFalse(Valid(Vector2.right*55,0));
+        Assert.IsFalse(Valid(Vector2.left*200,0));
+        Assert.IsFalse(Valid(new Vector2(90,280),0));
+        Assert.IsTrue(Valid(new Vector2(100,20),0));
+        Assert.IsTrue(Valid(Vector2.up*100,1));
+        Assert.IsTrue(Valid(Vector2.left*100,2));
+        Assert.IsTrue(Valid(Vector2.down*100,3));
+        Assert.IsTrue(Valid(Vector2.up*100,4));
+        Assert.IsFalse(Valid(Vector2.up*100,5));
+    }
+}

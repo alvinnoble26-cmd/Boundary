@@ -203,7 +203,7 @@ public static partial class ColiseumPlayScenarios
         var bank=ColiseumAudio.Bank;
         var sources=city.GetComponentsInChildren<AudioSource>();
         AudioSource Playing(AudioClip clip) => sources.FirstOrDefault(s => s.isPlaying && s.clip==clip);
-        Assert.NotNull(Playing(bank.structureShatter),"Structure break should sound at fracture time");
+        Assert.IsTrue(sources.Any(s=>s.isPlaying && s.clip && s.clip.name.StartsWith("HullRupture")),"Structure break should sound at fracture time");
         Assert.NotNull(Playing(bank.debrisScatter),"Parry should scatter rubble audibly");
 
         var slabTarget=GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -222,7 +222,7 @@ public static partial class ColiseumPlayScenarios
             foreach (var source in sources) source.Stop();
             yield return new WaitForSeconds(.2f);
             Throw(60,CityChunkMotion.Barrage);
-            yield return Until(()=>chunks[0].motion==CityChunkMotion.Stasis && Playing(bank.debrisImpact)!=null,
+            yield return Until(()=>chunks[0].motion==CityChunkMotion.Stasis && Playing(Resources.Load<AudioClip>("Boundary/RubbleClatter"))!=null,
                 "Fast slab hit did not play the heavy smash",2);
             Assert.AreEqual(CityChunkMotion.Stasis,chunks[0].motion);
             // Isolate the medium contact from the earlier repulsion and the launch burst.
@@ -779,14 +779,18 @@ public static partial class ColiseumPlayScenarios
         Assert.That(hp-foe.CurrentHealth,Is.EqualTo(SliceAbility.Damage*1.4f).Within(0.1f));
     }
 
-    public static IEnumerator FlareConsumesDebrisAndGlassFloorClears()
+    public static IEnumerator FlareBlastsDebrisAndGlassFloorClears()
     {
         yield return StartHost(liveCombat: true, tactical: new[] { AbilityId.Hollow });
         var capture = typeof(ColiseumMobility).GetMethod("TryCapture", BindingFlags.Static | BindingFlags.NonPublic);
         foreach (int index in new[] { 0, 1, 2, 3 })
         {
             var feet = ColiseumMobility.Entry(ColiseumDeviceKind.Updraft, index);
-            Assert.AreEqual(index == 1 || index == 3, capture.Invoke(null, new object[] { feet, null, 0 }));
+            Assert.AreEqual(false, capture.Invoke(null, new object[] { feet, null, 0 }));
+            feet = ColiseumMobility.Entry(ColiseumDeviceKind.Drift,index);
+            Assert.AreEqual(false, capture.Invoke(null, new object[] { feet, null, 0 }));
+            feet = ColiseumMobility.Entry(ColiseumDeviceKind.JumpPad,index);
+            Assert.AreEqual(true, capture.Invoke(null, new object[] { feet, null, 0 }));
         }
         var (kit, _, _) = ArrangeFighters();
         var match = BoundaryMatchController.Instance;
@@ -823,8 +827,14 @@ public static partial class ColiseumPlayScenarios
                     rotation = Quaternion.identity, size = Vector3.one, startedAt = match.NetworkTime, seed = i };
             yield return new WaitForFixedUpdate();
             Server(kit, "DamageStarFlare", origin, Vector3.forward, .02f, source);
-            Assert.IsFalse(pieces.ContainsKey(0), "The active beam should vaporize touching debris");
-            Assert.IsTrue(pieces.ContainsKey(1), "Debris outside the beam should survive");
+            Assert.IsTrue(pieces.ContainsKey(0), "Beam must not erase a chunk");
+            var launched=pieces[0];
+            Assert.Greater(launched.velocity.z,5f);
+            Assert.AreEqual(Vector3.zero,pieces[1].velocity);
+            yield return new WaitForFixedUpdate();
+            Server(kit, "DamageStarFlare", origin, Vector3.forward, .02f, source);
+            Assert.AreEqual(launched.startedAt,pieces[0].startedAt,"Damage ticks must not kick the same chunk repeatedly");
+            Assert.AreEqual(launched.velocity,pieces[0].velocity);
         }
         finally { Object.Destroy(slab); }
     }
@@ -919,6 +929,242 @@ public static partial class ColiseumPlayScenarios
         finally { enemy.rb.constraints = constraints; }
     }
 
+    public static IEnumerator GravityWellShredsExposedWallsButStopsAtCover()
+    {
+        yield return StartHost(liveCombat:true,tactical:new[]{AbilityId.AttractThrow});
+        var (_,enemy,_)=ArrangeFighters(18);
+        var match=BoundaryMatchController.Instance;
+        var city=CityFractureWorld.InScene(rider.gameObject.scene);
+        var caster=rider.GetComponent<BoundaryPlayerState>();
+        var victim=enemy.GetComponent<BoundaryPlayerState>();
+        yield return Until(()=>!victim.IsServerInvulnerable,"Spawn immunity",4);
+        var target=enemy.GetComponent<CapsuleCollider>().bounds.center;
+        var origin=target-Vector3.forward*16;
+        BoxCollider Wall(Vector3 point)
+        {
+            var go=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.layer=3;
+            go.transform.position=point;
+            go.transform.localScale=new Vector3(4,4,.45f);
+            var box=go.GetComponent<BoxCollider>();
+            city.RegisterPanel(0,box,go.GetComponent<Renderer>());
+            return box;
+        }
+        var exposed=Wall(origin-Vector3.forward*21);
+        var occluded=Wall(origin-Vector3.forward*22);
+        var distant=Wall(origin-Vector3.forward*31);
+        Physics.SyncTransforms();
+        Server(city,"CaptureGravityWell",caster,origin,match.NetworkTime);
+        Server(city,"ImplodeStructure",origin,Vector3.forward);
+        Assert.IsFalse(exposed.enabled,"The anchored pulse should break an exposed wall at 21m");
+        Assert.IsTrue(occluded.enabled && distant.enabled,"Only visible surfaces inside the radius may break");
+        var chunks=(SyncDictionary<int,CityChunkState>)typeof(BoundaryMatchController)
+            .GetField("CityChunks",PrivateInstance).GetValue(match);
+        Assert.IsTrue(chunks.Values.Any(c=>c.velocity.z>0 && c.origin.z<origin.z-18));
+        var cover=Wall(origin+Vector3.forward*8);
+        Physics.SyncTransforms();
+        var before=victim.CurrentHealth;
+        var field=new CosmicFieldState { first=new CosmicAttachment { point=origin }, velocity=Vector3.forward };
+        Server(city,"FireGravityWell",caster,field,target,54f,match.NetworkTime);
+        Assert.IsFalse(chunks.Values.Any(c=>c.motion==CityChunkMotion.Stasis && c.origin.z<origin.z-18),
+            "Loose pieces in the exposed well radius must collapse on release");
+        yield return Until(()=>!cover.enabled,"Volley should fracture the covering wall",1);
+        yield return new WaitForSeconds(.35f);
+        Assert.AreEqual(before,victim.CurrentHealth,"Later shards crossed cover broken by the same volley");
+        Assert.IsFalse(chunks.Values.Any(c=>c.motion==CityChunkMotion.Barrage));
+    }
+
+    public static IEnumerator SouthCourtHasBreakableAlloyAndClearSkybridge()
+    {
+        yield return StartHost(liveCombat:true);
+        var city=CityFractureWorld.InScene(rider.gameObject.scene);
+        var lookup=(System.Collections.Generic.Dictionary<Collider,int>)typeof(CityFractureWorld)
+            .GetField("panelByCollider",PrivateInstance).GetValue(city);
+        var panels=(IList)typeof(CityFractureWorld).GetField("panels",PrivateInstance).GetValue(city);
+        if (!string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("BOUNDARY_PLAYTEST_OUTPUT")))
+        {
+            yield return ContactPhoto("south-court",new Vector3(4,24,-166),new Vector3(3,21,-204));
+            yield return ContactPhoto("south-floor",new Vector3(1,14.5f,-188),new Vector3(7,18,-210));
+        }
+        var gate=ColiseumSkybridge.OuterGate;
+        var span=Vector3.ProjectOnPlane(ColiseumSkybridge.InnerGate-gate,Vector3.up).normalized;
+        var outer=ColiseumSkybridge.DeckEnd(false);
+        var along=(ColiseumSkybridge.DeckEnd(true)-outer).normalized;
+        float apron=Vector3.Distance(gate,outer);
+        for (int i=0;i<=32;i++)
+        {
+            var center=(i<apron ? gate+span*i : outer+along*(i-apron))+Vector3.up*1.8f;
+            var hits=Physics.OverlapBox(center,new Vector3(4.95f,1.1f,.5f),
+                Quaternion.LookRotation(span),1<<3,QueryTriggerInteraction.Ignore);
+            Assert.IsEmpty(hits,"Blocked south span at "+center+": "+string.Join(", ",hits.Select(c=>c.name)));
+        }
+        Assert.IsFalse(lookup.Keys.Any(c=>c.name=="Atrium glass cell" &&
+            c.bounds.center.z < -185 && Mathf.Abs(c.bounds.center.x)<19));
+        for (int i=60;i<74;i++)
+        {
+            var point=ColiseumGeometry.Polar((i+.5f)*360/128,186,12);
+            Assert.IsTrue(Physics.Raycast(point+Vector3.up*.5f,Vector3.down,out var floor,1,1<<3,
+                QueryTriggerInteraction.Ignore),"Missing floor at "+point);
+            var panel=panels[lookup[floor.collider]];
+            Assert.AreEqual((int)ColiseumFinish.Slate,panel.GetType().GetField("palette",PrivateInstance)
+                .GetValue(panel),"Expected regular alloy deck at "+point);
+        }
+        var origin=new Vector3(2.5f,12.5f,-203);
+        Assert.IsTrue(Physics.Raycast(origin,Vector3.down,out var hit,1,1<<3,QueryTriggerInteraction.Ignore));
+        var match=BoundaryMatchController.Instance;
+        Assert.Greater(match.ServerFracture(CityImpactKind.Slam,hit.point,Vector3.down,120,null,0),0);
+        Assert.IsFalse(hit.collider.enabled);
+        Assert.IsFalse(Physics.Raycast(origin,Vector3.down,1,1<<3,QueryTriggerInteraction.Ignore),
+            "A duplicate floor survived the breach");
+        Server(match,"ServerResetFractures");
+        Assert.IsTrue(hit.collider.enabled);
+    }
+
+    public static IEnumerator InfillTowersHaveDestructibleBodies()
+    {
+        yield return StartHost(liveCombat:true);
+        var city=CityFractureWorld.InScene(rider.gameObject.scene);
+        var panels=(System.Collections.Generic.Dictionary<Collider,int>)typeof(CityFractureWorld)
+            .GetField("panelByCollider",PrivateInstance).GetValue(city);
+        var sites=((float angle,float radius,float y,float tilt)[])typeof(ColiseumUndercity)
+            .GetField("Infill",BindingFlags.NonPublic|BindingFlags.Static).GetValue(null);
+        Assert.AreEqual(45,sites.Length);
+        foreach (var module in city.GetComponentsInChildren<ModularCityTile>())
+        {
+            var material=module.GetComponent<Renderer>().sharedMaterial;
+            Assert.AreNotEqual("Coliseum Violet",material.name,"Purple building module at "+module.transform.position);
+        }
+        Assert.AreEqual(2,sites.Skip(30).Count(s=>s.radius<90 && s.tilt>=20));
+        var bodies=new System.Collections.Generic.HashSet<int>();
+        var panelList=(IList)typeof(CityFractureWorld).GetField("panels",PrivateInstance).GetValue(city);
+        for (int i=0;i<sites.Length;i++)
+        {
+            var site=sites[i];
+            Quaternion frame=Quaternion.Euler(0,site.angle,0)*Quaternion.Euler(-site.tilt,0,0)*
+                Quaternion.Euler(0,(i*17%35)-17,0);
+            Vector3 up=frame*Vector3.up;
+            var foot=ColiseumGeometry.Polar(site.angle,site.radius,site.y);
+            var cell=Physics.OverlapSphere(foot+up*3,.1f,1<<3,QueryTriggerInteraction.Ignore)
+                .FirstOrDefault(c=>c is BoxCollider && panels.ContainsKey(c) &&
+                    Quaternion.Angle(c.transform.rotation,frame)<.1f && c.name.StartsWith("Solid ") &&
+                    Mathf.Abs(Vector3.Dot(c.transform.position-foot,up)-c.transform.localScale.y*.5f)<.1f);
+            Assert.IsNotNull(cell,"Missing destructible tower at "+foot);
+            Assert.IsTrue(bodies.Add(panels[cell]),"Two towers share the same body");
+            if (i%5==3) Assert.AreEqual("Coliseum Obsidian",cell.GetComponent<Renderer>().sharedMaterial.name);
+            var source=panelList[panels[cell]];
+            var details=(IList)source.GetType().GetField("markings",PrivateInstance).GetValue(source);
+            Assert.IsNotNull(details,"Windows must follow the tower at "+foot);
+            var window=(Renderer)details[0];
+            var trim=window.GetComponent<MeshCollider>();
+            Assert.IsNotNull(trim);
+            Assert.AreEqual(panels[cell],panels[trim],"Cladding must break with its supporting panel");
+            Assert.IsTrue(window.enabled && trim.enabled);
+            Server(city,"ApplyPanel",panels[cell],new CityPanelState {broken=true},false,0d);
+            Assert.IsFalse(window.enabled || trim.enabled || cell.enabled,"Window and collider survived a breach");
+            Server(city,"ApplyPanel",panels[cell],default(CityPanelState),false,0d);
+            Assert.IsTrue(window.enabled && trim.enabled && cell.enabled,"Detail did not reset for a rematch");
+        }
+    }
+
+    public static IEnumerator BuildingCladdingMatchesHeadlessPanelIdsAndMovesWithTheCut()
+    {
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        int[] previous=null;
+        foreach (bool visuals in new[]{false,true})
+        {
+            yield return null;
+            var root=new GameObject("Building fracture replay");
+            try
+            {
+                ColiseumMap.Build(root.transform,visuals);
+                var world=root.GetComponentInChildren<CityFractureWorld>();
+                var owners=(System.Collections.Generic.Dictionary<Collider,int>)typeof(CityFractureWorld)
+                    .GetField("panelByCollider",flags).GetValue(world);
+                var panels=(System.Collections.IList)typeof(CityFractureWorld).GetField("panels",flags).GetValue(world);
+                var ids=new System.Collections.Generic.List<int>{panels.Count};
+                int apartment=-1;
+                foreach (var pair in owners)
+                {
+                    if (pair.Key.name!="Tower cladding") continue;
+                    ids.Add(pair.Value);
+                    // The seven-by-four window sign on the original apartment.
+                    var sign=new Vector3(-41,31,72)+Quaternion.Euler(0,-9f,0)*new Vector3(0,-72*.42f,-14*.435f-.5f);
+                    if (pair.Key.bounds.Contains(sign)) apartment=pair.Value;
+                }
+                Assert.Greater(ids.Count,200);
+                if (!visuals) { previous=ids.ToArray(); continue; }
+                CollectionAssert.AreEqual(previous,ids);
+                Assert.GreaterOrEqual(apartment,0,"Apartment display lacks a supporting panel");
+                var cell=panels[apartment];
+                var trim=(MeshCollider)cell.GetType().GetField("cladding",flags).GetValue(cell);
+                var apply=typeof(CityFractureWorld).GetMethod("ApplyPanel",flags);
+                apply.Invoke(world,new object[]{apartment,new CityPanelState{broken=true},false,4d});
+                Assert.IsFalse(trim.enabled || trim.GetComponent<Renderer>().enabled);
+                var replay=typeof(CityFractureWorld).GetMethod("ApplyChunk",flags);
+                var state=new CityChunkState {seed=panels.Count*3+apartment,rotation=Quaternion.identity,
+                    origin=Vector3.up*12,size=new Vector3(5,.7f,4),startedAt=2};
+                var slot=world.transform.Find("Stasis debris pool/Debris 0");
+                var cut=slot.Find("Cut facade").GetComponent<MeshFilter>();
+                replay.Invoke(world,new object[]{0,state,false,4d});
+                var vertices=slot.GetComponent<MeshFilter>().sharedMesh.vertices;
+                Assert.IsTrue(cut.GetComponent<Renderer>().enabled);
+                Assert.Greater(cut.sharedMesh.vertexCount,0);
+                Assert.IsFalse(slot.GetComponent<AudioSource>().isPlaying,"Late snapshots must be silent");
+                Assert.AreSame(slot.GetComponent<MeshFilter>().sharedMesh,slot.GetComponent<MeshCollider>().sharedMesh);
+                state.seed+=panels.Count;
+                replay.Invoke(world,new object[]{0,state,false,4d});
+                CollectionAssert.AreNotEqual(vertices,slot.GetComponent<MeshFilter>().sharedMesh.vertices);
+                state.seed-=panels.Count;
+                replay.Invoke(world,new object[]{0,state,false,4d});
+                CollectionAssert.AreEqual(vertices,slot.GetComponent<MeshFilter>().sharedMesh.vertices);
+            }
+            finally { if (root) Object.Destroy(root); }
+            yield return null;
+        }
+    }
+
+    public static IEnumerator SeveredTowerDropsTexturedPlatforms()
+    {
+        yield return StartHost(liveCombat:true,tactical:new[]{AbilityId.Hollow});
+        var city=CityFractureWorld.InScene(rider.gameObject.scene);
+        var match=BoundaryMatchController.Instance;
+        var pieces=(SyncDictionary<int,CityChunkState>)typeof(BoundaryMatchController)
+            .GetField("CityChunks",PrivateInstance).GetValue(match);
+        var lookup=(System.Collections.Generic.Dictionary<Collider,int>)typeof(CityFractureWorld)
+            .GetField("panelByCollider",PrivateInstance).GetValue(city);
+        var all=(IList)typeof(CityFractureWorld).GetField("panels",PrivateInstance).GetValue(city);
+        var foot=ColiseumGeometry.Polar(32,166,-26);
+        var tower=lookup.Keys.OfType<BoxCollider>().Where(box=>box.GetComponent<ModularCityTile>() &&
+            Vector3.ProjectOnPlane(box.transform.position-foot,Vector3.up).magnitude<.1f)
+            .OrderBy(box=>box.transform.position.y).ToArray();
+        Assert.GreaterOrEqual(tower.Length,4);
+        var target=tower[1];
+        var top=tower.Last();
+        var axis=target.transform.forward;
+        Assert.Greater(match.ServerFracture(CityImpactKind.Hollow,target.transform.position-axis*7,axis,65,null,14),0);
+        Assert.IsFalse(target.enabled);
+        Assert.IsFalse(top.enabled,"Unsupported crown remained in the air");
+        Assert.IsTrue(tower[0].enabled,"Grounded base outside the blast was lost");
+        var pool=city.transform.Find("Stasis debris pool");
+        Assert.IsTrue(pieces.Any(pair=>pair.Value.seed%all.Count==lookup[top] && pair.Value.velocity.y<0 &&
+            !pool.GetChild(pair.Key).GetComponent<Collider>().isTrigger),"No walkable falling crown");
+        var trims=pool.GetComponentsInChildren<MeshRenderer>().Where(r=>r.enabled && r.name=="Cut facade").ToArray();
+        Assert.IsNotEmpty(trims);
+        var uv=new System.Collections.Generic.List<Vector4>();
+        Assert.IsTrue(trims.Any(r=>{
+            r.GetComponent<MeshFilter>().sharedMesh.GetUVs(0,uv);
+            return uv.Any(v=>v.w>=4);
+        }),"The source window palette was lost");
+        Assert.IsTrue(pool.GetComponentsInChildren<AudioSource>().Where(a=>a.isPlaying && a.clip)
+            .Select(a=>a.pitch).Distinct().Count()>1,"Expected distinct spatial rubble sounds");
+        yield return new WaitForSeconds(.25f);
+        Assert.IsTrue(pieces.Any(pair=>pair.Value.seed%all.Count==lookup[top] &&
+            pool.GetChild(pair.Key).position.y<top.transform.position.y-.1f));
+        Server(match,"ServerResetFractures");
+        Assert.IsTrue(top.enabled && target.enabled);
+        Assert.AreEqual(0,pieces.Count);
+    }
+
     public static IEnumerator GravityWellBendsAnAirborneStarBall()
     {
         yield return StartHost(liveCombat:true,tactical:new[]{AbilityId.AttractThrow});
@@ -995,7 +1241,7 @@ public static partial class ColiseumPlayScenarios
         yield return Until(() => victim.CurrentHealth < before, "The swept barrage should hit the enemy", 1.5f);
         yield return Until(() => !fields.ContainsKey(8), "The volley and orb must expire", 2f);
         float hold = Mathf.Clamp01((float)(chargeStarted - well.started) / 5f);
-        float expected = Mathf.Lerp(12f, 36f, (Mathf.Exp(3.25f * hold) - 1f) / (Mathf.Exp(3.25f) - 1f));
+        float expected = Mathf.Lerp(18f, 54f, (Mathf.Exp(3.25f * hold) - 1f) / (Mathf.Exp(3.25f) - 1f));
         Assert.That(before - victim.CurrentHealth, Is.EqualTo(expected).Within(.02f),
             "Multiple chunks in a volley must award a single duration-based hit");
         Assert.IsFalse(chunks.ContainsKey(looseSlot));

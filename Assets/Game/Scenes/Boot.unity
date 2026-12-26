@@ -209,6 +209,7 @@ GameObject:
   - component: {fileID: 122051078}
   - component: {fileID: 122051077}
   - component: {fileID: 122051079}
+  - component: {fileID: 122051080}
   m_Layer: 0
   m_Name: NetworkManager
   m_TagString: Untagged
@@ -238,9 +239,22 @@ MonoBehaviour:
   _networkAssets: {fileID: 11400000, guid: 2ec4d0b2415f8466986c7d139d906552, type: 2}
   _networkRules: {fileID: 11400000, guid: d8799083b96579a42b8b2d03e4ceae98, type: 2}
   _visibilityRules: {fileID: 11400000, guid: 8f014a5bd8dc68646a2a3c0b18c5bbd8, type: 2}
-  _authenticator: {fileID: 0}
+  _authenticator: {fileID: 122051080}
   _tickRate: 80
   _patchLingeringProcessBug: 0
+--- !u!114 &122051080
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 122051075}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6e14c9d124a34088997b913c31822e0b, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::ColiseumAdmission
+  _timeout: 5
 --- !u!4 &122051078
 Transform:
   m_ObjectHideFlags: 0

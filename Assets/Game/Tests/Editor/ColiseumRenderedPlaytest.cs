@@ -54,7 +54,7 @@ public static partial class ColiseumPlayScenarios
         rider.rb.linearVelocity = Vector3.zero;
         Assert.IsTrue(dash.StartDash(Vector3.up));
         float still = rider.rb.linearVelocity.y;
-        Assert.AreEqual(88.66f,still,.001f);
+        Assert.AreEqual(60f,still,.001f);
         var duration = typeof(DashAbility).GetProperty("BurstDuration",BindingFlags.Instance|BindingFlags.NonPublic);
         var endTime = typeof(DashAbility).GetField("endTime",PrivateInstance);
         Assert.AreEqual(.1f,(float)endTime.GetValue(dash) - Time.time,.0001f);
@@ -64,7 +64,7 @@ public static partial class ColiseumPlayScenarios
         rider.moveInput = Vector2.up;
         rider.rb.linearVelocity = Vector3.zero;
         Assert.IsTrue(dash.StartDash(Vector3.up));
-        Assert.AreEqual(88.66f,rider.rb.linearVelocity.y,.001f);
+        Assert.AreEqual(60f,rider.rb.linearVelocity.y,.001f);
         Assert.AreEqual(.35f,(float)endTime.GetValue(dash) - Time.time,.0001f);
     }
 
@@ -103,6 +103,7 @@ public static partial class ColiseumPlayScenarios
     public static IEnumerator FieldArtPreview()
     {
         yield return StartHost(liveCombat:true);
+        yield return new WaitForSeconds(2.5f);
         Vector3 point = new Vector3(25,65,-54);
         var factory = typeof(CosmicFieldVisual).GetMethod("Create",BindingFlags.Static|BindingFlags.NonPublic);
         foreach (var ability in new[] {AbilityId.AttractThrow,AbilityId.AccretionJet})
@@ -119,7 +120,7 @@ public static partial class ColiseumPlayScenarios
                 Assert.AreEqual("Boundary/Cel Field",blade.sharedMaterial.shader.name);
                 Assert.NotNull(blade.sharedMaterial.mainTexture);
                 Assert.That(blade.bounds.size.magnitude,Is.InRange(3f,50f));
-                var eye = ability==AbilityId.AttractThrow ? new Vector3(5,2.4f,6) : new Vector3(14,8,19);
+                var eye = ability==AbilityId.AttractThrow ? new Vector3(12,5.2f,16) : new Vector3(14,8,19);
                 var target = point + Vector3.up*(ability==AbilityId.AttractThrow ? .4f : 3f);
                 yield return ContactPhoto(ability.ToString(),target+eye,target);
             }
@@ -237,7 +238,7 @@ public static partial class ColiseumPlayScenarios
             }
             yield return Until(()=>victim.Respawning,"Missing authoritative "+(fall ? "fall" : "elimination")+" penalty on "+body.name,1);
             double deadline=match.NetworkTime+victim.RespawnRemaining;
-            Assert.That(victim.RespawnRemaining,Is.EqualTo(fall ? 2f : 4f).Within(.065f));
+            Assert.That(victim.RespawnRemaining,Is.EqualTo(fall ? 4f : 6f).Within(.065f));
             Assert.AreEqual(fall,victim.VoidRespawn);
             Assert.IsFalse(match.CarryingStar(victim));
             Assert.IsFalse((bool)Server(match,"ServerStarAction",victim,false,Vector3.forward,false));
@@ -252,7 +253,7 @@ public static partial class ColiseumPlayScenarios
             yield return new WaitForEndOfFrame();
             var visible=body.GetComponentsInChildren<Renderer>().Where(r=>r.enabled && !r.forceRenderingOff).ToArray();
             Assert.IsEmpty(visible,"Visible during penalty: "+string.Join(", ",visible.Select(r=>r.name)));
-            yield return Until(()=>victim.RespawnRemaining<.58f,"No pod final approach",5);
+            yield return Until(()=>victim.RespawnRemaining<.58f,"No pod final approach",7);
             Assert.Less((body.rb.position-atDeath).sqrMagnitude,.001f,"Dead fighter moved under input or knockback");
             var pod=GameObject.Find("Alien rematerializer");
             Assert.NotNull(pod);
@@ -266,7 +267,7 @@ public static partial class ColiseumPlayScenarios
             float releaseOffset=(float)(match.NetworkTime-deadline);
             Assert.IsFalse(victim.ServerTryApplyCityHit(attacker,5),"Missing deployment protection");
             if(body==rider && !fall) yield return Photograph("pod-release");
-            Debug.Log($"[Rescue pod] {(body==rider ? "owner" : "CPU")} {(fall ? "void 2.00" : "elimination 4.00")} seconds, release error {releaseOffset:F3}s");
+            Debug.Log($"[Rescue pod] {(body==rider ? "owner" : "CPU")} {(fall ? "void 4.00" : "elimination 6.00")} seconds, release error {releaseOffset:F3}s");
             yield return new WaitForSeconds(1);
             Assert.IsTrue(victim.ServerTryApplyCityHit(attacker,1),"Protection did not expire");
         }
@@ -412,6 +413,9 @@ public static partial class ColiseumPlayScenarios
         yield return null;
         const int samples=60;
         int broken=0;
+        var panels = (PurrNet.SyncDictionary<int, CityPanelState>)typeof(BoundaryMatchController)
+            .GetField("CityPanels", PrivateInstance).GetValue(match);
+        int alreadyBroken = panels.Count(pair => pair.Value.broken);
         var frameTimes = new float[samples];
         for (int pass=0; pass<2; pass++)
         {
@@ -456,7 +460,11 @@ public static partial class ColiseumPlayScenarios
             File.WriteAllText(Path.Combine(EvidenceDir,destruction ? "editor-destruction-metrics.txt" : "editor-intact-metrics.txt"),
                 System.FormattableString.Invariant($"width={Screen.width} height={Screen.height} samples={samples} broken={broken} editor_console_errors={errors} fps={samples/elapsed:F2} mean_frame_ms={elapsed*1000/samples:F2} p95_frame_ms={p95:F2} max_frame_ms={frameTimes[samples-1]:F2} peak_strike_ms={peakStrikeMs:F3} peak_impact_frame_ms={peakImpactFrameMs:F2} frames_over_16_6ms={overBudget} editor_mean_batches={(batchSamples==0 ? -1 : (double)draws/batchSamples):F1} editor_peak_gc_bytes={(gcSamples==0 ? -1 : maxGc)} main_thread_peak_fracture_call_gc_bytes={peakFractureCallGc}"));
         }
-        Assert.AreEqual(3,broken);
+        // A Slam also fractures adjacent exposed panels. Verify every target and
+        // reconcile the returned count with the authoritative changes.
+        foreach (var hit in rays) Assert.IsFalse(hit.collider.enabled, "A targeted tile survived its Slam");
+        Assert.That(broken, Is.InRange(rays.Count, rays.Count * CityFractureRules.Budget(CityImpactKind.Slam)));
+        Assert.AreEqual(panels.Count(pair => pair.Value.broken) - alreadyBroken, broken);
         Assert.That(peakArenaBatches, Is.InRange(1L, 150L), "Arena batch budget across eight bearings");
     }
 
@@ -607,13 +615,26 @@ public static partial class ColiseumPlayScenarios
                     Vector3.down, out var hit, .3f, 1 << 3, QueryTriggerInteraction.Ignore) || hit.collider != box)
                     continue;
                 broken += match.ServerFracture(CityImpactKind.Slam, hit.point, Vector3.down, 120, null, 0);
-                if (broken == 2) break;
+                // The split seed varies. Two hits can leave all fragments in
+                // persistent slots, or a single hit can break several tiles.
+                if (broken >= 2 && chunks.Any(pair => pair.Key >= 8 && pair.Value.motion == CityChunkMotion.Stasis))
+                    break;
             }
-            Assert.AreEqual(2, broken);
+            Assert.GreaterOrEqual(broken, 2);
             Assert.IsTrue(shardRenderers.Any(renderer => renderer.enabled), "Fracture did not activate a pooled GPU shard burst");
+            Assert.IsTrue(chunks.Any(pair => pair.Key >= 8 && pair.Value.motion == CityChunkMotion.Stasis),
+                "No expiring debris slot was allocated");
             int mediumSlot = chunks.First(pair => pair.Key >= 8 && pair.Value.motion == CityChunkMotion.Stasis).Key;
             var medium = pool.GetChild(mediumSlot);
             Assert.IsTrue(medium.gameObject.activeSelf);
+            // Isolate expiry from the separate below-horizon cleanup. A random
+            // launch from the skybridge can miss every lower terrace.
+            var timed=chunks[mediumSlot];
+            Assert.IsTrue(Physics.Raycast(new Vector3(0,15,193),Vector3.down,out var deck,5,1<<3));
+            timed.origin=deck.point+Vector3.up*4;
+            timed.velocity=Vector3.down;
+            timed.rotation=Quaternion.identity;
+            chunks[mediumSlot]=timed;
             AbilityImpactVfx.PlayImpact(AbilityId.Slice, eye.transform.position + eye.transform.forward * 4f);
             var impactPool = GameObject.Find("Ability Impact VFX Pool").transform;
             int impactPoolSize = impactPool.childCount;
@@ -652,9 +673,27 @@ public static partial class ColiseumPlayScenarios
             type.GetField(field, BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
         Directory.CreateDirectory(EvidenceDir);
         File.WriteAllText(Path.Combine(EvidenceDir, "pooling-lighting-metrics.txt"),
-            System.FormattableString.Invariant($"medium_return_seconds={returnSeconds:F3} gpu_shard_slots={shardRenderers.Length} debris_slots={debris.Length} shadow_casters=0 shards_with_colliders=0 tiles={tiles.Length} contribute_gi={gi} baked_tiles={baked} scene_lightmaps={lightmapCount} debris_tick_samples={Meter(debrisType, "EditorAllocationSamples")} debris_peak_measured_frame_gc_bytes={Meter(debrisType, "EditorPeakAllocationBytes")} projectile_tick_samples={Meter(projectileType, "EditorAllocationSamples")} projectile_peak_measured_frame_gc_bytes={Meter(projectileType, "EditorPeakAllocationBytes")} projectile_cast_gc_bytes={projectileCastBytes} ability_vfx_samples=60 ability_vfx_peak_gc_bytes={vfxPeak}"));
+            System.FormattableString.Invariant($"medium_return_seconds={returnSeconds:F3} gpu_shard_slots={shardRenderers.Length} debris_slots={pool.childCount} shadow_casters=0 shards_with_colliders=0 tiles={tiles.Length} contribute_gi={gi} baked_tiles={baked} scene_lightmaps={lightmapCount} debris_tick_samples={Meter(debrisType, "EditorAllocationSamples")} debris_peak_measured_frame_gc_bytes={Meter(debrisType, "EditorPeakAllocationBytes")} projectile_tick_samples={Meter(projectileType, "EditorAllocationSamples")} projectile_peak_measured_frame_gc_bytes={Meter(projectileType, "EditorPeakAllocationBytes")} projectile_cast_gc_bytes={projectileCastBytes} ability_vfx_samples=60 ability_vfx_peak_gc_bytes={vfxPeak}"));
         Assert.Greater((int)Meter(projectileType, "EditorAllocationSamples"), 0, "No live server projectile tick was measured");
         Assert.Greater((int)Meter(debrisType, "EditorAllocationSamples"), 0, "No debris tick was measured");
+    }
+
+    public static IEnumerator FlareOnlyBreaksOwnDeckWhenAimingDown()
+    {
+        yield return StartHost(liveCombat:true, tactical:new[]{AbilityId.Hollow,AbilityId.AttractThrow,AbilityId.Echo});
+        var match = BoundaryMatchController.Instance;
+        var caster = rider.GetComponent<BoundaryPlayerState>();
+        var kit = rider.GetComponent<PlayerAbilities>();
+        Assert.IsTrue(Physics.Raycast(new Vector3(0,15,193), Vector3.down, out var floor, 5, 1<<3));
+        Place(rider, floor.point);
+        yield return new WaitForSeconds(.25f);
+        Assert.IsTrue(rider.IsGrounded);
+        foreach (var aim in new[] { Vector3.right, (Vector3.right + Vector3.up * .1f).normalized, Vector3.down })
+        {
+            Vector3 origin = HollowAbility.GetBlastOrigin(rider.transform.position, aim);
+            Server(kit, "CarveStarFlare", origin, aim, caster);
+            Assert.AreEqual(aim.y >= 0, floor.collider.enabled, "Supporting panel after flare aimed " + aim);
+        }
     }
 
     public static IEnumerator RenderedSlabLanding()
@@ -691,15 +730,25 @@ public static partial class ColiseumPlayScenarios
         }
         Assert.IsTrue(FindLane());
         Place(rider,floor.point); yield return new WaitForSeconds(.25f);
-        Look(wall.point); yield return null;
+        // Aim level from the actual eye. The lane probe starts at 2 m,
+        // slightly below the eye, and a downward cast opts into floor damage.
+        var target=wall.point;
+        target.y=eye.transform.position.y+.55f;
+        Look(target); yield return null;
         yield return Photograph("distant-wall-before");
         Server(kit,"UseSlot",0);
         yield return Until(()=>!wall.collider.enabled,"Real Star Flare did not hit distant wall",4);
-        Assert.IsTrue(floor.collider.enabled && rider.IsGrounded,"Firing destroyed the supporting floor");
+        Assert.IsTrue(floor.collider.enabled,$"Firing destroyed {floor.collider.name} at {floor.point} under {rider.TransitPhysicsFeet}, " +
+            $"aim={typeof(PlayerAbilities).GetField("serverHollowDirection",PrivateInstance).GetValue(kit)}, " +
+            $"body={typeof(PlayerAbilities).GetField("flareFooting",PrivateInstance).GetValue(kit)}");
+        yield return Until(()=>rider.IsGrounded && Mathf.Abs(rider.TransitPhysicsFeet.y-floor.point.y)<.4f,
+            "Recoil displaced the rider from the supporting floor",.35f);
         yield return Photograph("distant-wall-hit");
-        // Star Flare vaporizes debris inside its beam. Use a separate Slice impact after reset.
-        yield return new WaitForSeconds(1f);
-        Assert.IsTrue(FindLane(), "Missing secondary wall");
+        Assert.IsTrue(city.transform.Find("Stasis debris pool").GetComponentsInChildren<MeshRenderer>()
+            .Any(renderer=>renderer.enabled),"Star Flare should eject visible debris");
+        // Use a separate Slice impact after reset.
+        var activeFlare = typeof(PlayerAbilities).GetField("serverHollowRoutine", PrivateInstance);
+        yield return Until(() => activeFlare.GetValue(kit) == null, "The previous beam never stopped", HollowAbility.BlastDuration + 2f);
         // Start a fresh fracture round so the first eight persistent slots are available.
         Server(match, "ServerResetFractures");
         Server(city, "ResetChunks"); // An already-empty sync dictionary emits no Clear operation.
@@ -709,8 +758,16 @@ public static partial class ColiseumPlayScenarios
         yield return new WaitForSeconds(.25f);
         Look(wall.point);
         yield return null;
-        Assert.Greater(match.ServerFracture(CityImpactKind.Slice,wall.point+wall.normal,-wall.normal,120,null,4),0);
+        // Use the verified open lane. A perpendicular ray can hit a different
+        // cladding panel first and leave only temporary pieces in the pool.
+        var approach = (wall.point - (floor.point + Vector3.up * 2f)).normalized;
+        var owners=(Dictionary<Collider,int>)typeof(CityFractureWorld).GetField("panelByCollider",PrivateInstance).GetValue(city);
+        var panels=(IList)typeof(CityFractureWorld).GetField("panels",PrivateInstance).GetValue(city);
+        Assert.Greater(match.ServerFracture(CityImpactKind.Slice, wall.point - approach, approach, 120, null, 4), 0);
+        Assert.IsFalse(wall.collider.enabled, "Slice did not fracture the selected modular wall");
         var movingPool=city.transform.Find("Stasis debris pool");
+        var settledChunks = (PurrNet.SyncDictionary<int, CityChunkState>)typeof(BoundaryMatchController)
+            .GetField("CityChunks", PrivateInstance).GetValue(match);
         MeshCollider airborne=null;
         CosmicAttachment captured=default;
         Vector3 anchoredAt=default;
@@ -720,50 +777,63 @@ public static partial class ColiseumPlayScenarios
             foreach(var candidate in movingPool.GetComponentsInChildren<MeshCollider>())
             {
                 if(candidate.isTrigger || !candidate.enabled) continue;
+                int slot=candidate.transform.GetSiblingIndex();
+                if (!settledChunks.TryGetValue(slot,out var flying) || flying.velocity==Vector3.zero) continue;
                 Vector3 delta=candidate.bounds.center-origin;
                 if(!Physics.Raycast(origin,delta.normalized,out var h,delta.magnitude+2f,(1 << 3) | (1 << LayerMask.NameToLayer("Debris")),QueryTriggerInteraction.Ignore) ||
                     h.collider!=candidate || !GrappleAbility.IsAimWithinServerFacing(rider.CityFacing,delta)) continue;
                 Server(kit,"ServerGrapple",origin,h.point,null,-1);
                 var sync=(PurrNet.SyncVar<CosmicAttachment>)typeof(PlayerAbilities).GetField("grappleAttachment",PrivateInstance).GetValue(kit);
-                if(sync.value.support<6 || !sync.value.TryResolve(rider.transform,null,out anchoredAt)) continue;
+                if(sync.value.support!=6+slot || !sync.value.TryResolve(rider.transform,null,out anchoredAt)) continue;
                 airborne=candidate;
                 captured=sync.value;
                 return true;
             }
             return false;
         },"No airborne structural slab accepted the grapple",1.5f);
-        yield return new WaitForFixedUpdate();
-        yield return new WaitForFixedUpdate();
-        Assert.IsTrue(captured.TryResolve(rider.transform,null,out var movedAnchor));
-        Assert.Greater((movedAnchor-anchoredAt).magnitude,.015f,"Rope stayed at the original impact point");
+        // Fixed steps can share a single network timestamp during a slow frame.
+        yield return Until(()=>captured.TryResolve(rider.transform,null,out var movedAnchor) &&
+            (movedAnchor-anchoredAt).magnitude>.015f,"Rope stayed at the original impact point",.5f);
         yield return Photograph("grapple-flying-slab");
         if(rider.MovementSuppressed) Server(kit,"BasePress",AbilityId.Grapple);
         Assert.NotNull(airborne);
-        // Break an exposed modular tile above the promenade for the persistent landing.
-        if (wall.collider.enabled)
-            match.ServerFracture(CityImpactKind.Hollow,wall.point+wall.normal*2f,-wall.normal,160,null,4);
+        // A random Slice can send all the fragments over the void. For the landing
+        // check, drop a real walkable fragment from this breach above the promenade.
+        // Preserve its seed, size and mesh. The game must resolve the fall and settle.
+        int dropSlot = -1;
+        foreach (var pair in settledChunks)
+        {
+            if (pair.Key >= 8 || !CityFractureRules.SupportsFighter(pair.Value.size)) continue;
+            if (pair.Value.seed%panels.Count != owners[wall.collider]) continue;
+            if (dropSlot < 0 || pair.Value.size.sqrMagnitude > settledChunks[dropSlot].size.sqrMagnitude)
+                dropSlot = pair.Key;
+        }
+        Assert.GreaterOrEqual(dropSlot, 0, "The wall produced no persistent walkable piece");
+        var fragment = movingPool.GetChild(dropSlot).GetComponent<MeshCollider>();
+        var drop = settledChunks[dropSlot];
+        drop.origin = floor.point + Vector3.up * 6f;
+        drop.velocity = Vector3.down * 2f;
+        drop.startedAt = match.NetworkTime;
+        settledChunks[dropSlot] = drop;
         MeshCollider slab=null; RaycastHit topHit=default;
-        var pool=city.transform.Find("Stasis debris pool");
         // Nearby fragments can still roll into the sweep after a single slab settles.
         yield return new WaitForSeconds(5f);
         yield return Until(()=>
         {
-            foreach(var col in pool.GetComponentsInChildren<MeshCollider>())
+            var col = fragment;
+            if (!city.IsSettledHero(col) || col.isTrigger || !col.enabled || col.bounds.size.y>4 || col.transform.position.y<0) return false;
+            // Irregular fragments can have empty space at their bounds center.
+            for (int x=-1;x<=1;x++)
+            for (int z=-1;z<=1;z++)
             {
-                if(!city.IsSettledHero(col) || col.isTrigger || !col.enabled || col.bounds.size.y>4 || col.transform.position.y<0) continue;
-                // Irregular fragments can have empty space at their bounds center.
-                for (int x=-1;x<=1;x++)
-                for (int z=-1;z<=1;z++)
-                {
-                    var probe=col.bounds.center+Vector3.Scale(col.bounds.extents,new Vector3(.45f*x,1,.45f*z))+Vector3.up;
-                    if(!col.Raycast(new Ray(probe,Vector3.down),out var h,col.bounds.size.y+2) || h.normal.y<.8f) continue;
-                    if(!Physics.Raycast(h.point+Vector3.up*1.6f,Vector3.down,out var nearest,2,~0,QueryTriggerInteraction.Ignore) || nearest.collider!=col) continue;
-                    // Require a clear ball-width lane as well as a point contact for the feet.
-                    if (!Physics.SphereCast(h.point + Vector3.up * 1.35f, StarMatchState.BallRadius,
-                        Vector3.down, out var sphereHit, 1.35f, (1 << 3) | LayerMask.GetMask("Debris"),
-                        QueryTriggerInteraction.Ignore) || sphereHit.collider != col) continue;
-                    slab=col; topHit=h; return true;
-                }
+                var probe=col.bounds.center+Vector3.Scale(col.bounds.extents,new Vector3(.45f*x,1,.45f*z))+Vector3.up;
+                if(!col.Raycast(new Ray(probe,Vector3.down),out var h,col.bounds.size.y+2) || h.normal.y<.8f) continue;
+                if(!Physics.Raycast(h.point+Vector3.up*1.6f,Vector3.down,out var nearest,2,~0,QueryTriggerInteraction.Ignore) || nearest.collider!=col) continue;
+                // Require a clear ball-width lane as well as a point contact for the feet.
+                if (!Physics.SphereCast(h.point + Vector3.up * 1.35f, StarMatchState.BallRadius,
+                    Vector3.down, out var sphereHit, 1.35f, (1 << 3) | LayerMask.GetMask("Debris"),
+                    QueryTriggerInteraction.Ignore) || sphereHit.collider != col) continue;
+                slab=col; topHit=h; return true;
             }
             return false;
         },"No solid rubble came to rest above the deck",8);
@@ -785,18 +855,51 @@ public static partial class ColiseumPlayScenarios
         var settled = slab.attachedRigidbody;
         Assert.NotNull(settled);
         Assert.IsTrue(settled.isKinematic);
-        var settledChunks = (PurrNet.SyncDictionary<int, CityChunkState>)typeof(BoundaryMatchController)
-            .GetField("CityChunks", PrivateInstance).GetValue(match);
         Assert.IsTrue(settledChunks.TryGetValue(slab.transform.GetSiblingIndex(), out var settledState));
         double settledAge = match.NetworkTime - settledState.startedAt;
         var settledPose = settled.position;
         yield return ContactPhoto("landed-debris",rider.transform.position+new Vector3(6,4,-6),rider.TransitPhysicsFeet);
         yield return new WaitForSeconds(20);
         Assert.IsTrue(slab.gameObject.activeInHierarchy && rider.IsGrounded,"Residue disappeared under a standing fighter");
-        Assert.That(Vector3.Distance(settledPose, settled.position), Is.LessThan(.01f));
+        float drift = Vector3.Distance(settledPose, settled.position);
+        Assert.That(drift, Is.LessThan(.01f));
+        var caster = rider.GetComponent<BoundaryPlayerState>();
+        var level = HollowAbility.GetBlastOrigin(rider.transform.position, Vector3.forward);
+        Server(kit, "CarveStarFlare", level, Vector3.forward, caster);
+        Server(kit, "DamageStarFlare", level, Vector3.forward, .02f, caster);
+        Assert.IsTrue(city.IsSettledHero(slab), "A level flare vaporized the slab under the caster");
+        int slot = slab.transform.GetSiblingIndex();
+        settledState.origin = Vector3.up * (BoundarySkyline.HorizonY - 4f);
+        settledState.velocity = Vector3.down;
+        settledState.startedAt = match.NetworkTime;
+        settledChunks[slot] = settledState;
+        yield return Until(() => !settledChunks.ContainsKey(slot), "Lost slab occupied a permanent slot below the void", 1);
         File.WriteAllText(Path.Combine(EvidenceDir, "hero-slab-metrics.txt"),
-            System.FormattableString.Invariant($"is_kinematic={settled.isKinematic} settled_age_at_selection_seconds={settledAge:F3} support_seconds=20 position_delta_m={Vector3.Distance(settledPose, settled.position):F4}"));
+            System.FormattableString.Invariant($"is_kinematic={settled.isKinematic} settled_age_at_selection_seconds={settledAge:F3} support_seconds=20 position_delta_m={drift:F4}"));
         Debug.Log($"[Rendered debris] {wall.distance:F1} m shot, caster floor intact, fighter stood on {slab.name} for 20 s.");
+    }
+
+    private static void TapStarControl(BoundaryHUD hud)
+    {
+        // Grab completes on press. Only a press that began with possession can fire.
+        if ((bool)Server(hud,"PressStar")) Server(hud,"ReleaseStar");
+    }
+
+    public static IEnumerator OperatorCanGrabAndRelease()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        var hud = Object.FindFirstObjectByType<BoundaryHUD>();
+        var owner = rider.GetComponent<BoundaryPlayerState>();
+        yield return Until(() => match.Stars.active && GameObject.Find("Grab or throw Star Ball"),
+            "Missing Star Ball control",4);
+        rider.rb.position = rider.transform.position = match.Stars.ball;
+        rider.rb.linearVelocity = Vector3.zero;
+        Physics.SyncTransforms();
+        TapStarControl(hud);
+        yield return Until(() => match.CarryingStar(owner),"Operator did not grab the ball",2);
+        TapStarControl(hud);
+        yield return Until(() => !match.CarryingStar(owner),"Operator did not release the ball",2);
     }
 
     // Interactive QA only. The driver steers the owner with a normal Input System stick.
@@ -879,7 +982,7 @@ public static partial class ColiseumPlayScenarios
                     ((!carry && stars.carrier==0 && Vector3.Distance(stars.ball,rider.transform.position)<3.3f) || shotClear))
                 {
                     nextInteract=elapsed+.3f;
-                    Server(hud,"StarAction");
+                    TapStarControl(hud);
                 }
                 if(contest && elapsed>nextHop)
                 {
@@ -907,7 +1010,7 @@ public static partial class ColiseumPlayScenarios
                         if(word=="grapple") Server(kit,"BasePress",AbilityId.Grapple);
                         if(word=="dash") Server(kit,"BasePress",AbilityId.Dash);
                         if(word.StartsWith("look=")) facing=word.Substring(5);
-                        if(word=="grab" || word=="throw") Server(hud,"StarAction");
+                        if(word=="grab" || word=="throw") TapStarControl(hud);
                         if(word=="lob") Server(kit,"StarButton",true,Vector3.up,false);
                         if(word=="drop") Server(kit,"StarButton",true,Vector3.down,false);
                         if(word=="flare") Server(kit,"UseSlot",0);
@@ -1007,7 +1110,8 @@ public static partial class ColiseumPlayScenarios
                     yield return tick;
                     peak = Mathf.Max(peak, rider.rb.position.y);
                 }
-                Assert.That(peak - start.y, fromWall ? Is.InRange(5f, 6.6f) : Is.InRange(3.5f, 4.3f));
+                // Ballistic rise scales with the square of the launch impulse.
+                Assert.That(peak - start.y, fromWall ? Is.InRange(4.05f, 5.35f) : Is.InRange(2.84f, 3.48f));
                 if (fromWall) Assert.Greater(start.x - rider.rb.position.x, 4f, "Jump failed to clear the wall");
             }
         }
@@ -1026,10 +1130,10 @@ public static partial class ColiseumPlayScenarios
         yield return StartHost();
         Assert.AreEqual(Vector3.down*30f,Physics.gravity);
         Assert.AreEqual(PlayerMovement.DefaultMaxSpeed, rider.maxSpeed);
-        Assert.AreEqual(50f,rider.wallJumpUp+rider.wallJumpSide);
+        Assert.AreEqual(45f,rider.wallJumpUp+rider.wallJumpSide);
         Assert.AreEqual(90f,rider.acceleration);
         Assert.AreEqual(60f,rider.inputSmoothing);
-        Assert.AreEqual(25.5f,rider.jumpForce);
+        Assert.AreEqual(22.95f,rider.jumpForce);
         Assert.AreEqual(90f,rider.airborneAcceleration);
         Place(rider,ColiseumLandmarks.Station+Vector3.up*8);
         rider.rb.linearVelocity = Vector3.right * (PlayerMovement.DefaultMaxSpeed + 5f);

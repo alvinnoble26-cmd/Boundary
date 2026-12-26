@@ -19,6 +19,8 @@ public class ControlLayoutEditorUI : MonoBehaviour
     private GameObject editButton;
     private GameObject editorPanel;
     private RectTransform workspace;
+    private RectTransform topBar;
+    private bool atTop = true;
     private Slider sensitivitySlider;
     private static readonly string[] baseIds = { "Dash", "Grapple", "Slice" };
     private bool coliseum;
@@ -53,24 +55,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
         workspace = (RectTransform)CreateImage(editorPanel.transform, "ControlWorkspace", theme != null ? theme.background : new Color(0.018f, 0.055f, 0.13f, 1f)).transform;
         StretchToParent(workspace);
 
-        RectTransform topBar = (RectTransform)CreateImage(editorPanel.transform, "TopBar", theme != null ? theme.panel : DeepNavy).transform;
-        topBar.anchorMin = new Vector2(0f, 1f);
-        topBar.anchorMax = new Vector2(1f, 1f);
-        topBar.pivot = new Vector2(0.5f, 1f);
-        topBar.anchoredPosition = Vector2.zero;
-
-        // Let the toolbar move away from controls placed along the top edge.
-        bool atTop = true;
-        void PositionToolbar()
-        {
-            Vector2 lower = ControlLayoutSettings.SafeScreenAnchor(Vector2.zero);
-            Vector2 upper = ControlLayoutSettings.SafeScreenAnchor(Vector2.one);
-            float y = atTop ? upper.y : lower.y;
-            topBar.anchorMin = new Vector2(lower.x, y);
-            topBar.anchorMax = new Vector2(upper.x, y);
-            topBar.pivot = new Vector2(.5f, atTop ? 1f : 0f);
-            topBar.anchoredPosition = Vector2.zero;
-        }
+        topBar = (RectTransform)CreateImage(editorPanel.transform, "TopBar", theme != null ? theme.panel : DeepNavy).transform;
         PositionToolbar();
         CreateButton(topBar, "Move bar", new Vector2(0, 1), new Vector2(90, -158),
             new Vector2(150, 58), DeepNavy, () => { atTop = !atTop; PositionToolbar(); });
@@ -173,9 +158,25 @@ public class ControlLayoutEditorUI : MonoBehaviour
         }
     }
 
+    private void PositionToolbar()
+    {
+        Vector2 lower = ControlLayoutSettings.SafeScreenAnchor(Vector2.zero);
+        Vector2 upper = ControlLayoutSettings.SafeScreenAnchor(Vector2.one);
+        float y = atTop ? upper.y : lower.y;
+        Vector2 min = new Vector2(lower.x, y);
+        Vector2 max = new Vector2(upper.x, y);
+        Vector2 pivot = new Vector2(.5f, atTop ? 1f : 0f);
+        if (topBar.anchorMin == min && topBar.anchorMax == max && topBar.pivot == pivot) return;
+        topBar.anchorMin = min;
+        topBar.anchorMax = max;
+        topBar.pivot = pivot;
+        topBar.anchoredPosition = Vector2.zero;
+    }
+
     private void Update()
     {
         UpdateEditButtonVisibility();
+        if (editorPanel && editorPanel.activeInHierarchy) PositionToolbar();
     }
 
     private void UpdateEditButtonVisibility()
@@ -192,6 +193,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
     {
         optionsMenu.SetActive(false);
         editorPanel.SetActive(true);
+        PositionToolbar();
         Canvas.ForceUpdateCanvases();
         ApplyWorkingLayout(ControlLayoutSettings.Load());
         editorPanel.transform.SetAsLastSibling();

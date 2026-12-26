@@ -16,20 +16,22 @@ function fixture({uid = "buyer", signed = {}, receipt, failWrite = false, reject
     collection: (name) => ({doc: (id) => ref(`${name}/${id}`)}),
     runTransaction: async (callback) => {
       const staged = [];
-      await callback({
+      const result = await callback({
         get: async (reference) => ({exists: records.has(reference.path), data: () => records.get(reference.path)}),
-        set: (reference, data) => staged.push([reference.path, data]),
+        set: (reference, data, options) => staged.push([reference.path,
+          options?.merge ? {...records.get(reference.path),...data} : data]),
         delete: (reference) => staged.push([reference.path, null]),
       });
       if (failWrite) throw new Error("simulated save interruption");
       for (const [key, value] of staged) value ? records.set(key, value) : records.delete(key);
       commits.push(staged);
+      return result;
     },
   };
   const transaction = {bundleId: "com.alvin.entropy", productId: product,
     transactionId: "tx-1", originalTransactionId: "original-1", environment: "Sandbox", ...signed};
   const modules = {
-    "./dyson-queue": {}, "./coliseum-routing": {},
+    "./dyson-queue": {}, "./coliseum-routing": {}, "./team-match": {}, "./ascent": {},
     "firebase-functions/v2/firestore": {onDocumentCreated: (_, handler) => handler},
     "firebase-functions/v2/https": {onRequest: (_, handler) => handler},
     "firebase-functions/v2/scheduler": {onSchedule: (_, handler) => handler},
@@ -124,4 +126,58 @@ test("Existing paid products retain their mapping", async () => {
     assert.equal((await f.request({productId: id, jws: f.jws})).status, 200);
     assert.equal(f.records.get(`players/buyer/skins/${skin}`).owned, true);
   }
+});
+
+for (const skin of ["burponaut", "flipshred", "solmolt"]) {
+  const id = "com.alvin.entropy.skin." + skin;
+  test(skin + " verifies and restores only the purchased skin", async () => {
+    const f = fixture({signed: {productId: id}});
+    assert.equal((await f.request({productId: product, jws: f.jws})).status, 400);
+    assert.equal(f.records.size, 0);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await f.request({productId: id, jws: f.jws});
+      assert.equal(result.status, 200);
+      assert.equal(result.payload.skinId, skin);
+    }
+    assert.equal(f.records.size, 2);
+    assert.equal(f.records.get("players/buyer/skins/" + skin).owned, true);
+    const restored = fixture({uid: "replacement", receipt: {status: 0, environment: "Sandbox",
+      receipt: {bundle_id: "com.alvin.entropy", in_app: [{product_id: id,
+        transaction_id: "legacy", original_transaction_id: "legacy-original"}]}}});
+    assert.equal((await restored.request({productId: id, receipt: JSON.stringify({
+      Store: "AppleAppStore", Payload: "mock-receipt",
+    })})).status, 200);
+    assert.equal(restored.records.get("players/replacement/skins/" + skin).productId, id);
+  });
+}
+
+test("restoring Apple over a Shard unlock and refunding leaves earned ownership intact",async()=>{
+  const f=fixture({receipt:{status:0,receipt:{bundle_id:"com.alvin.entropy",
+    in_app:[{product_id:product,transaction_id:"tx-1",cancellation_date:"refunded"}]}}});
+  const key="players/buyer/skins/stripes";
+  f.records.set(key,{owned:true,ascentOwned:true,ascentSource:"shards",ascentEarnedAt:121});
+  f.records.set("players/buyer",{selectedSkin:"stripes"});
+  assert.equal((await f.request()).status,200);
+  assert.equal(f.records.get(key).ascentOwned,true);
+  const r=await f.request({productId:product,receipt:JSON.stringify({Store:"AppleAppStore",Payload:"receipt"})});
+  assert.equal(r.status,200);
+  assert.equal(r.payload.owned,true);
+  assert.equal(f.records.get(key).transactionId,undefined);
+  assert.equal(f.records.get(key).ascentSource,"shards");
+  assert.equal(f.records.get("players/buyer").selectedSkin,"stripes");
+});
+
+test("signed revocation clears only the corresponding Apple skin and keeps other selections",async()=>{
+  const f=fixture({signed:{revocationDate:456}});
+  const key="players/buyer/skins/stripes";
+  f.records.set(key,{owned:true,transactionId:"tx-1",acquisitionType:"apple_iap"});
+  f.records.set("players/buyer",{selectedSkin:"solmolt"});
+  const result=await f.request();
+  assert.equal(result.status,200);
+  assert.equal(result.payload.owned,false);
+  assert.equal(f.records.has(key),false);
+  assert.equal(f.records.get("players/buyer").selectedSkin,"solmolt");
+  f.records.set(key,{owned:true,transactionId:"newer-order"});
+  assert.equal((await f.request()).status,400);
+  assert.equal(f.records.get(key).owned,true);
 });

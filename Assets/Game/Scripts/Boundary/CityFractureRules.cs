@@ -38,7 +38,8 @@ public static class CityFractureRules
         offset.x * offset.x + offset.z * offset.z <= JetRadius * JetRadius;
     public const float ResidueSeconds=32f;
     public static bool SupportsFighter(Vector3 size) =>
-        (size.x>=1.15f && size.z>=1.15f) || (size.x>=1.15f && size.y>=1.15f) || (size.z>=1.15f && size.y>=1.15f);
+        size.x>=.22f && size.y>=.22f && size.z>=.22f &&
+        ((size.x>=1.15f && size.z>=1.15f) || (size.x>=1.15f && size.y>=1.15f) || (size.z>=1.15f && size.y>=1.15f));
     public const int ChunkCap = 32;
     public const float BurstEnd = 0.35f, StasisEnd = 0.75f, ShieldSeconds = 2f;
 
@@ -82,7 +83,24 @@ public static class CityFractureRules
         }
     }
 
-    public static float Weight(CityImpactKind kind, Vector3 delta, Vector3 forward, float travel)
+    // Structural falloff is independent of player hitboxes and Star Ball impulse range.
+    public const float WellRadius = 28f;
+    public static float StructuralRadius(CityImpactKind kind) => kind switch
+    {
+        CityImpactKind.Attract => WellRadius,
+        CityImpactKind.Jet => JetRadius,
+        // The damaging beam is 3.24 m in radius. Leave a narrow fracture
+        // margin around it instead of erasing adjacent floors nine metres away.
+        CityImpactKind.Hollow => 5f,
+        CityImpactKind.Charge => 5f,
+        CityImpactKind.Repel => 15f,
+        _ => Radius(kind) * 1.4f
+    };
+
+    public static float Weight(CityImpactKind kind, Vector3 delta, Vector3 forward, float travel) =>
+        Weight(kind,delta,forward,travel,Radius(kind));
+
+    public static float Weight(CityImpactKind kind, Vector3 delta, Vector3 forward, float travel, float radius)
     {
         if (kind==CityImpactKind.Jet && delta.y>0 && delta.y<=JetColumnHeight)
             return Mathf.Clamp01(1f-new Vector2(delta.x,delta.z).magnitude/JetRadius);
@@ -107,7 +125,105 @@ public static class CityFractureRules
             if (kind==CityImpactKind.Repel && !ColiseumMap.Selected && distance>2 && along<distance*0.28f) return 0;
             if (kind==CityImpactKind.Spider && along < -1.4f) return 0;
         }
-        return Mathf.Clamp01(1-distance/Radius(kind));
+        return Mathf.Clamp01(1-distance/radius);
+    }
+
+    // A stateless hash keeps the fracture independent of gameplay RNG and frame rate.
+    internal static float Noise(int seed, int lane)
+    {
+        unchecked
+        {
+            uint x=(uint)seed + (uint)lane * 0x9e3779b9u;
+            x=(x^(x>>16))*0x7feb352du;
+            x=(x^(x>>15))*0x846ca68bu;
+            return ((x^(x>>16))&0xffffff)/16777216f;
+        }
+    }
+
+    // Work in metres in the panel's own axes. Each cut partitions one solid into
+    // two disjoint pieces. The caller owns the small scratch buffer.
+    public static int SplitPanel(Bounds[] pieces,Vector3 size,Vector3 contact,float force,int seed)
+    {
+        pieces[0]=new Bounds(Vector3.zero,size);
+        int limit=force<34 ? 1 : Mathf.Min(pieces.Length,2+(int)(Noise(seed,0)*Mathf.Lerp(2,6,force/85f)));
+        int count=1;
+        while (count<limit)
+        {
+            float best=0;
+            int selected=0, axis=0;
+            for (int i=0;i<count;i++)
+            {
+                var dims=pieces[i].size;
+                for (int j=0;j<3;j++)
+                {
+                    if (dims[j]<.64f) continue;
+                    float score=dims[j]*(.65f+.7f*Noise(seed,32*count+3*i+j));
+                    if (score<=best) continue;
+                    best=score;
+                    selected=i;
+                    axis=j;
+                }
+            }
+            if (best==0) break;
+            var cell=pieces[selected];
+            var lo=cell.min;
+            var hi=cell.max;
+            float fraction=Mathf.Lerp(.22f+.56f*Noise(seed,count),
+                Mathf.InverseLerp(lo[axis],hi[axis],contact[axis]),.2f);
+            float cut=Mathf.Lerp(lo[axis],hi[axis],fraction);
+            lo[axis]=hi[axis]=cut;
+            pieces[selected].SetMinMax(cell.min,hi);
+            pieces[count++].SetMinMax(lo,cell.max);
+        }
+        return count;
+    }
+
+    // Preserve long beams and thin glazing. Deep wall volumes shed broad,
+    // irregular floor plates rather than scaled-down cubes.
+    internal static Vector3 PlateSize(Vector3 size,int seed)
+    {
+        size=Vector3.Max(Vector3.one*.12f,Vector3.Min(size,Vector3.one*9f));
+        int axis=size.y<=size.x && size.y<=size.z ? 1 : size.x<size.z ? 0 : 2;
+        if (size[axis]>1.5f && Noise(seed,32)<.65f) axis=1;
+        size[axis]=Mathf.Min(size[axis],Mathf.Lerp(.34f,1.32f,Noise(seed,33)));
+        return size;
+    }
+
+    public static Vector3 DebrisImpulse(CityImpactKind kind, Vector3 incoming, Vector3 offset,
+        Vector3 lever, Vector3 size, float force, float proximity, int seed)
+    {
+        Vector3 radial=offset.sqrMagnitude>.0001f ? offset.normalized : incoming;
+        Vector3 axis=kind switch
+        {
+            CityImpactKind.Attract => -radial,
+            CityImpactKind.Repel or CityImpactKind.Dwarf or CityImpactKind.SoulBreak => radial,
+            CityImpactKind.Jet => Vector3.down + Vector3.ProjectOnPlane(radial,Vector3.up)*.48f,
+            CityImpactKind.Slice => incoming + Vector3.up*Mathf.Sign(lever.y)*.42f,
+            CityImpactKind.Hollow => incoming*.74f + Vector3.ProjectOnPlane(radial,incoming).normalized*
+                Mathf.Lerp(.55f,1.35f,Noise(seed,41)) + Vector3.up*.24f,
+            _ => incoming + lever.normalized*.45f
+        };
+        axis.Normalize();
+        Vector3 scatter = new Vector3(Noise(seed,11),Noise(seed,12),Noise(seed,13))*2f-Vector3.one;
+        // Only deflect across the impulse axis. A pull always pulls and a blast
+        // never throws a shard backwards through its source.
+        float spread=kind==CityImpactKind.Attract ? .16f : .42f;
+        Vector3 path=(axis+Vector3.ProjectOnPlane(scatter,axis)*spread).normalized;
+        float volume=Mathf.Max(.04f,size.x*size.y*size.z);
+        float massFactor=1.45f/(.8f+Mathf.Sqrt(volume)*.43f);
+        float speed=force*Mathf.Lerp(.21f,.62f,proximity)*massFactor*Mathf.Lerp(.78f,1.22f,Noise(seed,14));
+        if (kind==CityImpactKind.Hollow)
+            speed=Mathf.Max(speed,force*Mathf.Lerp(.18f,.36f,Noise(seed,42))*proximity);
+        return path*Mathf.Min(68f,speed);
+    }
+
+    internal static Quaternion Tumble(CityChunkState state,float seconds)
+    {
+        int seed=state.seed;
+        var arm=Vector3.Scale(state.size,new Vector3(Noise(seed,15)-.5f,Noise(seed,16)-.5f,Noise(seed,17)-.5f));
+        Vector3 torque=Vector3.Cross(state.rotation*arm,state.velocity);
+        float rate=Mathf.Min(640f,Mathf.Rad2Deg*3f*torque.magnitude/Mathf.Max(.15f,state.size.sqrMagnitude));
+        return Quaternion.AngleAxis(seconds*rate,torque)*state.rotation;
     }
 
     public static float Damage(float force, float proximity)

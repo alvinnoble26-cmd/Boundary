@@ -23,6 +23,28 @@ public sealed class LobbyPresentation : MonoBehaviour
         SetWaiting();
     }
 
+    private Button start;
+    internal void ShowRoom(string text, bool ready, float progress)
+    {
+        if (!start)
+        {
+            start = ColiseumMatchSearch.MakeButton(transform, "Start match", "Start match",
+                () => FirebaseLobbyManager.I?.StartFullRoom());
+            var rect = (RectTransform)start.transform;
+            rect.anchoredPosition = new Vector2(0, -149);
+            rect.sizeDelta = new Vector2(560, 104);
+            var caption = transform.Find("HostHeading/Subtitle")?.GetComponent<TMP_Text>();
+            if (caption) caption.text = "SHARE YOUR FOUR-DIGIT CODE";
+        }
+        if (waitingVisual) waitingVisual.SetActive(false);
+        if (opponentVisual) opponentVisual.SetActive(false);
+        if (statusText) statusText.color = Color.white;
+        start.interactable = ready;
+        EZRestyle.SetSelected(start, ready);
+        SetStatus(text);
+        SetProgress(progress);
+    }
+
     public void SetWaiting()
     {
         if (waitingVisual != null) waitingVisual.SetActive(true);

@@ -15,9 +15,12 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
 {
     private const string Prefix="[Metro smoke] ";
     // This development-only tool exercises the legacy breakable span and transit interchange.
+    internal static bool LegacyQueueFixture { get; private set; }
     internal static bool UsesPreviousMetropolis { get; private set; }
     internal static readonly bool Rendered = Array.IndexOf(Environment.GetCommandLineArgs(),"-overthrow-rendered")>=0 &&
         Array.IndexOf(Environment.GetCommandLineArgs(),"-overthrow-smoke")>=0;
+    // Client-only smoke against a dedicated test allocation. No server debug commands.
+    private string allocatedHost;
     private bool host;
     private bool overthrow;
     private bool rejoin;
@@ -69,10 +72,12 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
         }
         net.startServerFlags=0;
         net.startClientFlags=0;
-        udp.localValidationOnly=true;
+        if (!host && overthrow && Environment.GetEnvironmentVariable("BOUNDARY_TEST_SIZE") != null)
+            allocatedHost=Environment.GetEnvironmentVariable("BOUNDARY_TEST_HOST");
+        udp.localValidationOnly=string.IsNullOrEmpty(allocatedHost);
         udp.address="127.0.0.1";
         udp.serverPort=port;
-        udp.maxConnections=2;
+        udp.maxConnections = int.TryParse(Environment.GetEnvironmentVariable("BOUNDARY_TEST_SIZE"), out int n) ? n : 2;
         var driver=FindFirstObjectByType<ServerSceneDriver>();
         if (driver!=null) driver.enabled=false;
         QualitySettings.vSyncCount=0;
@@ -97,7 +102,13 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
     private IEnumerator Run()
     {
         yield return null;
+        if (overthrow && int.TryParse(Environment.GetEnvironmentVariable("BOUNDARY_TEST_SIZE"), out int size))
+        {
+            yield return CheckAllocation(size);
+            yield break;
+        }
         bool queue=overthrow && Environment.GetEnvironmentVariable("BOUNDARY_COLISEUM_EMULATOR")=="1";
+        LegacyQueueFixture = queue;
         bool menuJoin=queue && Rendered && !host;
         if (menuJoin)
         {
@@ -634,8 +645,8 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                     // starts respawn and subsequent hits must be rejected.
                     if (!first.ServerTryApplyCityHit(second,first.MaximumHealth))
                     { Fail("scorer damage at release"); yield break; }
-                    if (!first.Respawning || first.CurrentHealth>0 || first.VoidRespawn || first.RespawnRemaining<3.8f)
-                    { Fail("scorer missing four-second elimination penalty"); yield break; }
+                    if (!first.Respawning || first.CurrentHealth>0 || first.VoidRespawn || first.RespawnRemaining<5.8f)
+                    { Fail("scorer missing six-second elimination penalty"); yield break; }
                 }
             }
             while (!match.Stars.energized || match.Stars.cyanScore+match.Stars.orangeScore!=score) yield return null;
@@ -679,6 +690,484 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
         Application.Quit(0);
     }
 #endif
+
+    // A separate headless process for every owner and a dedicated server.
+    // Each process gets only its production-shaped allocation data.
+    private IEnumerator CheckAllocation(int size)
+    {
+        string role = Environment.GetEnvironmentVariable("BOUNDARY_TEST_ROLE");
+        bool server = role == "server";
+        bool rift = Environment.GetEnvironmentVariable("BOUNDARY_TEST_RIFT") == "1";
+        if (rift) deadline = Time.realtimeSinceStartup + 215;
+        int humans = int.TryParse(Environment.GetEnvironmentVariable("BOUNDARY_TEST_HUMANS"), out var n) ? n : size;
+        // Exercise an Orange victory with both a human and a CPU scoring.
+        int side = size == 4 && humans == 2 ? -1 : 1;
+        bool leave = Environment.GetEnvironmentVariable("BOUNDARY_TEST_LEAVE") == "1";
+        if (server)
+        {
+            net.StartServer();
+            while (!net.isServer || net.sceneModule == null) yield return null;
+            net.sceneModule.LoadSceneAsync("Game",LoadSceneMode.Single);
+            while (!BoundaryMatchController.Instance) yield return null;
+            Debug.Log(Prefix+"READY dedicated server");
+        }
+        else
+        {
+            GameManager.I.JoinAllocation(size, Environment.GetEnvironmentVariable("BOUNDARY_TEST_SEAT"), allocatedHost ?? "127.0.0.1", port, true, rift);
+        }
+
+        stage = "waiting for all assigned owners";
+        BoundaryMatchController match;
+        while (!(match = BoundaryMatchController.Instance) || !(rift ? match.Rings.active : match.Stars.active))
+        {
+            if (server && net.playerCount < humans && match && match.Phase != BoundaryPhase.Waiting)
+            { Fail("short-handed start"); yield break; }
+            yield return null;
+        }
+        var roster = BoundaryPlayerState.Fighters;
+        int mask;
+        BoundaryPlayerState mine;
+        do
+        {
+            yield return null;
+            mask = 0;
+            mine = null;
+            for (int i=0; i<roster.Count; i++)
+            {
+                var player = roster[i];
+                if (!player || !player.isSpawned || player.Seat == 0) continue;
+                int bit = 1 << ((Mathf.Abs(player.Seat)-1)*2 + (player.Seat < 0 ? 1 : 0));
+                if ((mask & bit) != 0) { Fail("duplicate seat"); yield break; }
+                mask |= bit;
+                if (!player.isOwner) continue;
+                if (mine || server) { Fail("incorrect local ownership"); yield break; }
+                mine = player;
+            }
+        } while (mask != (1 << size)-1 || (!server && !mine));
+        if (roster.Count != size || net.playerCount != humans ||
+            (!server && mine.Seat != int.Parse(role))) { Fail("roster mismatch"); yield break; }
+        if (!match.TryGetTransitTime(out uint epoch, out _)) { Fail("missing epoch"); yield break; }
+        if (!server)
+        {
+            for (int i = 0; i < roster.Count; i++)
+            {
+                var target = roster[i];
+                int expected = mine.Seat * target.Seat < 0 ? Math.Sign(target.Seat) : 2;
+                if (PlayerOutlinePresentation.TeamHighlight(mine, target) != expected)
+                { Fail("incorrect local team outline"); yield break; }
+            }
+        }
+        Debug.Log(Prefix+"ROSTER "+role+" players="+size+" epoch="+epoch);
+        File.WriteAllText(peerCheckpoint+role,"ready");
+        if (!string.IsNullOrEmpty(allocatedHost))
+        {
+            stage="hosted roster and replicated movement";
+            for (int i=0; i<humans; i++)
+            {
+                int seat=(i%2==0 ? 1 : -1)*(1+i/2);
+                while (!File.Exists(peerCheckpoint+seat)) yield return null;
+            }
+            var actor=Fighter(1);
+            var initial=actor.transform.position;
+            File.WriteAllText(peerCheckpoint+role+".watch","watching");
+            if (mine==actor)
+            {
+                for (int i=0; i<humans; i++)
+                {
+                    int seat=(i%2==0 ? 1 : -1)*(1+i/2);
+                    while (!File.Exists(peerCheckpoint+seat+".watch")) yield return null;
+                }
+                var pad=InputSystem.AddDevice<Gamepad>();
+                InputSystem.QueueStateEvent(pad,new GamepadState {leftStick=Vector2.up});
+                yield return new WaitForSecondsRealtime(.8f);
+                InputSystem.QueueStateEvent(pad,new GamepadState());
+                yield return null;
+                InputSystem.RemoveDevice(pad);
+            }
+            while (Vector3.ProjectOnPlane(actor.transform.position-initial,Vector3.up).sqrMagnitude < 1f) yield return null;
+            if (match.Stars.active==rift || match.Rings.active!=rift || !mine.isOwner || net.isServer)
+            { Fail("wrong hosted objective or authority"); yield break; }
+            Debug.Log(Prefix+"PASS hosted "+role+" epoch="+epoch+" size="+size+" movement and "+(rift ? "Rift Rings" : "Dyson"));
+            finished=true;
+            yield break;
+        }
+#if !BOUNDARY_LEGACY_METROPOLIS
+        if (Environment.GetEnvironmentVariable("BOUNDARY_TEST_FRACTURE")=="1")
+        {
+            stage="replicated Gravity Well breach";
+            var city=CityFractureWorld.InScene(match.gameObject.scene);
+            var wall=new GameObject("Loopback wall");
+            wall.layer=3;
+            wall.transform.position=new Vector3(42,128,-48);
+            var face=wall.AddComponent<BoxCollider>();
+            face.size=new Vector3(6,6,.5f);
+            city.RegisterPanel(0,face,null);
+            Physics.SyncTransforms();
+            if (!server) File.WriteAllText(peerCheckpoint+role+".wall","ready");
+            if (server)
+            {
+                for (int i=0;i<humans;i++)
+                {
+                    int seat=(i%2==0 ? 1 : -1)*(1+i/2);
+                    while (!File.Exists(peerCheckpoint+seat+".wall")) yield return null;
+                }
+                while (match.PhaseElapsed<.4f) yield return null;
+                city.ImplodeStructure(wall.transform.position-Vector3.forward*8,Vector3.forward);
+            }
+            while (face.enabled || match.CityChunks.Count<2) yield return null;
+            int pieces=0;
+            foreach (var item in match.CityChunks)
+            {
+                var piece=item.Value;
+                if ((piece.origin-wall.transform.position).sqrMagnitude>36f) continue;
+                if (piece.velocity.z>=0 || piece.impact!=CityImpactKind.Attract)
+                { Fail("wrong replicated debris impulse"); yield break; }
+                Debug.Log(Prefix+"FRAGMENT "+item.Key+" seed="+piece.seed+" size="+piece.size.ToString("F3")+
+                    " velocity="+piece.velocity.ToString("F3"));
+                pieces++;
+            }
+            if (pieces<2) { Fail("missing replicated fragments"); yield break; }
+        }
+#endif
+        if (server)
+        {
+            for (int i = 0; i < roster.Count; i++)
+            {
+                var player = roster[i];
+                int index = (Mathf.Abs(player.Seat)-1)*2 + (player.Seat < 0 ? 1 : 0);
+                if (player.IsCpu != (index >= humans) || player.hasOwner == player.IsCpu)
+                { Fail("incorrect CPU assignment"); yield break; }
+                if (!player.IsCpu)
+                    while (!File.Exists(peerCheckpoint+player.Seat)) yield return null;
+                int allies = 0, rivals = 0;
+                for (int j = 0; j < roster.Count; j++)
+                {
+                    var other = roster[j];
+                    if (other == player) continue;
+                    if ((player.transform.position - other.transform.position).sqrMagnitude < 2)
+                    { Fail("overlapping spawns"); yield break; }
+                    if (player.IsAlly(other)) allies++;
+                    if (player.IsOpponent(other)) rivals++;
+                }
+                if (allies != size/2-1 || rivals != size/2) { Fail("incorrect teams"); yield break; }
+            }
+            if (humans < size)
+            {
+                stage = "server CPU movement";
+                for (int i=0; i<roster.Count; i++)
+                {
+                    var bot = roster[i];
+                    if (!bot.IsCpu) continue;
+                    var movement = bot.GetComponent<PlayerMovement>();
+                    var brain = bot.GetComponent<BoundaryCpuController>();
+                    if (!brain || !movement.HasSimulationAuthority ||
+                        !BoundaryPlayerState.TryGetOpponent(bot,out var enemy) || !bot.IsOpponent(enemy))
+                    { Fail("CPU authority or opponent"); yield break; }
+                    while (movement.moveInput.sqrMagnitude < .01f) yield return null;
+                    // Keep the following scripted pickups deterministic after checking live movement.
+                    brain.enabled = false;
+                    movement.SetCpuInput(Vector3.zero,false);
+                }
+                Debug.Log(Prefix+"CPU inputs confirmed for "+(size-humans)+" unowned seats");
+            }
+            while (match.PhaseElapsed < 2.2f) yield return null;
+            if (rift)
+            {
+                yield return CheckRift(match,role,size,humans,epoch);
+                yield break;
+            }
+            var first = Fighter(side);
+            var second = Fighter(size == 4 ? side * 2 : side);
+            if (size == 4 && first.ServerTryApplyCityHit(second, 10)) { Fail("friendly fire"); yield break; }
+            if (!first.ServerTryApplyCityHit(Fighter(-side), 10)) { Fail("enemy damage"); yield break; }
+            for (int goal = 1; goal <= 2; goal++)
+            {
+                stage = "goal "+goal;
+                while (match.Stars.energized) yield return null;
+                if (leave && goal == 2)
+                {
+                    while (net.playerCount == size || Fighter(-2)) yield return null;
+                    if (rejoin)
+                    {
+                        File.WriteAllText(peerCheckpoint + ".left", "left");
+                        while (net.playerCount != size || !File.Exists(peerCheckpoint + ".rejoined")) yield return null;
+                        if (roster.Count != size || !Fighter(-2)) { Fail("rejoin roster"); yield break; }
+                    }
+                }
+                var scorer = goal == 1 ? second : first;
+                var move = scorer.GetComponent<PlayerMovement>();
+                move.rb.position = move.transform.position = match.Stars.ball;
+                Physics.SyncTransforms();
+                if (!match.ServerStarAction(scorer,false,Vector3.forward,false) || !match.CarryingStar(scorer))
+                { Fail("pickup"); yield break; }
+                if (size == 4 && (match.CarryingStar(goal == 1 ? first : second) ||
+                    match.ServerStarAction(goal == 1 ? first : second,true,Vector3.up,false)))
+                { Fail("teammate stole ball"); yield break; }
+                yield return new WaitForSecondsRealtime(.35f);
+                move.rb.position = move.transform.position = match.Stars.ship + Vector3.up * 4;
+                Physics.SyncTransforms();
+                if (!match.ServerStarAction(scorer,true,Vector3.down,false)) { Fail("throw"); yield break; }
+                while (!match.Stars.energized) yield return null;
+                if (!ExpectedScore(goal))
+                { Fail("shared score"); yield break; }
+            }
+            // Rendered clients disconnect as they return to Menu, shrinking the live roster.
+            for (int i=0; i<humans; i++)
+            {
+                int seat = (i % 2 == 0 ? 1 : -1) * (1 + i / 2);
+                if (leave && !rejoin && seat == -2) continue;
+                while (!File.Exists(peerCheckpoint+seat+".done")) yield return null;
+            }
+        }
+        else
+        {
+            if (rift)
+            {
+                yield return CheckRift(match,role,size,humans,epoch);
+                yield break;
+            }
+            stage = "team result";
+            while (match.Stars.cyanScore + match.Stars.orangeScore < 1) yield return null;
+            if (Rendered)
+            {
+                // Let the objective's LateUpdate consume the replicated carrier change.
+                yield return null;
+                var scorer = Fighter(size == 4 ? side * 2 : side);
+                var weapon = scorer ? scorer.transform.Find("Solar blaster") : null;
+                if (weapon && weapon.gameObject.activeInHierarchy && !match.CarryingStar(scorer))
+                { Fail("blaster still visible on a former carrier"); yield break; }
+                // Read the actual observer-side presentation. Only the test server
+                // receives the expected inventory, so clients cannot mirror the fixture.
+                foreach (var player in roster)
+                {
+                    if (!player) continue;
+                    var appearance = player.GetComponent<AscentAppearance>();
+                    Debug.Log(Prefix + "LOOK seat=" + player.Seat + " item=" +
+                        (appearance ? appearance.AppliedItemId : ""));
+                }
+            }
+            if (leave && mine.Seat == -2)
+            {
+                net.StopClient();
+                if (!rejoin)
+                {
+                    Debug.Log(Prefix+"PASS departed player after first goal");
+                    finished = true;
+                    yield break;
+                }
+                stage = "reconnect with original seat";
+                while (net.clientState != ConnectionState.Disconnected || !File.Exists(peerCheckpoint + ".left"))
+                    yield return null;
+                net.StartClient();
+                do
+                {
+                    yield return null;
+                    match = BoundaryMatchController.Instance;
+                    mine = Fighter(-2);
+                } while (!match || !match.Stars.active || !mine || !mine.isSpawned || !mine.isOwner || roster.Count != size);
+                if (match.Stars.cyanScore != 1 || !match.TryGetTransitTime(out uint sameEpoch, out _) || sameEpoch != epoch)
+                { Fail("rejoin lost score or epoch"); yield break; }
+                File.WriteAllText(peerCheckpoint + ".rejoined", "restored");
+                Debug.Log(Prefix+"REJOIN Orange seat -2, same epoch and score");
+            }
+            if (Rendered && size == 4)
+            {
+                // Distinct test cosmetics on these clients only, including on the CPU seat.
+                Fighter(side).GetComponent<PlayerAbilities>().ConfigurePracticeDummySkin("turtle");
+                Fighter(side * 2).GetComponent<PlayerAbilities>().ConfigurePracticeDummySkin("solmolt");
+            }
+            while (GameManager.I.State != GameManager.GameState.GameOver) yield return null;
+            if (GameManager.I.lastMatchResult != (mine.Seat * side > 0 ? GameManager.MatchResult.Win : GameManager.MatchResult.Loss) ||
+                !ExpectedScore(2))
+            { Fail("incorrect result"); yield break; }
+            if (Rendered)
+            {
+                var film = GameManager.I.transform.Find("Victory Cinematic");
+                var panes = film ? film.GetComponentsInChildren<UnityEngine.UI.RawImage>() : null;
+                if (panes == null || panes.Length != size/2)
+                { Fail("victory pane count"); yield break; }
+                if (size == 4 && (!panes[0].texture.name.StartsWith("turtle ") || !panes[1].texture.name.StartsWith("solmolt ")))
+                { Fail("wrong winners in split screen"); yield break; }
+                yield return new WaitForSecondsRealtime(1.2f);
+                ScreenCapture.CaptureScreenshot(peerCheckpoint+role+"-victory.png");
+                stage = "victory cleanup and Menu";
+                while (film || SceneManager.GetActiveScene().name != "Menu") yield return null;
+                if (VictoryCinematic.BlocksMatchInput) { Fail("input blocked after victory"); yield break; }
+            }
+            File.WriteAllText(peerCheckpoint+role+".done","result");
+        }
+        Debug.Log(Prefix+"PASS "+role+" epoch="+epoch+" shared score "+(side > 0 ? "2-0" : "0-2"));
+        finished=true;
+
+        bool ExpectedScore(int goal) => match.Stars.cyanScore == (side > 0 ? goal : 0) &&
+            match.Stars.orangeScore == (side < 0 ? goal : 0);
+
+        BoundaryPlayerState Fighter(int seat)
+        {
+            for (int i=0;i<roster.Count;i++) if (roster[i].Seat == seat) return roster[i];
+            return null;
+        }
+    }
+
+    // Use genuine server physics and network time. Script only movement and the combat hit.
+    private IEnumerator CheckRift(BoundaryMatchController match,string role,int size,int humans,uint epoch)
+    {
+        if (match.Stars.active) { Fail("two objectives"); yield break; }
+        if (role == "server")
+        {
+            var sites = new System.Collections.Generic.HashSet<Vector3>();
+            for (int i=1; i<=21; i++)
+            {
+                stage = "Rift Ring "+i;
+                var state = match.Rings;
+                if (state.sequence != i || (i<=20 && !sites.Add(state.site)) ||
+                    !Physics.Raycast(state.site,Vector3.down,3f,1<<3,QueryTriggerInteraction.Ignore))
+                { Fail("invalid site "+i+" "+state.site+" actual sequence "+state.sequence); yield break; }
+                int seat = i <= 7 || i == 21 ? 1 : i <= 9 || i == 20 ? -1 : i <= 12 || size == 2 ? 1 : 2;
+                var carrier = Fighter(seat);
+                while (carrier.Respawning) yield return null;
+                while (match.Rings.sequence == i)
+                {
+                    if (i==1 || match.NetworkTime >= state.opensAt) Place(carrier,state.site);
+                    yield return new WaitForFixedUpdate();
+                }
+                if (match.NetworkTime < state.opensAt || match.Rings.Count(seat) != state.Count(seat)+1 ||
+                    match.Rings.opensAt < match.NetworkTime + 4.5 || match.Rings.site == state.site)
+                { Fail("pickup or preview "+i+" "+match.Rings.Cyan+"/"+match.Rings.Orange); yield break; }
+                Debug.Log(Prefix+stage+" "+state.site+" score "+match.Rings.Cyan+"/"+match.Rings.Orange);
+                if (i==7)
+                {
+                    stage = "combat spill";
+                    if (!carrier.ServerTryApplyCityHit(Fighter(-1),1000) || match.LooseRingCount != 7 || match.Rings.Cyan!=0)
+                    { Fail("spill "+match.LooseRingCount); yield break; }
+                    yield return new WaitForSecondsRealtime(1);
+                    var ally = Fighter(size==4 ? 2 : 1);
+                    while (ally.Respawning) yield return null;
+                    for (int pass=0; pass<(rejoin ? 2 : 1); pass++)
+                    {
+                        if (pass==1)
+                        {
+                            stage = "inventory on disconnect";
+                            while (net.playerCount==humans || Fighter(2) || match.LooseRingCount!=7) yield return null;
+                            if (match.Rings.Cyan!=0) { Fail("disconnect duplicated inventory"); yield break; }
+                            File.WriteAllText(peerCheckpoint+".left","left");
+                            while (!File.Exists(peerCheckpoint+".rejoined") || !Fighter(2)) yield return null;
+                            ally=Fighter(2);
+                        }
+                        stage = "recover drops";
+                        while (match.LooseRingCount > 0)
+                        {
+                            Place(ally,match.LooseRing(match.LooseRingCount-1).point+Vector3.up*.6f);
+                            yield return new WaitForFixedUpdate();
+                        }
+                        if (match.Rings.Count(ally.Seat)!=7) { Fail("recovery"); yield break; }
+                    }
+                    yield return new WaitForSecondsRealtime(.6f);
+                    stage = "void transfer";
+                    while (!ally.Respawning)
+                    {
+                        Place(ally,new Vector3(0,BoundarySkyline.HorizonY-5,0));
+                        yield return new WaitForFixedUpdate();
+                    }
+                    var transfer=match.Rings;
+                    if (transfer.Cyan!=0 || transfer.Orange!=7 || match.LooseRingCount!=0 ||
+                        (size==4 && Mathf.Abs(transfer.orange1-transfer.orange2)!=1))
+                    { Fail("void distribution"); yield break; }
+                    yield return new WaitForSecondsRealtime(.8f);
+                }
+                if (i == 19 && (match.Rings.leader != 1 || (size==4 && match.Rings.cyan2!=7)) ||
+                    i == 20 && (match.Rings.leader!=0 || match.Rings.endsAt!=0) ||
+                    i == 21 && (match.Rings.leader!=1 || match.Rings.endsAt-match.NetworkTime<9.5))
+                { Fail("countdown "+i); yield break; }
+            }
+            stage="confirm victory";
+            // The second shuffled deck can put ring 22 under a stationary
+            // opponent, legitimately tying the scripted 11–10 finish.
+            for (int i=0; i<size; i++)
+            {
+                int seat=(i%2==0 ? 1 : -1)*(1+i/2);
+                Place(Fighter(seat),ColiseumAdmission.SpawnForSeat(i).position);
+            }
+            while (match.Rings.winner==0)
+            {
+                if (match.Rings.leader!=1 || match.NetworkTime>match.Rings.endsAt+1)
+                { Fail("unresolved hold "+match.Rings.Cyan+"/"+match.Rings.Orange); yield break; }
+                yield return null;
+            }
+            if (match.Rings.winner!=1 || match.NetworkTime<match.Rings.endsAt)
+            { Fail("wrong victory"); yield break; }
+            for (int i=0; i<humans; i++)
+            {
+                int seat = (i%2==0 ? 1 : -1)*(1+i/2);
+                while (!File.Exists(peerCheckpoint+seat+".done")) yield return null;
+            }
+        }
+        else
+        {
+            bool spill=false, recovery=false, transfer=false, lead=false, tie=false, restart=false, returned=false;
+            stage="observing Rift Rings";
+            while (GameManager.I.State!=GameManager.GameState.GameOver)
+            {
+                var s=match.Rings;
+                spill |= match.LooseRingCount==7 && s.Cyan==0;
+                recovery |= spill && s.Count(size==4 ? 2 : 1)==7 && s.Orange==0;
+                if (rejoin && role=="2" && recovery && !returned)
+                {
+                    stage="reconnect to dropped inventory";
+                    net.StopClient();
+                    while (net.clientState!=ConnectionState.Disconnected || !File.Exists(peerCheckpoint+".left")) yield return null;
+                    net.StartClient();
+                    do
+                    {
+                        yield return null;
+                        match=BoundaryMatchController.Instance;
+                    } while (!match || !match.Rings.active || !Fighter(2) || !Fighter(2).isOwner || match.LooseRingCount!=7);
+                    if (!match.TryGetTransitTime(out uint restored,out _) || restored!=epoch || match.Rings.Cyan!=0)
+                    { Fail("incorrect state on reconnect"); yield break; }
+                    File.WriteAllText(peerCheckpoint+".rejoined","restored");
+                    Debug.Log(Prefix+"REJOIN same round, seven loose rings and empty inventory");
+                    returned=true;
+                }
+                transfer |= recovery && s.Orange==7 && s.Cyan==0;
+                lead |= s.Cyan==10 && s.Orange==9 && s.leader==1;
+                tie |= lead && s.Cyan==10 && s.Orange==10 && s.leader==0 && s.endsAt==0;
+                if (!restart && tie && s.Cyan==11 && s.Orange==10 && s.leader==1 && s.endsAt-match.NetworkTime>8)
+                {
+                    restart=true;
+                    if (Rendered) ScreenCapture.CaptureScreenshot(peerCheckpoint+role+"-rift.png");
+                }
+                yield return null;
+            }
+            if (!transfer || !restart || (rejoin && role=="2" && !returned) || GameManager.I.lastMatchResult !=
+                (int.Parse(role)>0 ? GameManager.MatchResult.Win : GameManager.MatchResult.Loss))
+            { Fail($"replication spill={spill} recovery={recovery} transfer={transfer} lead={lead} tie={tie} restart={restart}"); yield break; }
+            if (Rendered)
+            {
+                var film=GameManager.I.transform.Find("Victory Cinematic");
+                if (!film || film.GetComponentsInChildren<UnityEngine.UI.RawImage>().Length!=size/2)
+                { Fail("Rift victory panels"); yield break; }
+                while (film || SceneManager.GetActiveScene().name!="Menu") yield return null;
+                if (VictoryCinematic.BlocksMatchInput) { Fail("blocked after victory"); yield break; }
+            }
+            File.WriteAllText(peerCheckpoint+role+".done","result");
+        }
+        Debug.Log(Prefix+"PASS "+role+" epoch="+epoch+" Rift Rings 11-10");
+        finished=true;
+
+        BoundaryPlayerState Fighter(int seat)
+        {
+            foreach (var player in BoundaryPlayerState.Fighters) if (player.Seat==seat) return player;
+            return null;
+        }
+
+        void Place(BoundaryPlayerState player,Vector3 point)
+        {
+            var body=player.GetComponent<PlayerMovement>().rb;
+            body.linearVelocity=Vector3.zero;
+            body.position=player.transform.position=point;
+            Physics.SyncTransforms();
+        }
+    }
 
     private void Fail(string reason)
     {

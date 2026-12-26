@@ -7,6 +7,20 @@ const maxServers = 4;
 const lifetime = 600000;
 const pool = db => db.collection("coliseumQueues").doc(route.protocol).collection("servers");
 
+// Snapshot verified inventory per authenticated seat. Never copy the player's
+// requested selection or arbitrary Firestore IDs into the deployment payload.
+async function skinRoster(db,data) {
+  const catalog = require("./ascent.json").skins;
+  const rows = await Promise.all(data.players.map(async uid => {
+    const collection = db.collection("players").doc(uid).collection("skins");
+    const owned = await collection.where("owned","==",true).get();
+    const ids = new Set(owned.docs.map(doc => doc.id));
+    return catalog.filter(x => x.id==="beard" || ids.has(x.id)).map(x => x.id).join("|");
+  }));
+  while (rows.length < data.seats.length) rows.push("beard");
+  return rows.join(",");
+}
+
 // A transaction serializes reservations before any billable provider request.
 // Only the create trigger provisions. A retry cannot launch a second instance.
 async function reserve(db, tx, uid, lobby = null) {
@@ -38,20 +52,39 @@ async function privateServer(db, uid, body) {
   });
 }
 
-async function provision(ref, api, sleep) {
+async function provision(ref, api, sleep, routing = {route, compatible}) {
   const db = ref.firestore;
   const data = await db.runTransaction(async tx => {
     const slot = (await tx.get(ref)).data();
-    if (!compatible(slot) || !slot.active || slot.state !== "reserved" || slot.deadline <= Date.now()) return;
+    if (!routing.compatible(slot) || !slot.active || slot.state !== "reserved" || slot.deadline <= Date.now()) return;
     tx.update(ref, {state: "starting"});
     return slot;
   });
   if (!data) return;
   const lobby = data.lobby && db.collection("coliseumLobbies117").doc(data.lobby);
   try {
+    const verifiedSkins = data.seats && data.protocol === "coliseum-teams-1" ?
+      await skinRoster(db,data) : "";
+    // A cosmetic roster is safe in unranked and mixed games. Never attach
+    // settlement credentials just to display a verified equipped appearance.
+    const looks = [];
+    if (verifiedSkins) {
+      const {equippedLook} = require("./ascent");
+      const profiles = await db.getAll(...data.players.map(uid => db.collection("ascentPlayers").doc(uid)));
+      for (const profile of profiles) looks.push(equippedLook(profile.data()));
+      while (looks.length < data.seats.length) looks.push("");
+    }
     const response = await api("/v2/deployments", {method: "POST", body: JSON.stringify({
-      application: "entropy", version: route.serverVersion, require_cached_locations: false,
+      application: "entropy", version: routing.route.serverVersion, require_cached_locations: false,
       users: [{user_type: "geo_coordinates", user_data: {latitude: 42.3314, longitude: -83.0458}}],
+      // Edgegap v2 accepts a deployment without these values, but the server
+      // cannot authenticate any seats unless the field is environment_variables.
+      ...(data.seats ? {environment_variables: [{key: "BOUNDARY_SEATS", value: data.seats.join(","), is_hidden: true},
+        ...(verifiedSkins ? [{key:"BOUNDARY_SKINS",value:verifiedSkins,is_hidden:true},
+          {key:"ASCENT_LOOKS",value:looks.join(","),is_hidden:true}] : []),
+        ...(data.ascentKey ? [{key:"ASCENT_SLOT",value:ref.id,is_hidden:true},
+          {key:"ASCENT_KEY",value:data.ascentKey,is_hidden:true}] : []),
+        ...(data.mode === "rift" ? [{key:"BOUNDARY_MODE", value:"rift", is_hidden:true}] : [])]} : {}),
       tags: ["coliseum-" + ref.id],
     })});
     const id = (response.data || response).request_id;
@@ -67,7 +100,7 @@ async function provision(ref, api, sleep) {
       const port = (status.ports || status.ports_mapping)?.gameport;
       if (!status.fqdn || Number(port?.internal) !== 7777 || String(port.protocol).toUpperCase() !== "UDP" ||
           !Number.isInteger(Number(port.external)) || Number(port.external) < 1 || Number(port.external) > 65535 ||
-          (status.version && status.version !== route.serverVersion)) throw new Error("Invalid v22 endpoint");
+          (status.version && status.version !== routing.route.serverVersion)) throw new Error("Invalid dedicated endpoint");
       await db.runTransaction(async tx => {
         const current = (await tx.get(ref)).data();
         if (current.state !== "starting" || !current.active || current.deadline <= Date.now())
@@ -79,7 +112,8 @@ async function provision(ref, api, sleep) {
           tx.update(lobby, {serverStatus: "ready", serverHost: status.fqdn, serverPort: Number(port.external),
             deploymentRequestId: id, expiresAt: Timestamp.fromMillis(deadline)});
         }
-        tx.update(ref, {state: "ready", ready: !lobby, host: status.fqdn, port: Number(port.external),
+        tx.update(ref, {state: "ready", ready: !lobby && !data.match, host: status.fqdn, port: Number(port.external),
+          ...(data.seats ? {admitUntil: Date.now() + 30000} : {}),
           deadline, idleUntil: Date.now() + 120000});
       });
       return;
@@ -92,12 +126,12 @@ async function provision(ref, api, sleep) {
   }
 }
 
-async function cleanup(db, api) {
-  const active = await pool(db).where("active", "==", true).get();
+async function cleanup(db, api, routing = {route, compatible}) {
+  const active = await db.collection("coliseumQueues").doc(routing.route.protocol).collection("servers").where("active", "==", true).get();
   for (const {ref} of active.docs) {
     const slot = await db.runTransaction(async tx => {
       const data = (await tx.get(ref)).data();
-      if (!compatible(data) || !data.active) return;
+      if (!routing.compatible(data) || !data.active) return;
       const lobby = data.lobby && db.collection("coliseumLobbies117").doc(data.lobby);
       const room = lobby && (await tx.get(lobby)).data();
       if (data.state !== "stopping" && Date.now() < data.deadline &&

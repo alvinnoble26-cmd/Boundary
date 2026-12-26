@@ -23,6 +23,7 @@ public sealed class ColiseumMap : MonoBehaviour
         geometry.BuildStation(ColiseumLandmarks.BuildApproaches);
         ColiseumUndercity.BuildDistricts(geometry);
         geometry.IncludeArchitecturalHull();
+        ColiseumUndercity.BuildInfill(geometry);
         geometry.Bake();
         fracture.CompleteRegistration(visuals);
         if (visuals) ColiseumAtmosphere.Build(root);

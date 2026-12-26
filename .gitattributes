@@ -27,3 +27,39 @@
 *.otf binary
 *.pdf binary
 *.zip binary
+
+# Small build 30 assets stored directly in Git
+"Assets/Game/Resources/Boundary/HullRuptureA.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/HullRuptureB.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/HullRuptureC.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/RingBeacon.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/RingCollect.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/RingSpill.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/RingTick.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/RubbleClatter.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/burponaut.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/burponautArm.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/burponautDash.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/burponautFire.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/burponautLoad.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/flipshred.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/flipshredArm.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/flipshredDash.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/flipshredFire.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/flipshredGrapple.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/flipshredLoad.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/flipshredSlice.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/solmolt.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/solmoltArm.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/solmoltArrive.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/solmoltDash.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/solmoltFire.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SolarBlaster/solmoltLoad.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/VictoryBurponaut.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/VictoryFlipshred.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/VictorySolmolt.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/WellImplosion.wav" -filter -diff -merge -text
+"Assets/Game/Resources/CharacterSkins/CapsulePigments.png" -filter -diff -merge -text
+"Assets/Game/Resources/CharacterSkins/burponaut.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/CharacterSkins/flipshred.fbx" -filter -diff -merge -text
+"Assets/Game/Resources/CharacterSkins/solmolt.fbx" -filter -diff -merge -text

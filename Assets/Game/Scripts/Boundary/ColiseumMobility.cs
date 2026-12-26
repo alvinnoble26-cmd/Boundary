@@ -16,7 +16,7 @@ public sealed class ColiseumMobility : MonoBehaviour
     private const float RailRadius = 143f;
     public const float RailSpeedMultiplier = 1.5f;
     private const float RailAngle = 11.25f;
-    // Use the bridgeheads between drift intakes so a straight approach reaches the pad.
+    // Opposite bridgeheads share a straight path across the void.
     private const float PadAngle = 45f;
     private const float PadRadius = ColiseumVortex.LandingRadius - 4f;
     private const float PadLandingRadius = ColiseumVortex.LandingRadius + 4f;
@@ -27,7 +27,7 @@ public sealed class ColiseumMobility : MonoBehaviour
     internal static ColiseumMobility Active { get; private set; }
 
     public static int Count(ColiseumDeviceKind kind) =>
-        kind == ColiseumDeviceKind.Rail ? 8 : 4;
+        kind == ColiseumDeviceKind.Rail ? 8 : kind == ColiseumDeviceKind.JumpPad ? 4 : 0;
 
     public static float Duration(ColiseumDeviceKind kind) => kind switch
     {
@@ -165,28 +165,14 @@ public sealed class ColiseumMobility : MonoBehaviour
         kind = default;
         index = -1;
         float bearing = Mathf.Repeat(Mathf.Atan2(foot.x, foot.z) * Mathf.Rad2Deg, 360f);
-        if (Mathf.Abs(foot.y - ColiseumVortex.LandingY) < 0.48f)
-        {
-            int nearestPad = NearestIndex(bearing, PadAngle, Count(ColiseumDeviceKind.JumpPad));
-            kind = NearEntry(foot, ColiseumDeviceKind.JumpPad, nearestPad)
-                ? ColiseumDeviceKind.JumpPad : ColiseumDeviceKind.Drift;
-        }
-        else if (Mathf.Abs(foot.y - 5f) < 0.48f)
-        {
-            int nearestRail = NearestIndex(bearing, RailAngle, 8);
-            kind = NearEntry(foot, ColiseumDeviceKind.Rail, nearestRail)
-                ? ColiseumDeviceKind.Rail : ColiseumDeviceKind.Updraft;
-        }
+        if (Mathf.Abs(foot.y - ColiseumVortex.LandingY) < .48f)
+            kind = ColiseumDeviceKind.JumpPad;
+        else if (Mathf.Abs(foot.y - 5f) < .48f)
+            kind = ColiseumDeviceKind.Rail;
         else return false;
-
-        float offset = kind == ColiseumDeviceKind.Rail ? RailAngle :
-            kind == ColiseumDeviceKind.Updraft ? UpdraftAngle :
-            kind == ColiseumDeviceKind.JumpPad ? PadAngle : 0f;
-        index = NearestIndex(bearing, offset, Count(kind));
-        return (kind != ColiseumDeviceKind.Updraft || UpdraftAvailable(index)) && NearEntry(foot, kind, index) && (kind != ColiseumDeviceKind.Rail || RailPoweredNow(index));
+        index = NearestIndex(bearing, kind == ColiseumDeviceKind.Rail ? RailAngle : PadAngle, Count(kind));
+        return NearEntry(foot, kind, index) && (kind != ColiseumDeviceKind.Rail || RailPoweredNow(index));
     }
-
-    internal static bool UpdraftAvailable(int index) => index == 1 || index == 3;
 
     private static int NearestIndex(float bearing, float offset, int count) =>
         (Mathf.RoundToInt((bearing - offset) * count / 360f) + count) % count;
@@ -201,7 +187,7 @@ public sealed class ColiseumMobility : MonoBehaviour
     {
         if (geo.Root.TryGetComponent<ColiseumMobility>(out _)) return;
         var devices = geo.Root.gameObject.AddComponent<ColiseumMobility>();
-        if (!geo.Visuals) return;
+        if (!geo.Visuals) { ReserveRetiredFields(geo); return; }
         devices.ready = geo.Material(ColiseumFinish.Cyan);
         devices.warning = geo.Material(ColiseumFinish.Amber);
         devices.dormant = geo.Material(ColiseumFinish.Metal);
@@ -210,14 +196,24 @@ public sealed class ColiseumMobility : MonoBehaviour
             devices.BuildRail(geo, i);
         for (int i = 0; i < Count(ColiseumDeviceKind.JumpPad); i++)
             BuildIntake(geo, ColiseumDeviceKind.JumpPad, i);
-        for (int i = 0; i < Count(ColiseumDeviceKind.Updraft); i++)
-        {
-            if (UpdraftAvailable(i)) BuildIntake(geo, ColiseumDeviceKind.Updraft, i);
-            BuildIntake(geo, ColiseumDeviceKind.Drift, i);
-            if (UpdraftAvailable(i)) BuildFieldMarkers(geo, ColiseumDeviceKind.Updraft, i);
-            BuildFieldMarkers(geo, ColiseumDeviceKind.Drift, i);
-        }
+        // Account for retired vanes in the collision bake without installing
+        // their artwork, physical faces, or capture points.
+        ReserveRetiredFields(geo);
         devices.RefreshLights();
+    }
+
+    private static void ReserveRetiredFields(ColiseumGeometry geo)
+    {
+        if (!geo.Fracture) return;
+        geo.OmittingDetails=true;
+        for (int i=0;i<4;i++)
+        {
+            if (i==1) BuildIntake(geo,ColiseumDeviceKind.Updraft,i);
+            BuildIntake(geo,ColiseumDeviceKind.Drift,i);
+            if (i==1) BuildFieldMarkers(geo,ColiseumDeviceKind.Updraft,i);
+            BuildFieldMarkers(geo,ColiseumDeviceKind.Drift,i);
+        }
+        geo.OmittingDetails=false;
     }
 
     private void OnEnable() => Active = this;

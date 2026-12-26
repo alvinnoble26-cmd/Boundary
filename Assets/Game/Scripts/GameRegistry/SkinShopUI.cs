@@ -17,24 +17,13 @@ public sealed class SkinShopUI : MonoBehaviour
     public static Color PanelColor => NavyPanel;
 
     private readonly List<GameObject> cards = new List<GameObject>();
-    private readonly string[] skinIds = { "beard", "turtle", "sun_ducker", "stripes" };
+    private readonly TMP_Text[] states = new TMP_Text[SkinAssetCatalog.Skins.Length];
+    private readonly Button[] buttons = new Button[SkinAssetCatalog.Skins.Length];
     private GameObject panel;
-    private TMP_Text beardState;
-    private TMP_Text turtleState;
-    private TMP_Text sunState;
-    private TMP_Text stripesState;
     private TMP_Text pageLabel;
-    private Button beardButton;
-    private Button turtleButton;
-    private Button sunButton;
-    private Button stripesButton;
     private int currentPage;
     private Coroutine pageAnimation;
     private Font font;
-
-    private const float SideCardOffset = 455f;
-    private const float SideCardScale = .68f;
-    private const float SideCardAlpha = .58f;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
@@ -78,6 +67,7 @@ public sealed class SkinShopUI : MonoBehaviour
         if (openButton != null)
         {
             openButton.onClick.RemoveAllListeners();
+            openButton.onClick.AddListener(SfxManager.PlayAscentClick);
             openButton.onClick.AddListener(shop.Open);
         }
     }
@@ -102,6 +92,13 @@ public sealed class SkinShopUI : MonoBehaviour
 
     public async void Open()
     {
+        // MainMenu installs the gallery at runtime. Older layouts retain the carousel.
+        var gallery = transform.parent ? transform.parent.GetComponentInChildren<AscentPanel>() : null;
+        if (gallery)
+        {
+            gallery.OpenShop();
+            return;
+        }
         panel.SetActive(true);
         SelectEquippedPage();
         Refresh();
@@ -139,14 +136,13 @@ public sealed class SkinShopUI : MonoBehaviour
         Button close = MakeButton("Close", panel.transform, "X", new Vector2(430, 430), new Vector2(70, 62));
         close.onClick.AddListener(() => panel.SetActive(false));
 
-        beardButton = MakeSkinCard("BeardCard", "BEARD", "beard", out beardState);
-        turtleButton = MakeSkinCard("TurtleCard", "TURTLE", "turtle", out turtleState);
-        sunButton = MakeSkinCard("SunDuckerCard", "SUN DUCKER", "sun_ducker", out sunState);
-        stripesButton = MakeSkinCard("StripesCard", "STRIPES", "stripes", out stripesState);
-        stripesButton.onClick.AddListener(StripesClicked);
-        beardButton.onClick.AddListener(() => Equip("beard"));
-        turtleButton.onClick.AddListener(TurtleClicked);
-        sunButton.onClick.AddListener(SunClicked);
+        for (int i = 0; i < SkinAssetCatalog.Skins.Length; i++)
+        {
+            var skin = SkinAssetCatalog.Skins[i];
+            buttons[i] = MakeSkinCard(skin.name.Replace(" ", "") + "Card",
+                skin.name.ToUpperInvariant(), skin.id, out states[i]);
+            buttons[i].onClick.AddListener(() => SelectSkin(skin.id, skin.product));
+        }
 
         Button previous = MakeButton("PreviousSkin", panel.transform, "‹", new Vector2(-720, 25), new Vector2(90, 110));
         previous.GetComponentInChildren<TMP_Text>().fontSize = 58;
@@ -200,6 +196,11 @@ public sealed class SkinShopUI : MonoBehaviour
     {
         if (cards.Count == 0) return;
         currentPage = (page % cards.Count + cards.Count) % cards.Count;
+        if (panel.TryGetComponent(out EZSkinCarousel carousel))
+        {
+            carousel.Focus(currentPage);
+            return;
+        }
         pageLabel.text = $"{currentPage + 1} / {cards.Count}   •   SWIPE LEFT OR RIGHT";
         if (pageAnimation != null)
         {
@@ -276,7 +277,7 @@ public sealed class SkinShopUI : MonoBehaviour
 
     private void GetCardLayout(int cardIndex, out Vector2 position, out Vector3 scale, out float alpha)
     {
-        position = new Vector2((cardIndex - 1) * 470f, 10f);
+        position = new Vector2((cardIndex - currentPage) * 470f, 10f);
         scale = Vector3.one * 0.92f;
         alpha = 1f;
     }
@@ -284,92 +285,94 @@ public sealed class SkinShopUI : MonoBehaviour
     private void SelectEquippedPage()
     {
         string selected = FirebaseManager.I?.SelectedSkin ?? "beard";
-        int page = Array.IndexOf(skinIds, selected);
+        int page = Array.FindIndex(SkinAssetCatalog.Skins, skin => skin.id == selected);
         ShowPage(page < 0 ? 0 : page, false);
+    }
+
+    internal static int CharacterIndex(string id)
+    {
+        for (int i=0; i<SkinAssetCatalog.Skins.Length; i++)
+            if (SkinAssetCatalog.Skins[i].id == id) return i;
+        return -1;
+    }
+
+    internal static bool AscentOverridesSkin
+    {
+        get
+        {
+            var active = AscentClient.State?.equipped;
+            if (string.IsNullOrEmpty(active)) return false;
+            var reward = AscentCatalog.Load().Find(active);
+            return reward != null && (reward.Skin || reward.name.EndsWith("tint", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    internal static async System.Threading.Tasks.Task<bool> EquipOriginal(string id)
+    {
+        var firebase = FirebaseManager.I;
+        if (!firebase || CharacterIndex(id)<0) return false;
+        var uid = firebase.CurrentUser?.UserId;
+        try
+        {
+            if (!firebase.IsOwnedSkin(id) && AscentClient.State?.Owns(id)==true)
+                await firebase.RefreshSkinDataAsync();
+            if (!firebase || uid!=firebase.CurrentUser?.UserId || !firebase.IsOwnedSkin(id)) return false;
+            // An emote, pose or trail can stay equipped over the original character.
+            if (AscentOverridesSkin && !await AscentClient.Send("equip")) return false;
+            return firebase && firebase.CurrentUser?.UserId == uid && await firebase.EquipSkinAsync(id);
+        }
+        catch (Exception e)
+        {
+            Debug.LogError("[SkinShop] Could not equip skin: " + e.Message);
+            return false;
+        }
     }
 
     private async void Equip(string id)
     {
-        if (FirebaseManager.I == null) return;
-        try
-        {
-            bool equipped = await FirebaseManager.I.EquipSkinAsync(id);
-            if (!equipped)
-                Debug.LogWarning("[SkinShop] Cannot equip unowned skin '" + id + "'.");
-        }
-        catch (Exception e) { Debug.LogError("[SkinShop] Could not equip skin: " + e.Message); }
-        Refresh();
+        await EquipOriginal(id);
+        if (this) Refresh();
     }
 
-    private void TurtleClicked()
+    private void SelectSkin(string id, string product)
     {
-#if UNITY_EDITOR
-        if (FirebaseManager.I != null && !FirebaseManager.I.OwnsTurtle)
+        var firebase = FirebaseManager.I;
+        if (product == null || (firebase && firebase.IsOwnedSkin(id)) || AscentClient.State?.Owns(id)==true)
         {
-            FirebaseManager.I.PreviewTurtleInEditor();
+            Equip(id);
+            return;
+        }
+        if (AscentCatalog.Load().Character(id)?.at > 0) return;
+#if UNITY_EDITOR
+        if (firebase)
+        {
+            firebase.PreviewSkinInEditor(id);
             Refresh();
             return;
         }
 #endif
-        if (FirebaseManager.I != null && FirebaseManager.I.OwnsTurtle) Equip("turtle");
-        else SkinPurchaseManager.I?.PurchaseTurtle();
-    }
-
-    private void SunClicked()
-    {
-#if UNITY_EDITOR
-        if (FirebaseManager.I != null && !FirebaseManager.I.OwnsSunDucker)
-        {
-            FirebaseManager.I.PreviewSunDuckerInEditor();
-            Refresh();
-            return;
-        }
-#endif
-        if (FirebaseManager.I != null && FirebaseManager.I.OwnsSunDucker) Equip("sun_ducker");
-        else SkinPurchaseManager.I?.PurchaseSunDucker();
-    }
-
-    private void StripesClicked()
-    {
-#if UNITY_EDITOR
-        if (FirebaseManager.I != null && !FirebaseManager.I.OwnsStripes)
-        {
-            FirebaseManager.I.PreviewStripesInEditor();
-            Refresh();
-            return;
-        }
-#endif
-        if (FirebaseManager.I != null && FirebaseManager.I.OwnsStripes) Equip("stripes");
-        else SkinPurchaseManager.I?.PurchaseStripes();
+        SkinPurchaseManager.I?.PurchaseSkin(product);
     }
 
     private void Refresh()
     {
-        if (beardState == null) return;
-        FirebaseManager firebase = FirebaseManager.I;
-        SkinPurchaseManager purchases = SkinPurchaseManager.I;
+        if (!states[0]) return;
+        var firebase = FirebaseManager.I;
+        var purchases = SkinPurchaseManager.I;
         string selected = firebase?.SelectedSkin ?? "beard";
-        bool turtleOwned = firebase != null && firebase.OwnsTurtle;
-        bool sunOwned = firebase != null && firebase.OwnsSunDucker;
-        string turtlePurchaseStatus = purchases?.StatusForProduct(SkinPurchaseManager.TurtleProductId);
-        string sunPurchaseStatus = purchases?.StatusForProduct(SkinPurchaseManager.SunDuckerProductId);
-
-        beardState.text = selected == "beard" ? "EQUIPPED" : "OWNED";
-        turtleState.text = turtleOwned
-            ? (selected == "turtle" ? "EQUIPPED" : "OWNED")
-            : (!string.IsNullOrEmpty(turtlePurchaseStatus) ? turtlePurchaseStatus : purchases?.TurtleDisplayPrice ?? "$0.29");
-        sunState.text = sunOwned
-            ? (selected == "sun_ducker" ? "EQUIPPED" : "OWNED")
-            : (!string.IsNullOrEmpty(sunPurchaseStatus) ? sunPurchaseStatus : purchases?.SunDuckerDisplayPrice ?? "$4.99");
-        bool stripesOwned = firebase != null && firebase.OwnsStripes;
-        string stripesStatus = purchases?.StatusForProduct(SkinPurchaseManager.StripesProductId);
-        stripesState.text = stripesOwned
-            ? (selected == "stripes" ? "EQUIPPED" : "OWNED")
-            : (!string.IsNullOrEmpty(stripesStatus) ? stripesStatus : purchases?.StripesDisplayPrice ?? "$19.99");
-        stripesButton.interactable = !stripesOwned || selected != "stripes";
-        beardButton.interactable = selected != "beard";
-        turtleButton.interactable = !turtleOwned || selected != "turtle";
-        sunButton.interactable = !sunOwned || selected != "sun_ducker";
+        for (int i = 0; i < states.Length; i++)
+        {
+            var skin = SkinAssetCatalog.Skins[i];
+            var offer = AscentCatalog.Load().Character(skin.id);
+            bool owned = skin.product == null || (firebase && firebase.IsOwnedSkin(skin.id)) || AscentClient.State?.Owns(skin.id)==true;
+            bool equipped = owned && selected == skin.id && !AscentOverridesSkin;
+            string status = purchases?.StatusForProduct(skin.product);
+            states[i].text = equipped ? "EQUIPPED" : owned ? "OWNED" :
+                offer?.at > 0 ? $"{offer.at:N0} TROPHIES" :
+                !string.IsNullOrEmpty(status) ? status :
+                purchases?.PriceForProduct(skin.product) ?? skin.fallback;
+            buttons[i].interactable = !equipped && (owned || !(offer?.at > 0));
+        }
     }
 
     private GameObject Ui(string name, Transform parent, Color color)

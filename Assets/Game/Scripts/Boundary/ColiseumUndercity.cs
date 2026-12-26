@@ -20,8 +20,10 @@ public static class ColiseumUndercity
                 float height = 21f + 39f * (float)rng.NextDouble();
                 // A clear foreground aperture frames the accretion disk.
                 if (angle > 167f && angle < 205f) continue;
+                g.BeginTower(Quaternion.Euler(0,angle,0), suspended:true);
                 Stack(g, ColiseumGeometry.Polar(angle, radius, ceiling),
                     Quaternion.Euler(0, angle, 0), width, depth, height, slot + 3 * band);
+                g.EndTower();
             }
         }
 
@@ -49,8 +51,10 @@ public static class ColiseumUndercity
             float radius = 242f + (float)rng.NextDouble() * 32f;
             float top = 13f + (float)rng.NextDouble() * 69f;
             float w = 10f + (float)rng.NextDouble() * 16f;
+            g.BeginTower(Quaternion.Euler(0,angle,0));
             Stack(g, ColiseumGeometry.Polar(angle, radius, top), Quaternion.Euler(0, angle, 0),
                 w, w * 0.68f, top + 33f, i + 78);
+            g.EndTower();
         }
     }
 
@@ -76,13 +80,155 @@ public static class ColiseumUndercity
             Apartment(g, DistrictRoofs[i], i >= 6 && i < 12 ? 13f : 18f, DistrictRoofs[i].y + 26f, 81 + i, i % 3 != 0);
     }
 
+    // Authored gaps between crossings, the express and the original Dyson roofs.
+    // Pitch around local X before yaw so the crown always moves toward the core.
+    private static readonly (float angle, float radius, float y, float tilt)[] Infill = {
+        (15, 81, -20, 39), (34, 83, -17, 56), (82, 80, -16, 23),
+        (107, 82, 1, 70), (122, 82, -7, 48), (163, 79, -23, 32),
+        (204, 82, -8, 59), (218, 84, -14, 25), (238, 81, -12, 42),
+        (260, 83, -5, 66), (289, 80, -19, 34), (346, 82, -10, 52),
+        (19, 167, -34, 0), (55, 164, -27, 0), (79, 169, -29, 0),
+        (112, 172, -23, 0), (146, 165, -17, 0), (158, 169, -32, 0),
+        (247, 166, -26, 0), (283, 167, -30, 0), (296, 169, -24, 0),
+        (339, 164, -33, 0), (32, 233, -18, 0), (84, 235, -24, 0),
+        (118, 234, -16, 0), (142, 231, -27, 0), (212, 233, -22, 0),
+        (238, 236, -19, 0), (276, 232, -25, 0), (320, 234, -21, 0),
+        // Lean into the two open pockets between the radial bridges, then
+        // populate the clear outer gaps without crossing the coach tracks.
+        (192, 72, -18, 38), (278, 82, -21, 24),
+        (32, 166, -26, 0), (128, 169, -26, 0), (198, 166, -26, 0), (214, 166, -26, 0),
+        (240, 166, -26, 0), (276, 166, -26, 0), (326, 166, -26, 0), (350, 166, -26, 0),
+        // South court. Stagger the five silhouettes to either side of the high
+        // span. Leave the inner running lane and the radial approach open.
+        (169.75f, 201, -16, 0), (174, 208, -14, 0), (183.75f, 207, -18, 0),
+        (188.5f, 201, -14, 0), (176.3f, 197, -16, 0)
+    };
+
+    internal static void BuildInfill(ColiseumGeometry g)
+    {
+        for (int i = 0; i < Infill.Length; i++)
+        {
+            var site = Infill[i];
+            Vector3 origin = ColiseumGeometry.Polar(site.angle, site.radius, site.y);
+            Quaternion frame = Quaternion.Euler(0, site.angle, 0) *
+                Quaternion.Euler(-Mathf.Min(70f, site.tilt), 0, 0) * Quaternion.Euler(0, (i * 17 % 35) - 17, 0);
+            bool inner = site.tilt > 0;
+            float width = (inner ? 6.4f : 9.6f) + (i * 13 % 31) * .145f;
+            float depth = (inner ? 5.2f : 7.4f) + (i * 7 % 17) * .22f;
+            float height = inner ? 28 + (i * 11 % 21) : 52 + (i * 17 % 38) + (site.radius > 216 ? 23 : 0);
+            if (i>=40)
+            {
+                width=8.35f+.41f*(i-40);
+                depth=7.3f+.32f*((i+2)%5);
+                height=i switch { 40=>58, 41=>69, 42=>55, 43=>63, _=>42 };
+            }
+            else if (i>=30)
+            {
+                width=inner ? 7.06f+.21f*(i-30) : 9.73f+.18f*(i-32);
+                depth=Mathf.Min(depth,inner ? 6.1f : 9f);
+                height=inner ? 32+i%3 : 50+(i*13%22);
+            }
+            int style = i % 5;
+            var cladding = style switch {
+                0 => ColiseumFinish.Slate, 1 => ColiseumFinish.Obsidian, 2 => ColiseumFinish.Metal,
+                3 => ColiseumFinish.Obsidian, _ => ColiseumFinish.Edge
+            };
+            var light = (i % 4) switch {
+                1 => ColiseumFinish.Amber, 2 => ColiseumFinish.Magenta, _ => ColiseumFinish.Cyan
+            };
+            Vector3 At(float x, float y, float z) => origin + frame * new Vector3(x, y, z);
+            void Mass(float x, float bottom, float w, float h, float d, ColiseumFinish finish) =>
+                g.FinishedPanel(At(x, bottom + h * .5f, 0), new Vector3(w, h, d), frame, finish);
+
+            g.BeginTower(frame);
+            float shoulder = height * (.64f + .045f * style);
+            Mass(0, 0, width, shoulder, depth, cladding);
+            float crown = height - shoulder;
+            // Asymmetric setback, fork, overhang, stairs and a recessed lantern.
+            switch (style)
+            {
+                case 0:
+                    Mass(-width * .14f, shoulder, width * .72f, crown, depth * .74f, ColiseumFinish.Obsidian);
+                    break;
+                case 1:
+                    for (int s = -1; s <= 1; s += 2)
+                        Mass(s * width * .31f, shoulder, width * .38f, crown * (s < 0 ? .68f : 1), depth * .85f, cladding);
+                    break;
+                case 2:
+                    Mass(0, shoulder, width * .65f, crown * .55f, depth * .76f, ColiseumFinish.Edge);
+                    Mass(0, shoulder + crown * .55f, width * 1.13f, crown * .45f, depth, cladding);
+                    break;
+                case 3:
+                    for (int step = 0; step < 3; step++)
+                        Mass(step * width * .08f, shoulder + step * crown / 3, width * (.88f - .16f * step),
+                            crown / 3, depth * (.94f - .12f * step), step == 1 ? ColiseumFinish.Slate : cladding);
+                    break;
+                default:
+                    Mass(0, shoulder, width * .78f, crown * .8f, depth * .78f, ColiseumFinish.Obsidian);
+                    Mass(0, shoulder + crown * .8f, width, crown * .2f, depth, ColiseumFinish.Metal);
+                    break;
+            }
+
+            // World-scale alloy panels under four different window rhythms. Quads
+            // share the city palette batch and do not add individual light sources.
+            for (int face = 0; face < 4; face++)
+            {
+                Quaternion yaw = frame * Quaternion.Euler(0, face * 90, 0);
+                float span = face % 2 == 0 ? width : depth;
+                float z = (face % 2 == 0 ? depth : width) * .5f;
+                Vector3 Wall(float x, float y, float offset = .045f) => origin + yaw * new Vector3(x, y, z + offset);
+                void Strip(float x, float y, float w, float h, ColiseumFinish tint)
+                {
+                    int count=Mathf.CeilToInt(h/3f);
+                    for (int segment=0;segment<count;segment++)
+                    {
+                        float a=y+h*segment/count, b=y+h*(segment+1)/count;
+                        g.Quad(Wall(x,a), Wall(x+w,a), Wall(x+w,b), Wall(x,b), tint);
+                    }
+                }
+                int bays = 2 + i % 4;
+                float pitch = span * .8f / bays;
+                float floor = 2.35f + .36f * (i % 4);
+                for (int row = 0; (row + 1) * floor < shoulder - .5f; row++)
+                for (int col = 0; col < bays; col++)
+                {
+                    float x = -.4f * span + pitch * col;
+                    var tint = (row * 7 + col * 11 + face * 3 + i) % 9 < 2 ? light :
+                        (style == 4 ? ColiseumFinish.Metal : ColiseumFinish.Edge);
+                    Strip(x, .8f + row * floor, pitch * (style == 3 ? .36f : .81f),
+                        floor * (style == 3 ? .67f : .16f + .08f * (col % 2)), tint);
+                }
+                Strip(-.5f * span, shoulder - .48f, span, .33f, ColiseumFinish.Metal);
+                Strip(-.43f * span, shoulder - .8f, .61f * span, .14f, light);
+                if (style == 2 || style == 4)
+                {
+                    for (int k = 0; k < 4; k++)
+                    {
+                        var from=Wall((k%2==0 ? -.44f : .44f)*span,k*shoulder/4,.15f);
+                        var to=Wall((k%2==0 ? .44f : -.44f)*span,(k+1)*shoulder/4,.15f);
+                        for (int part=0;part<4;part++)
+                            g.Beam(Vector3.Lerp(from,to,part*.25f),Vector3.Lerp(from,to,(part+1)*.25f),
+                                .24f,ColiseumFinish.Slate);
+                    }
+                }
+                else
+                    Strip(.427f * span, .4f, .18f, shoulder - 1.3f, face % 2 == 0 ? light : ColiseumFinish.Metal);
+            }
+            float mast = style == 1 ? width * .31f : 0;
+            g.Beam(At(mast,height,0), At(mast,height+2+i%5,0), .23f, ColiseumFinish.Metal);
+            g.Box(At(mast,height+2+i%5,0), Vector3.one * .4f, frame, light);
+            g.EndTower();
+        }
+    }
+
     private static void Apartment(ColiseumGeometry g, Vector3 roof, float width, float height,
         int variant, bool cool)
     {
         var yaw = Quaternion.Euler(0, (variant % 5 - 2) * 9f, 0);
         float depth = width * 0.87f;
+        g.BeginTower(yaw);
         Stack(g, roof, yaw, width, depth, height, variant);
-        if (!g.Visuals) return;
+        if (!g.DrawFacade) return;
         var lamp = cool ? ColiseumFinish.Cyan : ColiseumFinish.Magenta;
         Vector3 At(float x, float y, float z) => roof + yaw * new Vector3(x, y, z);
         float face = -depth * 0.5f;
@@ -104,6 +250,7 @@ public static class ColiseumUndercity
         for (int i = -1; i <= 1; i++)
             g.Box(At(i * width * 0.29f, -height * 0.52f, face - 0.24f),
                 new Vector3(0.18f, height * 0.1f, 0.22f), yaw, ColiseumFinish.Metal);
+        g.EndTower();
     }
 
     private static void SurveyShip(ColiseumGeometry g, Vector3 position, float angle, float scale)
@@ -135,7 +282,7 @@ public static class ColiseumUndercity
         Block(0, -h * 0.29f, 0, w, h * 0.58f, d, ColiseumFinish.Obsidian, true);
         Block(step, -h * 0.77f, 0, w * 0.76f, h * 0.38f, d * 0.86f, ColiseumFinish.Slate, true);
         Block(step * 1.4f, -h * 1.01f, 0, w * 0.48f, 0.13f * h, d * 0.58f, ColiseumFinish.Obsidian, true);
-        if (!g.Visuals) return;
+        if (!g.DrawFacade) return;
         var accent = variant % 4 == 0 ? ColiseumFinish.Magenta : ColiseumFinish.Cyan;
         for (int face = -1; face <= 1; face += 2)
         {

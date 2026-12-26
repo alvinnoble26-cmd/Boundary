@@ -65,12 +65,75 @@ public sealed class CityFractureTests
     [TestCase(4f, 24.066382f)]
     [TestCase(5f, 36.000000f)]
     [TestCase(12f, 36.000000f)]
-    public void GravityWellHoldFollowsExponentialCurveAndCaps(float seconds, float expected)
+    public void GravityWellHoldFollowsExponentialCurveAndCaps(float seconds, float previousDamage)
     {
         var damage = typeof(PlayerAbilities).GetMethod("GravityWellDamage", BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.That((float)damage.Invoke(null, new object[] { seconds }), Is.EqualTo(expected).Within(.001f));
+        Assert.That((float)damage.Invoke(null, new object[] { seconds }), Is.EqualTo(previousDamage*1.5f).Within(.001f));
     }
 #endif
+
+    [Test]
+    public void FractureCutsVaryAndPartitionThePanelWithoutOverlap()
+    {
+        var a=new Bounds[7];
+        var b=new Bounds[7];
+        var counts=new System.Collections.Generic.HashSet<int>();
+        var size=new Vector3(9,4,.3f);
+        for (int seed=1;seed<=96;seed++)
+        {
+            int count=CityFractureRules.SplitPanel(a,size,Vector3.right,82,seed);
+            counts.Add(count);
+            Assert.AreEqual(count,CityFractureRules.SplitPanel(b,size,Vector3.right,82,seed));
+            float volume=0;
+            for (int j=0;j<count;j++)
+            {
+                Assert.AreEqual(a[j],b[j]);
+                var dimensions=a[j].size;
+                volume+=dimensions.x*dimensions.y*dimensions.z;
+                for (int k=0;k<j;k++)
+                {
+                    var overlap=Vector3.Min(a[j].max,a[k].max)-Vector3.Max(a[j].min,a[k].min);
+                    Assert.LessOrEqual(Mathf.Min(overlap.x,overlap.y,overlap.z),.0001f);
+                }
+            }
+            Assert.AreEqual(size.x*size.y*size.z,volume,.0001f);
+        }
+        Assert.GreaterOrEqual(counts.Count,4);
+    }
+
+    [Test]
+    public void DebrisRespondsToMassForceAndAbilityDirection()
+    {
+        Vector3 Kick(CityImpactKind kind,float size,float force,int seed) =>
+            CityFractureRules.DebrisImpulse(kind,Vector3.forward,Vector3.right*8,
+                Vector3.up,Vector3.one*size,force,.75f,seed);
+        for (int i=1;i<=64;i++)
+        {
+            Assert.Less(Kick(CityImpactKind.Attract,1,50,i).x,0);
+            Assert.Greater(Kick(CityImpactKind.Repel,1,50,i).x,0);
+            Assert.Less(Kick(CityImpactKind.Jet,1,50,i).y,0);
+            var shot=Kick(CityImpactKind.Charge,1,50,i);
+            Assert.Greater(shot.z,0);
+            Assert.Greater(shot.magnitude,Kick(CityImpactKind.Charge,3,50,i).magnitude);
+            Assert.Greater(shot.magnitude,Kick(CityImpactKind.Charge,1,25,i).magnitude);
+            Assert.Greater(Vector3.Angle(shot,Kick(CityImpactKind.Charge,1,50,i+1)),.01f);
+        }
+    }
+
+    [Test]
+    public void FractureAudioAndBurstShaderArePackaged()
+    {
+        foreach (string clip in new[] {"HullRuptureA","HullRuptureB","HullRuptureC","RubbleClatter","WellImplosion"})
+        {
+            var sound=Resources.Load<AudioClip>("Boundary/"+clip);
+            Assert.IsNotNull(sound,clip);
+            Assert.Greater(sound.length,.5f);
+            Assert.AreEqual(1,sound.channels);
+        }
+        var shader=Resources.Load<Shader>("Boundary/CityShardBurst");
+        Assert.IsNotNull(shader);
+        Assert.IsFalse(ShaderUtil.ShaderHasError(shader));
+    }
 
     [Test]
     public void FractureTuningAndShardMaterialArePackaged()
@@ -142,7 +205,8 @@ public sealed class CityFractureTests
             var controller=root.AddComponent<BoundaryMatchController>();
             typeof(CityFractureWorld).GetMethod("Bind",flags).Invoke(world,new object[]{controller});
             var strike=typeof(CityFractureWorld).GetMethod("ApplyStrike",flags);
-            var impact=new object[]{CityImpactKind.Bullseye,hit.point,Vector3.forward,24f,null,-1f};
+            // Exercise accumulated strain below the new one-shot structural threshold.
+            var impact=new object[]{CityImpactKind.Bullseye,hit.point,Vector3.forward,19f,null,-1f};
             Assert.AreEqual(0,strike.Invoke(world,impact));
             Assert.IsTrue(pane.enabled);
             Assert.AreEqual(1,strike.Invoke(world,impact));

@@ -53,6 +53,17 @@ public sealed class BoundaryRuntimeBootstrap : MonoBehaviour
         if (BoundarySkyline.Enabled)
             BoundarySkyline.Install(scene);
 
+        if (ColiseumAdmission.Capacity > 0 && NetworkManager.main &&
+            NetworkManager.main.authenticator is ColiseumAdmission seats)
+        {
+            var spawner = FindFirstObjectByType<PlayerSpawner>();
+            if (spawner && spawner.gameObject.scene == scene)
+            {
+                spawner.SetRespawnPointProvider(seats);
+                spawner.SetPrefabInstantiatedProvider(seats);
+            }
+        }
+
         BoundaryHUD existingHud = FindFirstObjectByType<BoundaryHUD>();
         if (!Application.isBatchMode && existingHud == null)
         {

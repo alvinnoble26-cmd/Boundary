@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// Adds a red silhouette shell to every third-person player skin. Normal shells
+/// Highlights opposing third-person skins with their team color. Normal shells
 /// use the depth buffer; Void can temporarily make the opponent shell brighter
 /// and visible through arena geometry on the caster's client.
 /// </summary>
@@ -21,12 +21,15 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
 
     private readonly List<GameObject> outlineObjects = new List<GameObject>();
     private Material outlineMaterial;
+    private BoundaryPlayerState fighter, viewer;
+    private int highlight;
     private bool voidReveal;
     private bool bullseyeTargetReveal;
     private Color voidRevealColor = new Color(15.75f, 0.015f, 0.01f, 1f);
 
     private void Awake()
     {
+        fighter = GetComponent<BoundaryPlayerState>();
         EnsureMaterial();
         Refresh();
     }
@@ -37,8 +40,20 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
         Refresh();
     }
 
+    // Zero keeps the practice outline. Positive and negative indicate the
+    // rival's team, while 2 suppresses the shell on self and allies.
+    internal static int TeamHighlight(BoundaryPlayerState viewer, BoundaryPlayerState target) =>
+        viewer && viewer.IsOpponent(target) ? (target.Seat > 0 ? 1 : -1) : 2;
+
     private void Update()
     {
+        if (fighter && fighter.Seat != 0 && !Application.isBatchMode)
+        {
+            if (!viewer || !viewer.isOwner) viewer = BoundaryPlayerState.LocalHuman(gameObject.scene);
+            int next = TeamHighlight(viewer, fighter);
+            if (next != highlight) { highlight = next; ApplyMode(); }
+            if (highlight == 2) return;
+        }
         if (!voidReveal || outlineMaterial == null)
             return;
         float elapsed = Time.unscaledTime;
@@ -188,6 +203,12 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
     {
         if (outlineMaterial == null)
             return;
+        if (highlight == 2)
+        {
+            outlineMaterial.SetFloat("_OutlineWidth", 0);
+            outlineMaterial.SetColor("_OutlineColor", Color.clear);
+            return;
+        }
         outlineMaterial.SetFloat("_ZTest", voidReveal ? DepthAlways : DepthLessEqual);
         outlineMaterial.SetFloat("_OutlineWidth", voidReveal
             ? VoidWidth
@@ -196,6 +217,8 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
             ? new Color(15.75f, 0.015f, 0.01f, 1f)
             : bullseyeTargetReveal
                 ? new Color(2.7f, 0.12f, 0.08f, 0.95f)
+                : highlight > 0 ? new Color(.01f, 2.15f, 2.7f, 1f)
+                : highlight < 0 ? new Color(2.7f, .61f, .025f, 1f)
                 : new Color(2.7f, 0.01f, 0.008f, 0.92f));
     }
 

@@ -143,16 +143,16 @@ public static partial class ColiseumPlayScenarios
         yield return StartHost();
         var bus = ColiseumHoverBus.Active;
         var coach = bus.Car(ColiseumHoverBus.ExpressCar);
-        double half = ColiseumHoverBus.ExpressCycleSeconds * 0.5;
-        int upcoming = (int)Math.Floor((bus.ElapsedSeconds + ColiseumHoverBus.ExpressStartPhase) / half) + 1;
-        bool upper = (upcoming & 1) == 1;
+        double cycle = ColiseumHoverBus.ExpressCycleSeconds;
+        double cycleStart = Math.Floor((bus.ElapsedSeconds + ColiseumHoverBus.ExpressStartPhase) / cycle) * cycle
+            - ColiseumHoverBus.ExpressStartPhase;
+        bool upper = bus.ElapsedSeconds < cycleStart + ColiseumHoverBus.ExpressUpperArrival;
         Place(rider, ColiseumHoverBus.ExpressDock(upper));
         for (int trip = 0; trip < 2; trip++)
         {
             string direction = upper ? "descend from sphere" : "climb to sphere";
-            // The return passenger first steps off and comes to rest on the platform.
-            // Give both approaches a full stop, as a player waiting for a coach would.
-            double arrival = (trip == 0 ? upcoming : upcoming + 3) * half - ColiseumHoverBus.ExpressStartPhase;
+            double arrival = cycleStart + (upper ? ColiseumHoverBus.ExpressUpperArrival : cycle);
+            while (arrival < bus.ElapsedSeconds) arrival += cycle;
             yield return Until(() => bus.ElapsedSeconds >= arrival, "Express did not reach " + direction,
                 (float)ColiseumHoverBus.ExpressCycleSeconds + 2f);
             yield return WalkStair(ColiseumHoverBus.ExpressTerminal(upper), "Board express to " + direction);
@@ -164,7 +164,7 @@ public static partial class ColiseumPlayScenarios
             Vector3 start = coach.position;
             float covered = 0f;
             Vector3 terminal = ColiseumHoverBus.ExpressTerminal(!upper);
-            double deadline = Time.realtimeSinceStartupAsDouble + 22;
+            double deadline = Time.realtimeSinceStartupAsDouble + cycle + 5;
             var history = new System.Collections.Generic.Queue<string>(12);
             var early = new System.Text.StringBuilder();
             var support = typeof(PlayerMovement).GetProperty("OccupiedTransitLine",
@@ -256,28 +256,26 @@ public static partial class ColiseumPlayScenarios
     public static IEnumerator Stairs()
     {
         yield return StartHost();
-        foreach (bool inner in new[] { true, false })
-        {
-            Vector3 low = ColiseumSkybridge.LiftStop(inner, false);
-            Vector3 high = ColiseumSkybridge.LiftStop(inner, true);
-            var car = GameObject.Find(inner ? "Inner skybridge lift" : "Outer skybridge lift");
-            Assert.IsNotNull(car);
-            var deck = GameObject.Find("Solid Amber").GetComponent<MeshRenderer>();
-            Assert.IsTrue(deck.enabled && !deck.forceRenderingOff && deck.sharedMaterial.renderQueue < 3000);
-            Place(rider, ColiseumSkybridge.Lobby(inner));
-            var floor = car.GetComponent<BoxCollider>();
-            Assert.AreEqual(inner ? -3f : 12f, low.y);
-            yield return Until(() => floor.bounds.max.y > low.y + 1, "Lift never departed", 6);
-            yield return Until(() => Mathf.Abs(floor.bounds.max.y - low.y) < .005f, "Lift never docked", 26);
-            yield return WalkStair(low, "Walk aboard from terrace");
-            yield return Until(() => Feet.y >= high.y - .15f, "Lift failed to carry player", 13);
-            yield return Until(() => Mathf.Abs(floor.bounds.max.y - high.y) < .005f, "Upper stop", 2);
-            yield return Until(() => Feet.y <= low.y + .1f, "Return ride", 14);
-            yield return Until(() => Feet.y >= high.y - .15f, "Second ascent", 14);
-            yield return WalkStair(inner ? ColiseumSkybridge.InnerGate : ColiseumSkybridge.OuterGate, "Exit lift");
-        }
-        yield return WalkTo(() => ColiseumSkybridge.InnerGate, 0.75f, 35f, "Sprint across the high orange skybridge");
-        Assert.That(Feet.y, Is.EqualTo(ColiseumSkybridge.InnerGate.y).Within(0.32f), "Reached the opposite upper landing");
+        Assert.IsNull(GameObject.Find("Outer skybridge lift"));
+        Vector3 low = ColiseumSkybridge.LiftStop(true, false);
+        Vector3 high = ColiseumSkybridge.LiftStop(true, true);
+        var car = GameObject.Find("Inner skybridge lift");
+        Assert.IsNotNull(car);
+        var deck = GameObject.Find("Solid Amber").GetComponent<MeshRenderer>();
+        Assert.IsTrue(deck.enabled && !deck.forceRenderingOff && deck.sharedMaterial.renderQueue < 3000);
+        Place(rider, ColiseumSkybridge.Lobby(true));
+        var floor = car.GetComponent<BoxCollider>();
+        Assert.AreEqual(-3f, low.y);
+        yield return Until(() => floor.bounds.max.y > low.y + 1, "Lift never departed", 6);
+        yield return Until(() => Mathf.Abs(floor.bounds.max.y - low.y) < .005f, "Lift never docked", 26);
+        yield return WalkStair(low, "Walk aboard from terrace");
+        yield return Until(() => Feet.y >= high.y - .15f, "Lift failed to carry player", 13);
+        yield return Until(() => Mathf.Abs(floor.bounds.max.y - high.y) < .005f, "Upper stop", 2);
+        yield return Until(() => Feet.y <= low.y + .1f, "Return ride", 14);
+        yield return Until(() => Feet.y >= high.y - .15f, "Second ascent", 14);
+        yield return WalkStair(ColiseumSkybridge.InnerGate, "Exit lift");
+        yield return WalkTo(() => ColiseumSkybridge.OuterGate, 0.75f, 35f, "Sprint across the high orange skybridge");
+        Assert.That(Feet.y, Is.EqualTo(ColiseumSkybridge.OuterGate.y).Within(0.32f), "Reached the opposite upper landing");
         AssertEyeClear();
     }
 
@@ -360,12 +358,6 @@ public static partial class ColiseumPlayScenarios
         for (int i = 0; i < ColiseumMobility.Count(kind); i++)
         {
             if (kind == rail && i == 0) continue;
-            if (kind == ColiseumDeviceKind.Updraft && (i == 0 || i == 2))
-            {
-                var available = typeof(ColiseumMobility).GetMethod("UpdraftAvailable", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-                Assert.IsFalse((bool)available.Invoke(null, new object[]{i}), "Inactive intake must not launch a rider");
-                continue;
-            }
             serial = rider.ColiseumRideSerial;
             if (kind == ColiseumDeviceKind.JumpPad)
             {
@@ -378,16 +370,15 @@ public static partial class ColiseumPlayScenarios
             yield return TraceRide(kind, i, serial);
         }
 
-        // Walk from the outer edge of a bridgehead into the outward drift intake.
-        var drift = ColiseumDeviceKind.Drift;
-        Vector3 entry = ColiseumMobility.Entry(drift, 0);
-        Place(rider, entry + Vector3.forward * 4);
-        serial = rider.ColiseumRideSerial;
-        rider.SetCpuInput(Vector3.back, false);
-        yield return Until(() => rider.ColiseumRideSerial != serial, "Running across monolith did not enter drift intake", 4);
-        rider.SetCpuInput(Vector3.zero, false);
-        yield return TraceRide(drift, 0, serial);
-        yield return Until(() => rider.IsGrounded, "Drift did not return control on solid terrace", 3);
+        // Walking on the old outward launch fields must leave control with the player.
+        foreach (var retired in new[] { ColiseumDeviceKind.Drift, ColiseumDeviceKind.Updraft })
+        {
+            Assert.Zero(ColiseumMobility.Count(retired));
+            Place(rider,ColiseumMobility.Entry(retired,retired==ColiseumDeviceKind.Drift ? 0 : 1));
+            serial=rider.ColiseumRideSerial;
+            for (int tick=0;tick<15;tick++) yield return PhysicsTick;
+            Assert.AreEqual(serial,rider.ColiseumRideSerial);
+        }
     }
 
 #if !BOUNDARY_LEGACY_METROPOLIS

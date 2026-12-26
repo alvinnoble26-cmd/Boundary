@@ -14,7 +14,7 @@ public partial class PlayerAbilities : NetworkBehaviour
     private bool CanUseCpuPracticeControl => IsLocalCpu ||
         (isServer && GetComponent<PlayerMovement>().IsPracticeAutopilot);
 
-    // Local host only. These entry points reuse the same validation handlers as
+    // Server only. These entry points reuse the same validation handlers as
     // human requests; none is an RPC or changes the released network contract.
     public bool ConfigureCpuLoadout(AbilityId[] selected)
     {
@@ -61,7 +61,7 @@ public partial class PlayerAbilities : NetworkBehaviour
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
     internal void CpuVolleySlice(Vector3 direction)
     {
-        if (isServer && IsLocalCpu && CpuAbilityReady(AbilityId.Slice))
+        if (CpuAbilityReady(AbilityId.Slice))
             ServerSlice(direction, PermanentSlot);
     }
 #endif
@@ -79,7 +79,8 @@ public partial class PlayerAbilities : NetworkBehaviour
         if (slot >= 3) slot = PermanentSlot;
         BoundaryPlayerState state = GetComponent<BoundaryPlayerState>();
         if (state == null || state.State == BoundaryKnockoutState.Consumed ||
-            GameManager.I == null || !GameManager.I.IsCpuPractice ||
+            GameManager.I == null || !(GameManager.I.IsCpuPractice ||
+                (IsLocalCpu && state.Seat != 0 && ColiseumAdmission.CpuCount > 0)) ||
             GameManager.I.State != GameManager.GameState.Playing) return;
 
         AbilityId id = requested.Value;
@@ -499,6 +500,18 @@ private void SetupLocalPlayer()
     {
         FindUIButtons();
         var selected = LoadoutManager.I != null ? LoadoutManager.I.GetSelectedAbilities() : System.Array.Empty<AbilityId>();
+        if (GameManager.I && GameManager.I.IsStarTutorial && selected.Length < 3)
+        {
+            // Fill only the temporary lesson loadout. Never overwrite a player's loadout.
+            int count = selected.Length;
+            System.Array.Resize(ref selected, 3);
+            foreach (var fallback in new[] { AbilityId.Charge, AbilityId.Teleport, AbilityId.Hollow })
+            {
+                if (count == 3) break;
+                if (LoadoutManager.IsSelectable(fallback) && System.Array.IndexOf(selected, fallback, 0, count) < 0)
+                    selected[count++] = fallback;
+            }
+        }
         ApplyLocalLoadout(selected);
         WireButtons();
         if (ColiseumMap.Selected) BindColiseumControls();
@@ -640,13 +653,29 @@ private async void LoadAndSyncSelectedSkin()
 [ServerRpc]
 private void RequestSelectedSkin(string skinId)
 {
-    SyncSelectedSkin(NormalizeSkinId(skinId));
+    string look = ColiseumAdmission.Look(owner);
+    if (ColiseumAdmission.Capacity == 0 && GameManager.I && GameManager.I.IsPracticeMode &&
+        TryGetComponent<PlayerMovement>(out var movement))
+        look = ColiseumAdmission.PracticeLook(AscentClient.State, isOwner, movement.IsCpuControlled);
+    string original = ColiseumAdmission.OriginalSkin(owner, skinId);
+    SyncSelectedSkin(original + (string.IsNullOrEmpty(look) ? "" : "#" + look));
 }
 
 [ObserversRpc(bufferLast: true, runLocally: true)]
 private void SyncSelectedSkin(string skinId)
 {
-    ApplySkinVisual(skinId);
+    int separator = skinId.IndexOf('#');
+    string look = separator < 0 ? null : skinId.Substring(separator+1);
+    if (separator >= 0) skinId = skinId.Substring(0,separator);
+    var item = string.IsNullOrEmpty(look) ? null : AscentCatalog.Load().Find(look);
+    bool tint = item != null && (item.Skin || item.name.EndsWith("tint",System.StringComparison.OrdinalIgnoreCase));
+    ApplySkinVisual(tint ? "beard" : skinId);
+    if (item != null && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+    {
+        var style = GetComponent<AscentAppearance>() ?? gameObject.AddComponent<AscentAppearance>();
+        style.Apply(item,tint);
+        if (item.Skin) RefreshLocalFirstPersonVisuals("beard");
+    }
 }
 
 private void ApplySkinVisual(string skinId)
@@ -670,10 +699,24 @@ private void ApplySkinVisual(string skinId)
 
     bool useSun = skinId == "sun_ducker";
     bool useTurtle = skinId == "turtle";
-    bool useCustomSkin = useSun || useTurtle;
+    characterModel = null;
+    if (SkinAssetCatalog.HasCharacterModel(bowSkinId) && tilt &&
+        SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+    {
+        characterModel = CharacterSkinArt.Create(bowSkinId, tilt);
+        if (characterModel)
+        {
+            characterModel.name = "EquippedSkin";
+            skinFighter = GetComponent<BoundaryPlayerState>();
+            lastSkinPosition = transform.position;
+            shownSolmoltStage = -1;
+            UpdateCharacterModel();
+        }
+    }
+    bool useCustomSkin = useSun || useTurtle || characterModel;
     if (beardBody != null) beardBody.gameObject.SetActive(!useCustomSkin);
     if (beardEye != null) beardEye.gameObject.SetActive(!useCustomSkin);
-    if (!useCustomSkin || tilt == null)
+    if (characterModel || !useCustomSkin || tilt == null)
     {
         RefreshLocalFirstPersonVisuals(skinId);
         return;
@@ -706,6 +749,47 @@ private void ApplySkinVisual(string skinId)
 }
 
 internal string EquippedSkinId => bowSkinId;
+
+private GameObject characterModel;
+private BoundaryPlayerState skinFighter;
+private BoundaryMatchController skinMatch;
+private Vector3 lastSkinPosition;
+private bool observedCatch;
+private int shownSolmoltStage = -1;
+private float burponautIntake;
+
+internal int SolmoltStage => shownSolmoltStage < 0 ? 2 : shownSolmoltStage;
+
+internal static int WingStage(bool starBall, bool caught, int side, StarMatchState state)
+{
+    if (!starBall || (side > 0 && state.cyanScore > 0) || (side < 0 && state.orangeScore > 0))
+        return 2;
+    return caught ? 1 : 0;
+}
+
+// Presentation only. Each observer uses the authoritative carrier and team score.
+// The host, spectators and locally hidden owner model all use the same progression.
+private void UpdateCharacterModel()
+{
+    Vector3 position = transform.position;
+    float speed = (position - lastSkinPosition).magnitude / Mathf.Max(.001f, Time.deltaTime * 26f);
+    lastSkinPosition = position;
+    CharacterSkinArt.SetMotion(characterModel, speed);
+    if (bowSkinId != "solmolt") return;
+    var match = BoundaryMatchController.Instance;
+    if (skinMatch != match)
+    {
+        skinMatch = match;
+        observedCatch = false;
+    }
+    bool starBall = match && match.OverthrowActive;
+    if (starBall && skinFighter && match.CarryingStar(skinFighter)) observedCatch = true;
+    int stage = WingStage(starBall, observedCatch, starBall && skinFighter ? match.Side(skinFighter) : 0,
+        starBall ? match.Stars : default);
+    if (shownSolmoltStage == stage) return;
+    shownSolmoltStage = stage;
+    CharacterSkinArt.SetStage(characterModel, stage);
+}
 
 private void RefreshLocalFirstPersonVisuals(string skinId)
 {
@@ -777,7 +861,7 @@ private static Transform FindNamedTransform(Transform root, string targetName)
 
 private static string NormalizeSkinId(string skinId)
 {
-    return skinId == "sun_ducker" || skinId == "turtle" || skinId == "stripes" ? skinId : "beard";
+    return SkinAssetCatalog.Normalize(skinId);
 }
 
 private static void RemovePreviouslyEquippedSkins(Transform tilt)
@@ -795,7 +879,11 @@ private static void RemovePreviouslyEquippedSkins(Transform tilt)
             continue;
 
         child.gameObject.SetActive(false);
-        Destroy(child.gameObject);
+#if UNITY_EDITOR
+        if (!Application.isPlaying) DestroyImmediate(child.gameObject);
+        else
+#endif
+            Destroy(child.gameObject);
     }
 }
 
@@ -914,6 +1002,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             !TryConsumeServerAbilityCooldown(id))
             return;
 
+        BoundaryMatchController.Instance?.NoteDuelInput(GetComponent<BoundaryPlayerState>());
         if (id == AbilityId.BlackThrow || id == AbilityId.AttractThrow || id == AbilityId.RepelThrow)
         {
             // Physical projectiles are instantiated exactly once on the server.
@@ -958,6 +1047,10 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             if (CityTeleportWinding || registry == null ||
                 !registry.TryGet(id, out var ability) || !(ability is DashAbility dash) ||
                 !dash.StartDash(aimDirection)) return;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+            CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Charge,
+                transform.position,aimDirection,3.8f,35f,6f);
+#endif
         }
         ObserversActivateAbility(id, aimDirection);
     }
@@ -1734,6 +1827,10 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         if (ColiseumMap.Selected)
             BoundaryMatchController.Instance?.StarImpulse(credit, position, Vector3.up, 0f,
                 ChargeAbility.ExplosionRadius, 24f, radial: true);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Repel,position,
+            direction,ChargeAbility.ExplosionRadius,64f);
+#endif
         ServerApplyChargeDamage(position, ChargeAbility.SecondTickDamage,credit);
         ObserversChargeSecondTick(projectileId, position);
         serverChargePresentationActive = false;
@@ -2171,6 +2268,8 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         serverVoidStartedAt = Time.time;
         ObserversBeginVoid(groundPosition, seed);
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Attract,
+            groundPosition + Vector3.up * VoidAbility.BlackHoleHeight,Vector3.up,24f,74f);
         CityFractureWorld.InScene(gameObject.scene)?.Flagship?.VoidPulse(BoundaryMatchController.Instance,
             groundPosition + Vector3.up * VoidAbility.BlackHoleHeight);
 #endif
@@ -2292,7 +2391,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         {
             serverGrappleCooldownUntil = Time.time + CityCooldown(GrappleAbility.CooldownSeconds);
             objectiveMatch.StarImpulse(GetComponent<BoundaryPlayerState>(),aimOrigin,rayDelta.normalized,requestedDistance,4,-38);
-            objectiveMatch.TutorialGrappleAccepted(GetComponent<BoundaryPlayerState>());
+            objectiveMatch.AcceptedObjectiveHook(GetComponent<BoundaryPlayerState>(), objective);
             ObserversBeginGrapple(objective,null,true);
             if (owner.HasValue) ConfirmGrappleCooldown(owner.Value,slotIndex);
             StartCoroutine(EndObjectiveTether());
@@ -2303,6 +2402,9 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             !TryResolveGrappleTarget(hit, out bool movable, out Rigidbody targetBody,
                 out NetworkIdentity targetIdentity))
             return;
+
+        if (movable && targetBody && targetBody.TryGetComponent<BoundaryPlayerState>(out var grappleFighter) &&
+            grappleFighter.IsAlly(GetComponent<BoundaryPlayerState>())) return;
 
         if (movable && targetIdentity != null
             ? requestedTarget == null || targetIdentity != requestedTarget
@@ -2327,7 +2429,6 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             : Vector3.zero;
         serverGrappleMovable = movable;
         serverGrappleStartedAt = Time.time;
-        objectiveMatch?.TutorialGrappleAccepted(GetComponent<BoundaryPlayerState>());
         ObserversBeginGrapple(hit.point, targetIdentity, movable);
         if (owner.HasValue)
             ConfirmGrappleCooldown(owner.Value, slotIndex);
@@ -2514,6 +2615,9 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         if (phaseValid && teleport != null && teleport.TryCompleteServerTeleport(ref destination))
         {
             if (carryMomentum) teleport.RestoreCityPortalMomentum(entryVelocity);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+            CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Repel,destination,direction,7f,38f);
+#endif
             ObserversCompleteTeleportWindup(destination, direction);
         }
         else
@@ -2794,7 +2898,11 @@ private void ActivateAbility(AbilityId id)
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
         if (ColiseumMap.Selected && id == AbilityId.Echo)
         {
-            System.Action activate = () => RequestCosmicCast(AbilityId.Echo, slotIndex, transform.forward, false);
+            System.Action activate = () =>
+            {
+                ExplainSlotAttempt(slotIndex, AbilityId.Echo);
+                RequestCosmicCast(AbilityId.Echo, slotIndex, transform.forward, false);
+            };
             if (!releaseButton) releaseButton = btn.gameObject.AddComponent<AbilityReleaseButton>();
             releaseButton.Configure(() => {}, activate);
             transferTarget.Configure(activate);
@@ -2966,9 +3074,42 @@ internal void CancelHeldInputForVoidShot()
     coliseumControls?.CancelHeldInput();
 }
 
+private void ExplainSlotAttempt(int slotIndex, AbilityId id)
+{
+    if (!isOwner || !ColiseumMap.Selected) return;
+    var button = GetAbilityButton(slotIndex);
+    var control = button ? (RectTransform)button.transform : null;
+    if (ExplainCastLock(control)) return;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    // Re-casts deliberately work during the cooldown of the first placement.
+    if ((id == AbilityId.AttractThrow && cosmicFields.ContainsKey(GravityWellSlot)) ||
+        (id == AbilityId.Magnetar && cosmicFields.ContainsKey(FieldSlot(id)))) return;
+#endif
+    if (Time.time < slotCooldownEnds[slotIndex] || (cooldownVisuals[slotIndex] && cooldownVisuals[slotIndex].IsCoolingDown))
+        BoundaryHUD.ActionHint(this, "Cooling down", control);
+    else if (id == AbilityId.Void && !CityDomainReady)
+        BoundaryHUD.ActionHint(this, "Build more domain charge", control);
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    else if (ColiseumCosmicAbility.IsField(id))
+    {
+        var aim = localCameraController ? localCameraController.transform.forward : transform.forward;
+        var eye = transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.EyeHeight);
+        if (!RaycastPlacement(eye, aim, id == AbilityId.AccretionJet ? 550f : 100f, out _))
+            BoundaryHUD.ActionHint(this, "Aim at a reachable surface", control);
+    }
+#endif
+}
+
 void UseSlot(int slotIndex)
 {
     if (VoidShotActive || VictoryCinematic.BlocksMatchInput) return;
+    if (ColiseumMap.Selected && isOwner && cityState && BoundaryMatchController.Instance &&
+        BoundaryMatchController.Instance.CarryingStar(cityState))
+    {
+        var button = GetAbilityButton(slotIndex);
+        BoundaryHUD.ActionHint(this, "Throw the star first", button ? (RectTransform)button.transform : null);
+        return;
+    }
     PlayerMovement movement = GetComponent<PlayerMovement>();
     if (movement.IsPracticeAutopilot) return;
     var id = slots[slotIndex];
@@ -2978,6 +3119,9 @@ void UseSlot(int slotIndex)
         return;
     }
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (id != AbilityId.Echo) ExplainSlotAttempt(slotIndex, id.Value);
+#endif
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
     if (ColiseumMap.Selected && ColiseumCosmicAbility.IsField(id.Value))
     {
@@ -3157,6 +3301,7 @@ void UseSlot(int slotIndex)
 
 private void Update()
 {
+    if (characterModel) UpdateCharacterModel();
     if (!isOwner || registry == null || VictoryCinematic.BlocksMatchInput)
         return;
 
@@ -3187,10 +3332,13 @@ private void HandleKeyboardAbilityInput(int slotIndex, KeyCode key)
 
     if (Input.GetKeyDown(key))
     {
+        var button = GetAbilityButton(slotIndex);
+        if (ExplainCastLock(button ? (RectTransform)button.transform : null)) return;
         AbilityId id = slots[slotIndex].Value;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
         if (ColiseumMap.Selected && id == AbilityId.Echo)
         {
+            ExplainSlotAttempt(slotIndex, id);
             RequestCosmicCast(id, slotIndex, transform.forward, false);
             return;
         }
@@ -3771,6 +3919,9 @@ private void ServerBase(Vector3 submittedPlayerPosition, int slotIndex, int char
         Vector3 facing = TryGetComponent<PlayerMovement>(out var movement) ? movement.CityFacing : transform.forward;
         GetComponent<BoundaryPlayerState>()?.ServerPushOwner(CityCombatKit.SpringVelocity(facing));
     }
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+    CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Slam,platformCenter,Vector3.up,6f,44f);
+#endif
     ObserversBeginBase(platformId, platformCenter, BaseAbility.PlatformLifetime, true);
     if (owner != null)
         ResolveBaseCooldown(owner.Value, slotIndex, charge, true, CityCooldown(BaseAbility.CooldownSeconds));
@@ -4024,6 +4175,7 @@ public sealed class AbilityCancelZone : MonoBehaviour, IPointerDownHandler
 [DisallowMultipleComponent]
 public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler
 {
+    internal PlayerAbilities starHolder;
     private System.Action onRelease;
     private System.Action onPress;
     private System.Action onCancel;
@@ -4059,6 +4211,11 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
 
     public void OnPointerDown(PointerEventData eventData)
     {
+        if (starHolder)
+        {
+            BoundaryHUD.ActionHint(starHolder, "Throw the star first", (RectTransform)transform);
+            return;
+        }
         AbilityTouchTransferTarget transferTarget = GetComponent<AbilityTouchTransferTarget>();
         if (onRelease == null || holdingPointerId != int.MinValue ||
             (transferTarget != null && transferTarget.IsHolding))
@@ -4103,6 +4260,7 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
 [DisallowMultipleComponent]
 public sealed class AbilityTouchTransferTarget : MonoBehaviour
 {
+    internal PlayerAbilities starHolder;
     private System.Action onRelease;
     private System.Action onPress;
     private System.Action onCancel;
@@ -4124,6 +4282,11 @@ public sealed class AbilityTouchTransferTarget : MonoBehaviour
 
     public bool BeginTransferredTouch(int pointerId)
     {
+        if (starHolder)
+        {
+            BoundaryHUD.ActionHint(starHolder, "Throw the star first", (RectTransform)transform);
+            return false;
+        }
         AbilityReleaseButton directRelease = GetComponent<AbilityReleaseButton>();
         if (onRelease == null || holdingPointerId != int.MinValue ||
             !isActiveAndEnabled || button == null || !button.interactable ||

@@ -88,6 +88,9 @@ public class SfxManager : MonoBehaviour
             if (button == null || button.gameObject.scene != menuScene)
                 continue;
 
+            // The Ascent binds its dynamic controls when created. Avoid duplicate clicks.
+            if (button.GetComponentInParent<AscentPanel>(true) || button.GetComponent<SkinShopUI>() ||
+                button.name == "EZ Duel rewards") continue;
             button.onClick.RemoveListener(PlayMenuButton);
             button.onClick.AddListener(PlayMenuButton);
         }
@@ -166,7 +169,10 @@ public class SfxManager : MonoBehaviour
     public static void PlayRepelThrow(Vector3 position) =>
         I?.PlayWorld(I.repelThrow, position, 1f, -1f, AbilitySoundMaxDistance);
     public static void PlayWin() => I?.Play(I.dash18);
-    public static void PlaySkinPurchase() => I?.Play(I.skinPurchase);
+    public static void PlaySkinPurchase()
+    {
+        if (I) I.PlayShopClip(I.skinPurchase);
+    }
     public static void PlayRepelExplosion(Vector3 position) =>
         I?.PlayWorld(I.repelExplosion, position, 1f, -1f, AbilitySoundMaxDistance);
     public static void PlayAttractExplosion(Vector3 position) =>
@@ -215,5 +221,22 @@ public class SfxManager : MonoBehaviour
         I.PlayWorld(I.dash38, position, 0.8f, 0.18f, AbilitySoundMaxDistance);
     }
 
-    private void PlayMenuButton() => Play(menuButton);
+    // The Boot source is created at runtime and has no AudioMixerGroup.
+    private void PlayShopClip(AudioClip clip, float gain=1f)
+    {
+        if (!source || !clip) return;
+        float volume=source.outputAudioMixerGroup ? 1f : SettingsMenu.GetSavedVolume()/100f;
+        source.PlayOneShot(clip,gain*volume);
+    }
+
+    // Every navigation control uses the same clip, source and master volume as Play.
+    internal static void PlayAscentClick() { if (I) I.PlayMenuButton(); }
+    internal static void PlayAscentBrowse() => PlayAscentClick();
+
+    internal static void PlayAscentEquip()
+    {
+        if (I) I.PlayShopClip(Resources.Load<AudioClip>("Boundary/RingCollect"));
+    }
+
+    private void PlayMenuButton() => PlayShopClip(menuButton);
 }

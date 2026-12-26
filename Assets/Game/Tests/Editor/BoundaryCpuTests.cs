@@ -5,6 +5,26 @@ using UnityEngine;
 
 public sealed class BoundaryCpuTests
 {
+    [TestCase(1, 2)]
+    [TestCase(-1, -2)]
+    public void TeamRolesAgreeOnOneCollectorEvenAtEqualRange(int first, int second)
+    {
+        Assert.IsTrue(BoundaryCpuRules.IsPrimaryCollector(first, second, 18f, 18f));
+        Assert.IsFalse(BoundaryCpuRules.IsPrimaryCollector(second, first, 18f, 18f));
+        Assert.IsTrue(BoundaryCpuRules.IsPrimaryCollector(second, first, 12f, 18f));
+        Assert.IsFalse(BoundaryCpuRules.IsPrimaryCollector(first, second, 18f, 12f));
+        Assert.IsTrue(BoundaryCpuRules.IsPrimaryCollector(first, -second, 18f, 12f));
+    }
+
+    [Test]
+    public void LaunchChoiceCanPreferALongerLaneAwayFromTheDefender()
+    {
+        float contested = BoundaryCpuRules.LaunchCost(2f, 1f, 0f, 2f);
+        float open = BoundaryCpuRules.LaunchCost(6f, 1.2f, 0f, 20f);
+        Assert.Less(open, contested);
+        Assert.Greater(BoundaryCpuRules.LaunchCost(6f, 1.2f, 2f, 20f), open);
+    }
+
     [Test]
     public void AirBrakePlannerRequiresAReachableSurfaceInsideTheJumpArc()
     {

@@ -988,11 +988,13 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
 
     private void ApplyLocalSpeedModifier()
     {
+        var source = GetComponent<BoundaryPlayerState>();
         PlayerMovement[] players = FindObjectsByType<PlayerMovement>(FindObjectsSortMode.None);
         foreach (PlayerMovement player in players)
         {
             if (!player.HasSimulationAuthority)
                 continue;
+            if (source && source.IsAlly(player.GetComponent<BoundaryPlayerState>())) continue;
             modifiedLocalMovements.Add(player);
             speedModifierId = GetInstanceID();
             bool caster = player.transform.root == transform.root;

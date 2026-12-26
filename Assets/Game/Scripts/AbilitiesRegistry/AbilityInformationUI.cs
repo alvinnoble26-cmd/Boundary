@@ -321,7 +321,11 @@ public sealed class AbilityInformationUI : MonoBehaviour
         header.GetComponent<Image>().color = theme != null ? theme.panel : new Color(0.025f, 0f, 0.04f, 1f);
 
         TMP_Text title = CreateText(header.transform, "Title", "ABILITY GUIDE", theme != null ? theme.headerSize : 56f, FontStyles.Bold);
-        SetStretch(title.rectTransform, 170f, 170f, 10f, 10f);
+        SetStretch(title.rectTransform, 250f, 250f, 0f, 0f);
+        title.fontSizeMax = title.fontSize;
+        title.fontSizeMin = 24f;
+        title.enableAutoSizing = true;
+        title.textWrappingMode = TextWrappingModes.NoWrap;
         title.alignment = TextAlignmentOptions.Center;
 
         Button back = CreateButton(header.transform, "Back Button", "BACK", new Color(0.22f, 0.12f, 0.36f, 1f));
@@ -329,7 +333,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
         backRect.anchorMin = backRect.anchorMax = new Vector2(0f, 0.5f);
         backRect.pivot = new Vector2(0f, 0.5f);
         backRect.anchoredPosition = new Vector2(22f, 0f);
-        backRect.sizeDelta = new Vector2(220f, 88f);
+        backRect.sizeDelta = new Vector2(220f, 80f);
 
         GameObject viewport = UiObject("Ability Guide Viewport", panel.transform,
             typeof(Image), typeof(RectMask2D), typeof(ScrollRect));
@@ -370,14 +374,16 @@ public sealed class AbilityInformationUI : MonoBehaviour
     {
         int titleEnd = description.IndexOf("</b>", System.StringComparison.Ordinal);
         GameObject card = UiObject(description.Substring(3, titleEnd - 3) + " Card", parent,
-            typeof(Image), typeof(LayoutElement));
+            typeof(Image), typeof(LayoutElement), typeof(VerticalLayoutGroup));
         UITheme theme = UITheme.Current;
         UIStyle.ApplySliced(card.GetComponent<Image>(), theme != null ? theme.roundedFill : null, theme != null ? theme.panel : new Color(0.035f, 0.01f, 0.055f, 1f));
         LayoutElement element = card.GetComponent<LayoutElement>();
-        element.minHeight = 112f;
-        element.preferredHeight = 124f;
+        element.minHeight = 124f;
+        var layout = card.GetComponent<VerticalLayoutGroup>();
+        layout.padding = new RectOffset(22, 22, 14, 14);
+        layout.childControlWidth = layout.childControlHeight = true;
+        layout.childForceExpandHeight = false;
         TMP_Text text = CreateText(card.transform, "Description", description, theme != null ? theme.captionSize : 24f, FontStyles.Normal);
-        SetStretch(text.rectTransform, 22f, 22f, 14f, 14f);
         text.alignment = TextAlignmentOptions.TopLeft;
         text.textWrappingMode = TextWrappingModes.Normal;
         text.richText = true;

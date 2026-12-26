@@ -14,13 +14,18 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
     private GameObject previewWorld;
     private GameObject modelPivot;
     private Camera previewCamera;
-    private bool dragging;
+    private bool dragging, reducedMotion;
+    private int pose;
+    private float elapsed;
     private float yaw = 18f;
     private float pitch = -4f;
 
-    public void Initialize(string skinId)
+    public void Initialize(string skinId) => Initialize(skinId, false);
+
+    internal void Initialize(string skinId, bool inAscent, bool portrait=false)
     {
-        texture = new RenderTexture(384, 512, 16, RenderTextureFormat.ARGB32)
+        bool character = SkinAssetCatalog.HasCharacterModel(skinId);
+        texture = new RenderTexture(portrait ? 192 : character ? 480 : 384, portrait ? 256 : character ? 640 : 512, 16, RenderTextureFormat.ARGB32)
         {
             name = "SkinPreview_" + skinId,
             antiAliasing = 2,
@@ -31,7 +36,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         RawImage image = GetComponent<RawImage>();
         image.texture = texture;
         image.color = Color.white;
-        image.raycastTarget = true;
+        image.raycastTarget = !portrait;
 
         previewWorld = new GameObject("SkinPreviewWorld_" + skinId);
         previewWorld.hideFlags = HideFlags.HideAndDontSave;
@@ -42,22 +47,78 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         modelPivot.transform.SetParent(previewWorld.transform, false);
         SetLayer(modelPivot);
 
-        if (skinId == "sun_ducker") BuildSunDucker();
+        var reward = AscentCatalog.Load().Find(skinId);
+        reducedMotion = (inAscent || reward != null) && PlayerPrefs.GetInt("ascent.motion",1)==0;
+        pose = AscentStyle.Pose(skinId);
+        if (pose>0) BuildBeard();
+        else if (reward?.Skin==true)
+        {
+            yaw = -15;
+            AscentSuit.Create(modelPivot.transform,skinId);
+        }
+        else if (character)
+        {
+            yaw = skinId == "burponaut" ? -23f : skinId == "solmolt" ? -8f : -11f;
+            pitch = -2f;
+            var model = CharacterSkinArt.Create(skinId, modelPivot.transform);
+            if (!model) BuildBeard();
+            else if (skinId == "burponaut") model.transform.localRotation = Quaternion.Euler(0, 0, -9);
+        }
+        else if (skinId == "sun_ducker") BuildSunDucker();
         else if (skinId == "turtle") BuildTurtle();
         else if (skinId == "stripes") BuildStripes();
-        else BuildBeard();
+        else BuildBeard(AscentCatalog.Load().Find(skinId) != null ? AscentStyle.Tint(skinId) : (Color?)null);
 
         CreateLightingAndCamera();
+        if (inAscent || reward != null) previewCamera.backgroundColor = Color.clear;
+        if (portrait) reducedMotion = true;
+        // The original capsule bodies extend below the old carousel's portrait crop.
+        if (reward != null || (inAscent && !character))
+        {
+            previewCamera.transform.localPosition = new Vector3(0,.12f,4.6f);
+            previewCamera.transform.LookAt(modelPivot.transform.position + Vector3.up*.04f);
+            previewCamera.fieldOfView = pose>0 ? 42 : 35;
+            if (pose>0) previewCamera.transform.LookAt(modelPivot.transform.position + Vector3.up*.33f);
+        }
+        if (character)
+        {
+            // Give the wing and scarf tips room without shrinking the older skins.
+            float width = skinId == "solmolt" ? 2.82f : skinId == "flipshred" ? 2.32f : 2.06f;
+            previewCamera.transform.localPosition = new Vector3(0, .10f, 5f);
+            previewCamera.transform.localRotation = Quaternion.Euler(0, 180, 0);
+            previewCamera.fieldOfView = 2f * Mathf.Atan(width / (10f * texture.width / texture.height)) * Mathf.Rad2Deg;
+        }
         ApplyRotation();
-        if (!isActiveAndEnabled && previewCamera != null)
-            previewCamera.enabled = false;
+        if (!isActiveAndEnabled) SetPreviewActive(false);
+    }
+
+    internal void FreezePortrait()
+    {
+        enabled = false;
+        if (previewWorld) previewWorld.SetActive(false);
+    }
+
+    internal void PoseForDuel(float side)
+    {
+        previewCamera.backgroundColor = Color.clear;
+        GetComponent<RawImage>().raycastTarget = false;
+        yaw = side * 19f;
+        ApplyRotation();
     }
 
     private void Update()
     {
         if (modelPivot == null) return;
-        if (!dragging)
+        if (!dragging && !reducedMotion)
         {
+            if (pose>0)
+            {
+                elapsed+=Time.unscaledDeltaTime;
+                AscentStyle.Victory(pose,Mathf.Repeat(elapsed,2.25f)/1.45f,out var position,out var rotation);
+                modelPivot.transform.localPosition=position;
+                modelPivot.transform.localRotation=Quaternion.Euler(pitch,yaw,0)*rotation;
+                return;
+            }
             yaw += AutomaticRotationSpeed * Time.unscaledDeltaTime;
             ApplyRotation();
         }
@@ -88,9 +149,9 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         modelPivot.transform.localRotation = Quaternion.Euler(pitch, yaw, 0f);
     }
 
-    private void BuildBeard()
+    private void BuildBeard(Color? tint = null)
     {
-        Material body = MakeMaterial("Beard Body", new Color(.48f, .46f, .48f), .62f, .05f);
+        Material body = MakeMaterial("Beard Body", tint ?? new Color(.48f, .46f, .48f), .62f, .05f);
         Material visor = MakeMaterial("Beard Visor", new Color(.035f, .038f, .045f), .26f, .15f);
         CreatePrimitive("Body", PrimitiveType.Capsule, Vector3.zero, Vector3.one, Vector3.zero, body);
         CreatePrimitive("Visor", PrimitiveType.Cube, new Vector3(0f, .5f, .45f),
@@ -226,11 +287,15 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         return part;
     }
 
-    private static Material MakeMaterial(string materialName, Color color, float smoothness,
+    private System.Collections.Generic.List<Material> previewMaterials;
+
+    private Material MakeMaterial(string materialName, Color color, float smoothness,
         float metallic, bool emission = false)
     {
-        return SkinAssetCatalog.CreateRuntimeColorMaterial(materialName, color,
+        Material instance = SkinAssetCatalog.CreateRuntimeColorMaterial(materialName, color,
             smoothness, metallic, emission);
+        if (instance) (previewMaterials ??= new(3)).Add(instance);
+        return instance;
     }
 
     private static void SetLayer(GameObject target)
@@ -241,13 +306,19 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
 
     private void OnEnable()
     {
-        if (previewCamera != null) previewCamera.enabled = true;
+        SetPreviewActive(true);
     }
 
     private void OnDisable()
     {
         dragging = false;
-        if (previewCamera != null) previewCamera.enabled = false;
+        SetPreviewActive(false);
+    }
+
+    private void SetPreviewActive(bool visible)
+    {
+        if (previewCamera) previewCamera.enabled = visible;
+        if (modelPivot) modelPivot.SetActive(visible);
     }
 
     private void OnDestroy()
@@ -259,6 +330,9 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
             DestroyPreviewObject(texture);
         }
         if (previewWorld != null) DestroyPreviewObject(previewWorld);
+        if (previewMaterials != null)
+            foreach (var instance in previewMaterials)
+                if (instance) DestroyPreviewObject(instance);
     }
 
     private static void DestroyPreviewObject(Object previewObject)
