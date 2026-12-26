@@ -300,7 +300,7 @@ public sealed class SkinShopUI : MonoBehaviour
     {
         get
         {
-            var active = AscentClient.State?.equipped;
+            var active = AscentClient.State?.Feature;
             if (string.IsNullOrEmpty(active)) return false;
             var reward = AscentCatalog.Load().Find(active);
             return reward != null && (reward.Skin || reward.name.EndsWith("tint", StringComparison.OrdinalIgnoreCase));
@@ -318,7 +318,7 @@ public sealed class SkinShopUI : MonoBehaviour
                 await firebase.RefreshSkinDataAsync();
             if (!firebase || uid!=firebase.CurrentUser?.UserId || !firebase.IsOwnedSkin(id)) return false;
             // An emote, pose or trail can stay equipped over the original character.
-            if (AscentOverridesSkin && !await AscentClient.Send("equip")) return false;
+            if (AscentOverridesSkin && !await AscentClient.Send("unequip",AscentClient.State.Feature)) return false;
             return firebase && firebase.CurrentUser?.UserId == uid && await firebase.EquipSkinAsync(id);
         }
         catch (Exception e)

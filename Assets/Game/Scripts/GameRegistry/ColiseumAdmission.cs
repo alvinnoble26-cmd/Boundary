@@ -52,10 +52,11 @@ public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvid
     }
 
     private static readonly string[] Looks = Environment.GetEnvironmentVariable("ASCENT_LOOKS")?.Split(',');
+    private static readonly string[] Loadouts = Environment.GetEnvironmentVariable("ASCENT_LOADOUTS")?.Split(',');
     internal static string Look(PlayerID? player)
     {
-        if (Looks == null || Capacity == 0 || !player.HasValue) return "";
-        return LookForSeat(Looks, Capacity, Seat(player.Value));
+        if ((Loadouts == null && Looks == null) || Capacity == 0 || !player.HasValue) return "";
+        return LookForSeat(Loadouts ?? Looks, Capacity, Seat(player.Value));
     }
 
     private static string LookForSeat(string[] roster, int capacity, int seat)
@@ -66,15 +67,24 @@ public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvid
 
     internal static string PracticeLook(AscentProgress inventory, bool localOwner, bool cpu)
     {
-        if (!localOwner || cpu || inventory == null || !inventory.Owns(inventory.equipped)) return "";
-        return ValidLook(inventory.equipped);
+        if (!localOwner || cpu || inventory == null) return "";
+        var ids = new[] {inventory.Feature,inventory.Trail,inventory.Emote,inventory.Banner};
+        return ValidLook(string.Join("|",Array.FindAll(ids,id=>!string.IsNullOrEmpty(id))));
     }
 
     private static string ValidLook(string id)
     {
-        if (string.IsNullOrEmpty(id)) return "";
-        var item = AscentCatalog.Load().Find(id);
-        return item == null || item.name == "Shards" || item.name == "Capsule" ? "" : item.id;
+        if (string.IsNullOrEmpty(id) || id.Length>100) return "";
+        int used=0;
+        foreach (string part in id.Split('|'))
+        {
+            var item = AscentCatalog.Load().Find(part);
+            if (item == null || item.name == "Shards" || item.name == "Capsule") return "";
+            int mask = 1 << AscentStyle.Slot(part);
+            if ((used & mask)!=0) return "";
+            used |= mask;
+        }
+        return id;
     }
 
     protected override Task<AuthenticationRequest<string>> GetClientPayload() =>

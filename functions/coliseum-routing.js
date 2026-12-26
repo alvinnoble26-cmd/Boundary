@@ -67,12 +67,15 @@ async function provision(ref, api, sleep, routing = {route, compatible}) {
       await skinRoster(db,data) : "";
     // A cosmetic roster is safe in unranked and mixed games. Never attach
     // settlement credentials just to display a verified equipped appearance.
-    const looks = [];
+    const looks = [], loadouts = [];
     if (verifiedSkins) {
-      const {equippedLook} = require("./ascent");
+      const {equippedLook,loadout} = require("./ascent");
       const profiles = await db.getAll(...data.players.map(uid => db.collection("ascentPlayers").doc(uid)));
-      for (const profile of profiles) looks.push(equippedLook(profile.data()));
-      while (looks.length < data.seats.length) looks.push("");
+      for (const profile of profiles) {
+        looks.push(equippedLook(profile.data()));
+        loadouts.push(Object.values(loadout(profile.data())).filter(Boolean).join("|"));
+      }
+      while (looks.length < data.seats.length) { looks.push(""); loadouts.push(""); }
     }
     const response = await api("/v2/deployments", {method: "POST", body: JSON.stringify({
       application: "entropy", version: routing.route.serverVersion, require_cached_locations: false,
@@ -81,7 +84,8 @@ async function provision(ref, api, sleep, routing = {route, compatible}) {
       // cannot authenticate any seats unless the field is environment_variables.
       ...(data.seats ? {environment_variables: [{key: "BOUNDARY_SEATS", value: data.seats.join(","), is_hidden: true},
         ...(verifiedSkins ? [{key:"BOUNDARY_SKINS",value:verifiedSkins,is_hidden:true},
-          {key:"ASCENT_LOOKS",value:looks.join(","),is_hidden:true}] : []),
+          {key:"ASCENT_LOOKS",value:looks.join(","),is_hidden:true},
+          {key:"ASCENT_LOADOUTS",value:loadouts.join(","),is_hidden:true}] : []),
         ...(data.ascentKey ? [{key:"ASCENT_SLOT",value:ref.id,is_hidden:true},
           {key:"ASCENT_KEY",value:data.ascentKey,is_hidden:true}] : []),
         ...(data.rankedCpu === true ? [

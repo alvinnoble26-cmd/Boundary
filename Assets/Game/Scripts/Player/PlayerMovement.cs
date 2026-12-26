@@ -6,7 +6,7 @@ public partial class PlayerMovement : NetworkBehaviour
 {
     public const float CharacterScale = 1.3f;
     public const float StandingCenterHeight = 1.15f * CharacterScale;
-    public const float DefaultMaxSpeed = 22.5f;
+    public const float DefaultMaxSpeed = 24.75f;
     private const float SpiderRecoilMomentumCarrySeconds = 1.25f;
 
     [Header("Slope Movement")]

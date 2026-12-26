@@ -399,7 +399,7 @@ public static class EZLayouts
         TMP_Text volHead = p.Find("VolumeLabel")?.GetComponent<TMP_Text>();
         TMP_Text subtitle = p.Find("OptionsHeading/Subtitle")?.GetComponent<TMP_Text>();
         TMP_Text accHead = p.Find("AccessibilityLabel")?.GetComponent<TMP_Text>();
-        Slider slider = p.GetComponentInChildren<Slider>(false);
+        Slider slider = p.GetComponent<SettingsMenu>()?.MusicSlider ?? p.Find("Slider")?.GetComponent<Slider>();
         Button shake = Find(p, "SHAKE", "DAMAGE");
         Button flashes = EnsureScreenFlashesToggle(shake);
         Canvas ownerCanvas = p.GetComponentInParent<Canvas>();
@@ -410,8 +410,8 @@ public static class EZLayouts
         // "ACCESSIBILITY", so broad text searches must not select it as the heading.
         // Rows: volume heading, slider, subtitle, accessibility heading,
         // screen shake, screen flashes, edit controls, other information.
-        float[] heights = { 44f, 48f, 32f, 40f, 88f, 88f, 96f, 96f };
-        float[] gaps = { 24f, 34f, 22f, 32f, 20f, 80f, 80f };
+        float[] heights = { 44f, 76f, 32f, 40f, 88f, 88f, 96f, 96f };
+        float[] gaps = { 10f, 20f, 22f, 32f, 20f, 80f, 80f };
         float totalHeight = 0f;
         foreach (float rowHeight in heights) totalHeight += rowHeight;
         foreach (float rowGap in gaps) totalHeight += rowGap;

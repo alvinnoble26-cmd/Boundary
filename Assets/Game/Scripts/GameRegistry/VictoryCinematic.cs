@@ -237,7 +237,6 @@ internal sealed class VictoryCinematic : MonoBehaviour
             audioSource.playOnAwake = false;
             audioSource.spatialBlend = 0;
             audioSource.ignoreListenerPause = true;
-            audioSource.volume = Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f);
             if (side != 0)
             {
                 audioSource.panStereo = side * .45f;

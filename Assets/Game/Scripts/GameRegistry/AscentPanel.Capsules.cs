@@ -90,7 +90,6 @@ public sealed partial class AscentPanel
         var audio=stage.gameObject.AddComponent<AudioSource>();
         audio.playOnAwake=false;
         audio.spatialBlend=0;
-        audio.volume=SettingsMenu.GetSavedVolume()/100f;
         var tick=Resources.Load<AudioClip>("Boundary/RingTick");
         var open=Resources.Load<AudioClip>("Boundary/RingCollect");
         var sparkle=Resources.Load<AudioClip>("Boundary/VictoryGlint");

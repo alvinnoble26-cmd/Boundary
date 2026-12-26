@@ -221,12 +221,10 @@ public class SfxManager : MonoBehaviour
         I.PlayWorld(I.dash38, position, 0.8f, 0.18f, AbilitySoundMaxDistance);
     }
 
-    // The Boot source is created at runtime and has no AudioMixerGroup.
     private void PlayShopClip(AudioClip clip, float gain=1f)
     {
         if (!source || !clip) return;
-        float volume=source.outputAudioMixerGroup ? 1f : SettingsMenu.GetSavedVolume()/100f;
-        source.PlayOneShot(clip,gain*volume);
+        source.PlayOneShot(clip,gain);
     }
 
     // Every navigation control uses the same clip, source and master volume as Play.

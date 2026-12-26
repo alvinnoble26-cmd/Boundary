@@ -11,7 +11,7 @@ const day=ms=>Math.floor(ms/86400000);
 function audit({snapshot,ledger}) {
   const ids=new Set(),days=new Set(),items=new Set();
   let earned=0,paid=0,trophies=0,boxes=0,credits=0,choices=0,wins=0,rounds=0,limit=0;
-  let income=0,icon=null,rare=null,epic=null,firstBuy=null,thousand=null;
+  let income=0,icon=null,rare=null,epic=null,firstBuy=null,thousand=null,ownerGrant=false;
   for(const e of [...ledger].sort((a,b)=>(a.ended??a.time)-(b.ended??b.time))) {
     assert.ok(e.eventId && !ids.has(e.eventId) && e.version===1,"duplicate or invalid receipt");
     ids.add(e.eventId);
@@ -48,6 +48,20 @@ function audit({snapshot,ledger}) {
       if(income>=2500) rare??=days.size;
       if(income>=5000) epic??=days.size;
       if(trophies>=1000) thousand??=days.size;
+    } else if(e.source==="ownerGrant") {
+      assert.equal(e.eventId,"owner-road-v1");
+      ownerGrant=true;
+      assert.equal(e.paid,0);
+      assert.equal(e.trophies,road.at(-1).at);
+      // This one-off grant was settled under the original 353-capsule schedule.
+      assert.equal(e.drops.length,353);
+      assert.equal(e.milestones,road.filter(x=>x.name==="Shards").reduce((sum,x)=>sum+x.amount,0));
+      assert.ok(Number.isSafeInteger(e.topUp) && e.topUp>=0);
+      assert.equal(e.earned,e.milestones+e.drops.reduce((sum,x)=>sum+x,0)+e.topUp);
+      earned+=e.earned;
+      trophies+=e.trophies;
+      boxes+=e.drops.length;
+      credits+=e.choiceCredits;
     } else if(e.source==="buy" || e.source==="choose") {
       assert.ok(!items.has(e.id));
       items.add(e.id);
@@ -68,7 +82,7 @@ function audit({snapshot,ledger}) {
   }
   assert.deepEqual([earned,paid,trophies,boxes,credits-choices],
     [snapshot.earned,snapshot.paid,snapshot.trophies+(snapshot.trophyOverflow||0),snapshot.boxes,snapshot.choices],"wallet mismatch");
-  assert.ok(earned>=0 && paid>=0 && (rounds<3 || (icon && icon<=3)));
+  assert.ok(earned>=0 && paid>=0 && (ownerGrant || rounds<3 || (icon && icon<=3)));
   const left=priced.filter(x=>!snapshot.owned.includes(x.id));
   const first=days.values().next().value;
   return {rounds,wins,activeDays:days.size,icon,rare,epic,firstBuy,thousand,limit,

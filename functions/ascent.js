@@ -14,6 +14,23 @@ function equippedLook(p) {
   return item && Array.isArray(p.owned) && p.owned.includes(item) &&
     inventory.some(x => x.id === item) ? item : "";
 }
+function slotFor(id) {
+  if (id === "road-100" || id.startsWith("trail-")) return "trail";
+  if (id === "road-150" || id.startsWith("emote-")) return "emote";
+  if (id === "road-200" || id.startsWith("banner-")) return "banner";
+  return "feature";
+}
+function loadout(p) {
+  const slots = {feature:"",trail:"",emote:"",banner:""};
+  for (const key of Object.keys(slots)) {
+    const id = p?.[key];
+    if (typeof id === "string" && id && slotFor(id) === key && Array.isArray(p.owned) &&
+        p.owned.includes(id) && inventory.some(x=>x.id===id)) slots[key]=id;
+  }
+  const legacy = equippedLook(p);
+  if (legacy) slots[slotFor(legacy)]=legacy;
+  return slots;
+}
 const originals = skins.filter(x => x.amount > 0);
 // A Shard price alone never makes a character eligible for a free capsule.
 const capsuleSkins = originals.filter(x => x.id === "sun_ducker");
@@ -28,6 +45,7 @@ const fresh = () => ({...defaults(),token:randomUUID(),capsuleVersion:2});
 function readWallet(doc) {
   if (!doc.exists) return {state:fresh(),changed:true};
   const state = doc.data();
+  Object.assign(state,loadout(state));
   let changed = false;
   for (const [field,value] of Object.entries(defaults())) {
     if (state[field] != null) continue;
@@ -48,9 +66,10 @@ function check(ok) { if (!ok) throw new Error("Invalid Ascent operation"); }
 
 // A free capsule rolls once at settlement. Animation, acknowledgements and retries
 // cannot alter the outcome. The skin roll is independent of the Shard tier.
-function draw(p,random=randomInt,alreadyOwned=new Set(),id="") {
+function draw(p,random=randomInt,alreadyOwned=new Set(),id="",highTier=false) {
   const roll = random(100);
-  const tier = roll < 55 ? 0 : roll < 82 ? 1 : roll < 94 ? 2 : roll < 99 ? 3 : 4;
+  const tier = highTier ? (roll < 80 ? 3 : 4) :
+    roll < 55 ? 0 : roll < 82 ? 1 : roll < 94 ? 2 : roll < 99 ? 3 : 4;
   const shards = [10,20,50,125,500][tier];
   let skin = "";
   if (random(100) === 0) {
@@ -87,16 +106,16 @@ function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned}
   let milestones = 0;
   const capsules = [];
   const priorChoices = p.choices;
-  function capsule() {
-    const result = draw(p,random,alreadyOwned,slot+"-"+capsules.length);
+  function capsule(highTier=false) {
+    const result = draw(p,random,alreadyOwned,slot+"-"+capsules.length,highTier);
     capsules.push(result);
     if (result.skin) grants.push(result.skin);
   }
   if (round === 3) capsule();
   for (const item of nodes) {
     if (item.name === "Shards") milestones += item.amount;
-    else if (item.name === "Capsule") capsule();
-    else if (!p.owned.includes(item.id)) p.owned.push(item.id);
+    else if (item.name !== "Capsule" && !p.owned.includes(item.id)) p.owned.push(item.id);
+    if (item.capsule) capsule(item.at % 10000 === 0);
     if (item.skin && !p.owned.includes(item.skin)) {
       p.owned.push(item.skin);
       grants.push(item.skin);
@@ -308,9 +327,18 @@ async function account(db,uid,b,linked=false,sales=false) {
         tx.create(ref.collection("ledger").doc("item-"+item.id),
           {version:1,source:b.action,id:item.id,earned:-earned,paid:-paid,lots,time:Date.now()});
       }
-    } else if (b.action === "equip") {
-      check(b.id === "" || (p.owned.includes(b.id) && inventory.some(x => x.id === b.id)));
-      p.equipped = b.id;
+    } else if (b.action === "equip" || b.action === "unequip") {
+      const clear = b.action === "unequip" || b.id === "";
+      const id = b.action === "equip" && b.id === "" ? p.equipped : b.id;
+      check(typeof id === "string" && (!id || (p.owned.includes(id) && inventory.some(x=>x.id===id))));
+      if (id) {
+        const slot = slotFor(id);
+        if (!clear) p.equipped = p[slot] = id;
+        else if (p[slot] === id) {
+          p[slot] = "";
+          if (p.equipped === id) p.equipped = p.feature || p.banner || p.emote || p.trail || "";
+        }
+      }
     } else if (b.action === "intent") {
       check(sales && linked && packs.has(b.id) && allowed(p,packs.get(b.id),known));
       // A pending Ask to Buy can finish after another pack has already been requested.
@@ -365,4 +393,4 @@ async function apple(db,uid,t,environment) {
     return {ok:true};
   });
 }
-module.exports = {settle,account,apple,award,draw,fresh,pair,allowed,equippedLook};
+module.exports = {settle,account,apple,award,draw,fresh,pair,allowed,equippedLook,loadout};

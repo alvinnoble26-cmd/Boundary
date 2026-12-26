@@ -5,12 +5,69 @@ const terms = "accounts-v1";
 const profile = (db, uid) => db.collection("gameAccounts").doc(uid);
 const handle = (db, name) => db.collection("gameNames").doc(name.toLowerCase());
 const blocked = (db, uid, other) => profile(db, uid).collection("blocked").doc(other);
+const renameInterval = 30 * 24 * 60 * 60 * 1000;
+
+// The same checks run on registration, rename and disclosure to other players.
+// Match the collapsed spelling of both the input and the rules so inserted
+// underscores, repeated letters and digit substitutions don't bypass a rule.
+const collapse = text => text.replace(/(.)\1+/g, "$1");
+const prohibited = [
+  "admin moderator official support entropyzero firebase appleid gamemaster",
+  "fuck shit bitch cunt fagg nazi hitler porn killyourself",
+  "fuk phuck fck phuk fvck biatch biach asshole arsehole dumbass jackass dickhead cocksuck blowjob",
+  "whore slut bastard retard douchebag motherfucker wanker bollocks bullshit dipshit",
+  "pussy dildo penis vagina hentai gangbang cumshot sexcam sextape sexslave molester",
+  "whitepower siegheil heilhitler kike tranny chink spick wetback childporn pedophile",
+  "puta puto mierda cabron pendejo maricon hijodeputa gilipollas pinche chingada chingatumadre",
+  "caralho porra buceta foder vadia merda cazzo stronzo vaffanculo coglione puttana minchia",
+  "putain salope connard enculer bordel filsdepute scheisse arschloch hurensohn fickdich fotze",
+  "kankerhoer klootzak teringlijer kurwa pierdol jebac pizda blyat blyad suka khuy idinahui nahuy",
+  "orospu siktir amkoyim sharmouta kossomak ibnkalb madarchod bhenchod behenchod chutiya chodumal",
+  "gandu bhosdi haramzada anjing kontol memek bangsat pukimak putangina tangina",
+  "caonima shabi wangbadan tamade kusoyaro shinekasu ssibal shibal sibal gaesaekki"
+].join(" ").split(" ");
+const unsafe = new RegExp([...new Set(prohibited.map(collapse))].join("|"));
+// Don't turn "night" into a slur prefix or reject names like Grape and Classic.
+const sensitive = /n+i+g{2,}|(?<![gd])r+a+p+e+|^x*(?:guest|cpu|bot|k+y+s+|s+e+x+|a+s{2,}|d+i+c+k+|cock|tit|boobs?|fag|k{3,}|hoe|twat|piss|jewboy|damn|pedo|joder|culo|polla|prick|cum|anal|milf|goatse)x*$/;
+const digitLetters = "oizeasgtbg";
 
 function allowed(name) {
   if (typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9_]{2,15}$/.test(name)) return false;
-  const canonical = name.toLowerCase().replace(/_/g, "").replace(/[013457]/g,
-      c => ({"0":"o","1":"i","3":"e","4":"a","5":"s","7":"t"})[c]);
-  return !/admin|moderator|official|support|entropyzero|firebase|appleid|fuck|shit|bitch|cunt|nigg|fagg|nazi|hitler|porn|rape|killyourself|^guest$|^cpu$/.test(canonical);
+  const base = name.toLowerCase().replace(/_/g, "");
+  const folded = base.replace(/[0-9]/g, c => digitLetters[Number(c)]);
+  const variants = [base.replace(/[0-9]/g, ""), folded, folded.replace(/i/g, "l"), folded.replace(/l/g, "i")];
+  return !variants.some(value => sensitive.test(value) || unsafe.test(collapse(value)));
+}
+
+function nextRenameAt(current) {
+  const changed = current.get("renamedAt");
+  return changed ? changed.toMillis() + renameInterval : 0;
+}
+
+async function rename(db, uid, name) {
+  if (!allowed(name)) return {error:"invalidName"};
+  return db.runTransaction(async tx => {
+    const account = profile(db, uid);
+    const current = await tx.get(account);
+    if (current.get("deleting")) return {error:"deleting"};
+    const previous = current.get("name");
+    if (!previous) return {error:"noName"};
+    const next = nextRenameAt(current);
+    if (name === previous) return {name, nextRenameAt:next}; // Retry after a lost response.
+    // Firestore's transaction clock is independent of the device clock.
+    const now = current.readTime;
+    if (now.toMillis() < next) return {error:"cooldown", nextRenameAt:next};
+    const oldRef = handle(db, previous);
+    const newRef = handle(db, name);
+    if ((await tx.get(oldRef)).get("uid") !== uid) return {error:"retry"};
+    if (oldRef.id !== newRef.id) {
+      if ((await tx.get(newRef)).exists) return {error:"taken"};
+      tx.create(newRef, {uid});
+      tx.delete(oldRef);
+    }
+    tx.update(account, {name, renamedAt:now});
+    return {name, nextRenameAt:now.toMillis() + renameInterval};
+  });
 }
 
 // Both collections are private to Admin SDK. Never reserve names with a client write.
@@ -66,7 +123,7 @@ async function players(db, uid, body) {
       await batch.commit();
       return {reported:true};
     }
-    names.push({index,name});
+    if (allowed(name)) names.push({index,name});
   }
   return body.action === "report" ? {error:"notFound"} : {names};
 }
@@ -86,8 +143,10 @@ async function account(db, auth, req, res) {
       return res.status(403).json({error:"verify"});
     if (body.action === "status") {
       const current = await profile(db,user.uid).get();
-      return res.json(current.get("deleting") ? {error:"deleting"} : {name:current.get("name") || ""});
+      return res.json(current.get("deleting") ? {error:"deleting"} :
+          {name:current.get("name") || "", nextRenameAt:nextRenameAt(current)});
     }
+    if (body.action === "rename") return res.json(await rename(db,user.uid,body.name));
     if (body.action !== "claim" || body.terms !== terms)
       return res.status(400).json({error:"terms"});
     return res.json(await claim(db,user.uid,body.name));
@@ -153,4 +212,4 @@ async function erase(db, uid) {
   }
   await db.recursiveDelete(db.collection("nameReports").doc(uid));
 }
-module.exports = {account, allowed, claim, erase, players};
+module.exports = {account, allowed, claim, rename, erase, players};

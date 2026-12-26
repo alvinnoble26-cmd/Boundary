@@ -101,7 +101,10 @@ public static class ColiseumUndercity
         // South court. Stagger the five silhouettes to either side of the high
         // span. Leave the inner running lane and the radial approach open.
         (169.75f, 201, -16, 0), (174, 208, -14, 0), (183.75f, 207, -18, 0),
-        (188.5f, 201, -14, 0), (176.3f, 197, -16, 0)
+        (188.5f, 201, -14, 0), (176.3f, 197, -16, 0),
+        // Jumpable roofs flanking the west, north, east and south station approaches.
+        (193.8775f, 87.5557f, -18, 0), (168.5412f, 75.5050f, -16, 0),
+        (138.7153f, 109.1238f, -24, 0), (173.1909f, 134.9518f, -21, 0), (164.4563f, 156.7323f, -17, 0)
     };
 
     internal static void BuildInfill(ColiseumGeometry g)
@@ -116,7 +119,19 @@ public static class ColiseumUndercity
             float width = (inner ? 6.4f : 9.6f) + (i * 13 % 31) * .145f;
             float depth = (inner ? 5.2f : 7.4f) + (i * 7 % 17) * .22f;
             float height = inner ? 28 + (i * 11 % 21) : 52 + (i * 17 % 38) + (site.radius > 216 ? 23 : 0);
-            if (i>=40)
+            if (i>=45)
+            {
+                // Keep the top within a normal jump of the adjacent station deck.
+                (width, depth, height) = i switch
+                {
+                    45 => (11.6f, 8.8f, 51.5f),
+                    46 => (12.8f, 7.9f, 48.5f),
+                    47 => (8.1f, 9.2f, 56f),
+                    48 => (10.2f, 6.8f, 53f),
+                    _  => (9.4f, 11.7f, 50f)
+                };
+            }
+            else if (i>=40)
             {
                 width=8.35f+.41f*(i-40);
                 depth=7.3f+.32f*((i+2)%5);
@@ -215,8 +230,9 @@ public static class ColiseumUndercity
                     Strip(.427f * span, .4f, .18f, shoulder - 1.3f, face % 2 == 0 ? light : ColiseumFinish.Metal);
             }
             float mast = style == 1 ? width * .31f : 0;
-            g.Beam(At(mast,height,0), At(mast,height+2+i%5,0), .23f, ColiseumFinish.Metal);
-            g.Box(At(mast,height+2+i%5,0), Vector3.one * .4f, frame, light);
+            float mastZ = i >= 45 ? depth * .28f : 0;
+            g.Beam(At(mast,height,mastZ), At(mast,height+2+i%5,mastZ), .23f, ColiseumFinish.Metal);
+            g.Box(At(mast,height+2+i%5,mastZ), Vector3.one * .4f, frame, light);
             g.EndTower();
         }
     }

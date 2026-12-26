@@ -780,12 +780,20 @@ public sealed class ColiseumGeometry : IDisposable
         }
 
         private HashSet<int> omitted;
+        // The collision exporter needs the original addresses, including the
+        // degenerate placeholders. Normal builds always strip those placeholders.
+#if UNITY_EDITOR
+        private static readonly bool ExportingHull =
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BOUNDARY_BAKE_COLLISIONS"));
+#else
+        private const bool ExportingHull = false;
+#endif
         internal void Reserve(int count)
         {
-            omitted ??= new HashSet<int>();
+            if (!ExportingHull) omitted ??= new HashSet<int>();
             for (int i=0;i<count;i++)
             {
-                omitted.Add(indices.Count / 3);
+                if (!ExportingHull) omitted.Add(indices.Count / 3);
                 indices.Add(0);
                 indices.Add(0);
                 indices.Add(0);

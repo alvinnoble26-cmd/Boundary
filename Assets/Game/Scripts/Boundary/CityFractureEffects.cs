@@ -125,7 +125,7 @@ internal sealed class CityFractureEffects
         source.clip=clip;
         source.pitch=Mathf.Lerp(1.18f,.78f,bulk)+.24f*(CityFractureRules.Noise(state.seed,lane+1)-.5f);
         float gain=landing ? Mathf.Lerp(.09f,.34f,Mathf.InverseLerp(1.5f,26f,speed)) : .115f;
-        source.volume=gain*(source.outputAudioMixerGroup ? 1f : Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f));
+        source.volume=gain;
         source.PlayDelayed(landing ? 0 : .16f*CityFractureRules.Noise(state.seed,lane+2));
     }
 
@@ -211,9 +211,8 @@ internal sealed class CityFractureEffects
         for (int i=0;i<speakers.Length;i++)
             if (i!=voice && speakers[i].isPlaying) total+=voiceGain[i];
         float headroom=Mathf.Min(1f,.92f/total);
-        float volume=source.outputAudioMixerGroup ? 1f : Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f);
         for (int i=0;i<speakers.Length;i++)
-            if (i==voice || speakers[i].isPlaying) speakers[i].volume=voiceGain[i]*headroom*volume;
+            if (i==voice || speakers[i].isPlaying) speakers[i].volume=voiceGain[i]*headroom;
         source.clip = clip;
         source.Play();
     }

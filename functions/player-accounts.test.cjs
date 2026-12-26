@@ -1,14 +1,43 @@
 "use strict";
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {allowed, claim, players, erase, account} = require("./player-accounts");
+const {allowed, claim, rename, players, erase, account} = require("./player-accounts");
 const {initializeApp} = require("firebase-admin/app");
-const {getFirestore} = require("firebase-admin/firestore");
+const {getFirestore, Timestamp} = require("firebase-admin/firestore");
 
 test("names exclude impersonation, rich text, contact details and invalid lengths", () => {
   for (const name of ["a","0name","A".repeat(17),"a@b.com","<b>abc","Ad_m1n","sUpPoRt","bad\n","CPU",null])
     assert.equal(allowed(name), false);
-  assert.equal(allowed("Lunar_Fox7"),true);
+  for (const name of ["f_u_u_c_k","H1tl3r","s_h_1_t","m13rda","k_u_r_w_a","Bly4t","f1reb4se","Adm\u200bin","N\u043eva"])
+    assert.equal(allowed(name),false);
+  for (const name of ["Lunar_Fox7","NightOwl","Grape","Classic","Torpedo"])
+    assert.equal(allowed(name),true);
+});
+test("only a successful unique rename starts the 30-day wait", {
+  skip:!["127.0.0.1:8276","127.0.0.1:18080"].includes(process.env.FIRESTORE_EMULATOR_HOST)
+},async()=>{
+  const db = getFirestore(initializeApp({projectId:"demo-rename-"+Date.now()},"rename"));
+  try {
+    const profile = db.doc("gameAccounts/a");
+    await claim(db,"a","NightOwl");
+    await claim(db,"b","Comet");
+    assert.equal((await rename(db,"a","Ad_m1n")).error,"invalidName");
+    assert.equal((await rename(db,"a","cOmEt")).error,"taken");
+    assert.equal((await rename(db,"a","NightOwl")).nextRenameAt,0);
+    assert.equal((await db.doc("gameNames/nightowl").get()).get("uid"),"a");
+    const race = await Promise.all([rename(db,"a","Lunar"),rename(db,"a","Solar")]);
+    const saved = race.find(r=>r.name);
+    const wait = 30*24*60*60*1000;
+    assert.equal(race.filter(r=>r.error==="cooldown").length,1);
+    assert.equal(saved.nextRenameAt,(await profile.get()).get("renamedAt").toMillis()+wait);
+    assert.deepEqual(await rename(db,"a",saved.name),saved);
+    assert.equal((await claim(db,"c","nightowl")).name,"nightowl");
+    assert.deepEqual(await claim(db,"a","Comet2"),{name:saved.name});
+    assert.equal((await rename(db,"a",saved.name.toUpperCase())).error,"cooldown");
+    await profile.update({renamedAt:Timestamp.fromMillis(Date.now()-wait-60000)});
+    assert.equal((await rename(db,"a",saved.name.toUpperCase())).name,saved.name.toUpperCase());
+    assert.equal((await db.doc("gameNames/"+saved.name.toLowerCase()).get()).get("uid"),"a");
+  } finally { await db.terminate(); }
 });
 test("anonymous and unverified users cannot reserve names",async()=>{
   for (const provider of ["anonymous","password"]) {

@@ -33,7 +33,6 @@ public sealed class DysonObjectiveView : MonoBehaviour
     private ParticleSystem loosePlasma;
     private AudioSource flightAudio;
     private AudioHighPassFilter flightFilter;
-    private float flightGain;
     private Material starCore;
     private static readonly int DrawHeat = Shader.PropertyToID("_DrawHeat");
     private Vector3 previousBall;
@@ -158,7 +157,6 @@ public sealed class DysonObjectiveView : MonoBehaviour
         glow.Play();
         flightAudio = StarBowView.Source(star.gameObject, "Flight", true);
         flightFilter = star.gameObject.AddComponent<AudioHighPassFilter>();
-        flightGain = Mathf.Clamp01(SettingsMenu.GetSavedVolume() / 100f);
         solarTrail=star.gameObject.AddComponent<TrailRenderer>();
         solarTrail.time=.2f; solarTrail.minVertexDistance=.15f;
         solarTrail.startWidth=.42f; solarTrail.endWidth=.025f;
@@ -406,7 +404,7 @@ public sealed class DysonObjectiveView : MonoBehaviour
             float verticalSpeed = Mathf.Abs(star.position.y-lastPosition.y) / Mathf.Max(.001f,Time.unscaledDeltaTime);
             float rush = Mathf.InverseLerp(1,32,speed) * Mathf.Lerp(.22f,1f,Mathf.InverseLerp(.3f,6f,verticalSpeed));
             flightFilter.cutoffFrequency = Mathf.Lerp(1300f,120f,rush);
-            flightAudio.volume = flightGain * Mathf.Lerp(.08f,.6f,rush);
+            flightAudio.volume = Mathf.Lerp(.08f,.6f,rush);
             flightAudio.pitch = Mathf.Lerp(.82f,1.5f,rush);
         }
         else if (flightAudio.isPlaying) flightAudio.Stop();

@@ -12,6 +12,8 @@ public class AscentCatalog
     {
         public int at, amount;
         public string name, id, skin, goal;
+        public bool capsule;
+        public bool HighTier => capsule && at%10000==0;
         public string Label => name == "Shards" ? amount + " Shards" :
             name == "Capsule" ? "Mystery capsule" : name;
         public bool Skin => name.EndsWith(" skin",StringComparison.Ordinal) || SkinAssetCatalog.Normalize(id)==id;
@@ -57,7 +59,19 @@ internal class AscentProgress
     }
     public int earned, paid, trophies, daily, boxes, choices;
     public bool review;
-    public string token, equipped, storeState;
+    public string token, equipped, storeState, feature, trail, emote, banner;
+    public string Feature => Active(0,feature);
+    public string Trail => Active(1,trail);
+    public string Emote => Active(2,emote);
+    public string Banner => Active(3,banner);
+    public bool Equipped(string id) => !string.IsNullOrEmpty(id) &&
+        (id==Feature || id==Trail || id==Emote || id==Banner);
+
+    string Active(int slot,string value)
+    {
+        string id=AscentStyle.Slot(equipped)==slot ? equipped : value;
+        return AscentStyle.Slot(id)==slot && Owns(id) ? id : "";
+    }
     public int[] remaining = {5,3,1,1};
     public string[] owned = Array.Empty<string>(), offers = Array.Empty<string>();
     public Receipt last, reveal;

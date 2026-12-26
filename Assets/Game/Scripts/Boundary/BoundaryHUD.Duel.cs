@@ -6,31 +6,58 @@ public sealed partial class BoundaryHUD
 {
     private bool duelShown;
 
-    internal static void ShowDuelOpening()
+    static Transform LocalCanvas(BoundaryPlayerState fighter)
     {
-        var hud = activeInstance;
-        if (!hud || hud.duelShown || !hud.isActiveAndEnabled) return;
-        var round = BoundaryMatchController.Instance;
-        // Objective snapshots can already be active on the first rendered frame.
-        if (round && round.Phase != BoundaryPhase.Waiting && round.PhaseElapsed > 2f) return;
-        hud.duelShown = true;
-        hud.StartCoroutine(hud.PlayDuel());
+        return activeInstance && fighter && fighter.isOwner && !fighter.IsCpu &&
+            activeInstance.gameObject.scene==fighter.gameObject.scene ? activeInstance.safeAreaRoot : null;
     }
 
-    private IEnumerator PlayDuel()
+    internal static RectTransform CreateTrailEdges(BoundaryPlayerState fighter, AscentCatalog.Item item)
     {
-        // Ownership and the buffered outfit RPC may arrive after object creation.
-        float deadline = Time.unscaledTime + .4f;
-        BoundaryPlayerState me, rival;
-        while (true)
+        var parent=LocalCanvas(fighter);
+        if (!parent) return null;
+        var edges=CreateRect(parent,"First-person trail");
+        Stretch(edges);
+        edges.SetAsFirstSibling();
+        var fade=edges.gameObject.AddComponent<CanvasGroup>();
+        fade.alpha=0;
+        fade.blocksRaycasts=fade.interactable=false;
+        for (int i=0;i<2;i++)
         {
-            me = BoundaryPlayerState.LocalHuman(gameObject.scene);
-            if (me && BoundaryPlayerState.TryGetOpponent(me, out rival) && rival.isSpawned) break;
-            if (Time.unscaledTime >= deadline) yield break;
-            yield return null;
+            var streak=AscentMark.Draw(edges,item);
+            streak.SpeedLines();
+            SetRect(streak.rectTransform,new Vector2(i,.47f),new Vector2(i==0 ? 62 : -62,0),new Vector2(240,210));
+            streak.rectTransform.localScale=new Vector3(i==0 ? .54f : -.54f,1,1);
         }
-        if (!safeAreaRoot) yield break;
+        return edges;
+    }
 
+    internal static AscentMark ShowLocalReaction(BoundaryPlayerState fighter, AscentCatalog.Item item)
+    {
+        var parent=LocalCanvas(fighter);
+        if (!parent) return null;
+        var bubble=CreateRect(parent,"My auto emote");
+        SetRect(bubble,new Vector2(.29f,.68f),Vector2.zero,new Vector2(240,210));
+        var mark=AscentMark.Draw(bubble,item);
+        mark.ShowBriefly();
+        return mark;
+    }
+
+    internal static bool ShowDuelOpening(float start)
+    {
+        var hud = activeInstance;
+        if (!hud || !hud.isActiveAndEnabled || !hud.safeAreaRoot) return false;
+        if (hud.duelShown) return true;
+        var me = BoundaryPlayerState.LocalHuman(hud.gameObject.scene);
+        if (!me || !me.isSpawned || !BoundaryPlayerState.TryGetOpponent(me, out var rival) || !rival.isSpawned)
+            return false;
+        hud.duelShown = true;
+        hud.StartCoroutine(hud.PlayDuel(start, me, rival));
+        return true;
+    }
+
+    private IEnumerator PlayDuel(float start, BoundaryPlayerState me, BoundaryPlayerState rival)
+    {
         var root = CreateRect(transform, "Orbital duel");
         Stretch(root);
         var group = root.gameObject.AddComponent<CanvasGroup>();
@@ -51,22 +78,25 @@ public sealed partial class BoundaryHUD
         SetRect(flare.rectTransform,Vector2.one*.5f,Vector2.zero,new Vector2(500,4));
         flare.rectTransform.SetAsFirstSibling();
         flare.rectTransform.localRotation = Quaternion.Euler(0,0,9);
-        float start = Time.unscaledTime;
+        const float duration = GameManager.DuelOpeningSeconds;
+        bool motion = EZTheme.MotionEnabled && PlayerPrefs.GetInt("ascent.motion",1) != 0;
+        bool flashes = SettingsMenu.ScreenFlashesEnabled;
         while (me && rival && me.isSpawned && rival.isSpawned)
         {
             float t = Time.unscaledTime - start;
-            if (t >= 1.68f) break;
-            float enter = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / .27f), 3);
-            float clear = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.31f,.60f,t));
-            float exit = Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.34f,1.68f,t));
-            float flash = Mathf.Max(0,1f - Mathf.Abs(t-.235f)/.125f);
+            var round = BoundaryMatchController.Instance;
+            if (t >= duration || (round && round.Phase != BoundaryPhase.Waiting)) break;
+            float enter = motion ? 1f - Mathf.Pow(1f - Mathf.Clamp01(t / .27f), 3) : 1f;
+            float clear = Mathf.SmoothStep(0,1,Mathf.InverseLerp(duration-.65f,duration-.16f,t));
+            float exit = Mathf.SmoothStep(0,1,Mathf.InverseLerp(duration-.36f,duration,t));
+            float flash = flashes && motion ? Mathf.Max(0,1f - Mathf.Abs(t-.235f)/.125f) : 0;
             group.alpha = Mathf.Min(1f,t*15f) * (1f-exit);
             sky.color = new Color(.012f,.016f,.069f,.98f*(1-clear));
             vs.rectTransform.localScale = Vector3.one * (1f-clear) * (.4f+.6f*enter+.22f*flash);
             flare.color = new Color(.8f,.95f,1f,flash);
             flare.rectTransform.localScale = new Vector3(enter,1f+flash*1.5f,1);
-            left.Present(enter,clear,exit,flash);
-            right.Present(enter,clear,exit,flash);
+            left.Present(enter,motion ? clear : 0,motion ? exit : 0,flash);
+            right.Present(enter,motion ? clear : 0,motion ? exit : 0,flash);
             yield return null;
         }
         if (root) Destroy(root.gameObject);
@@ -78,6 +108,8 @@ public sealed partial class BoundaryHUD
         private readonly PlayerAbilities outfit;
         private readonly RectTransform card;
         private readonly Text label;
+        private readonly Image plate, edge;
+        private AscentCatalog.Item banner, emote, trail;
         private readonly int side;
         private string skin;
         private RectTransform portrait;
@@ -93,10 +125,10 @@ public sealed partial class BoundaryHUD
             Stretch(halo.rectTransform);
             halo.color = tint;
             halo.raycastTarget = false;
-            var plate = CreateImage(card,"Nameplate",new Color(.016f,.024f,.078f,.96f));
-            SetRect(plate.rectTransform,Vector2.one*.5f,new Vector2(0,-254),new Vector2(580,98));
-            var edge = CreateImage(plate.transform,"Edge",tint);
-            SetRect(edge.rectTransform,new Vector2(.5f,1f),Vector2.zero,new Vector2(580,5));
+            plate = CreateImage(card,"Nameplate",new Color(.016f,.024f,.078f,.96f));
+            SetRect(plate.rectTransform,Vector2.one*.5f,new Vector2(0,-258),new Vector2(642,120));
+            edge = CreateImage(plate.transform,"Edge",tint);
+            SetRect(edge.rectTransform,new Vector2(.5f,1f),Vector2.zero,new Vector2(642,6));
             label = CreateText(plate.transform,"",64,TextAnchor.MiddleCenter,Color.white);
             label.supportRichText = false;
             label.resizeTextForBestFit = true;
@@ -105,11 +137,43 @@ public sealed partial class BoundaryHUD
             Stretch(label.rectTransform,9);
         }
 
+        void Dress(AscentAppearance style)
+        {
+            if (style.Banner!=null && banner==null)
+            {
+                banner=style.Banner;
+                var accent=AscentStyle.Tint(banner.id);
+                plate.color=Color.Lerp(new Color(.016f,.024f,.078f),accent,.27f);
+                edge.color=accent;
+                var flag=AscentMark.Draw(plate.transform,banner);
+                flag.rectTransform.anchoredPosition=new Vector2(side*237,0);
+                flag.rectTransform.localScale=Vector3.one*.68f;
+                if(side<0) label.rectTransform.offsetMin=new Vector2(166,9);
+                else label.rectTransform.offsetMax=new Vector2(-166,-9);
+            }
+            if (style.Emote!=null && emote==null)
+            {
+                emote=style.Emote;
+                var face=AscentMark.Draw(card,emote);
+                face.rectTransform.anchoredPosition=new Vector2(side*213,219);
+                face.rectTransform.localScale=Vector3.one*1.08f;
+            }
+            if (style.Trail!=null && trail==null)
+            {
+                trail=style.Trail;
+                var mark=AscentMark.Draw(card,trail);
+                mark.rectTransform.anchoredPosition=new Vector2(0,-373);
+                mark.rectTransform.localScale=new Vector3(1.4f,.66f,1);
+            }
+        }
+
         public void Present(float enter,float clear,float exit,float flash)
         {
             string name = FirebaseManager.FighterName(fighter);
             if (label.text != name) label.text = name;
-            string id = outfit ? outfit.EquippedSkinId : "beard";
+            var style=outfit ? outfit.Appearance : null;
+            if (style) Dress(style);
+            string id = style && style.BodyId!=null ? style.BodyId : outfit ? outfit.EquippedSkinId : "beard";
             if (!portrait || id != skin)
             {
                 if (portrait) Destroy(portrait.gameObject);

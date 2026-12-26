@@ -57,6 +57,7 @@ public sealed class ColiseumPlayModeTests
     }
 
     [UnityTest] public IEnumerator SkinsButtonOpensAscentGalleryWithAudio() => Run("SkinsButtonOpensAscentGalleryWithAudio");
+    [UnityTest, Timeout(120000)] public IEnumerator DuelShowsEquippedFlairBeforePlay() => Run("DuelShowsEquippedFlairBeforePlay");
     [UnityTest] public IEnumerator MenuOpensWithoutLegacyFlash() => Run("MenuOpensWithoutLegacyFlash");
 
 #if !BOUNDARY_LEGACY_METROPOLIS
@@ -72,6 +73,7 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator StationRampAndWallContacts() => Run("StationRampAndWallContacts");
     [UnityTest] public IEnumerator FieldArtPreview() => Run("FieldArtPreview");
     [UnityTest] public IEnumerator FloorUndersides() => Run("FloorUndersides");
+    [UnityTest] public IEnumerator StationRoofJumps() => Run("StationRoofJumps");
     [UnityTest] public IEnumerator FourStationEntrances() => Run("FourStationEntrances");
     [UnityTest] public IEnumerator PassiveIncomeRequiresCombatFinish() => Run("PassiveIncomeRequiresCombatFinish");
     [UnityTest, Timeout(200000)] public IEnumerator CombatTransitChain() => Run("CombatTransitChain");

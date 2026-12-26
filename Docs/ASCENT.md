@@ -1,16 +1,44 @@
 # The Ascent • local implementation and release checklist
 
+## Duel opening and presentation
+
+The optional wallet fields `trail`, `emote`, `banner` and `feature` keep one owned item in each slot. The existing `equipped` string remains the most recently selected active reward for older clients. Missing slots are inferred from that legacy field. A version-one equip request updates the matching slot, and newer clients can clear a specific item with `unequip`. All changes are validated against server inventory. The existing `ASCENT_LOOKS` still carries one reward per seat. A second optional private roster `ASCENT_LOADOUTS` supplies all slots to updated servers, comma-separated by seat and pipe-separated within a seat. The existing buffered skin RPC keeps its string signature and original character prefix. An old client seeing multiple suffixes still renders the base character and ignores unknown flair. Older servers ignore the extra roster. Roll the server and clients out before the provisioner. Roll back the provisioner first and retain saved slots on rollback.
+
+New Road rewards are prospective. One capsule shares each 1,000-trophy threshold with any existing award. Every tenth uses an 80% Eclipse and 20% Supernova draw, keeping the independent Sun Ducker roll. Previously settled grants and pending reveals keep their original IDs and odds. No migration rerolls past thresholds or removes existing rewards. Earlier clients retain the old Road layout until updated. Ship matching catalogs before enabling settlement.
+
+For a fresh two-player game the client and the dedicated server use the existing paused start gate for four seconds. An active round snapshot takes priority so a reconnect or a server running the shorter gate can immediately return to play. The playground, tutorial and team intro timing stay unchanged. No gameplay RPC or phase enum changes. Ship matching clients and a Linux server image for consistent online timing. The existing deployment remains unchanged until approved.
+
+## Local verification of the 50-capsule update
+
+Unity 6000.3.6f1 ran in an isolated Mac project with live sign-in suppressed. The rendered duel used a local player fixture and a CPU. The screenshots show that fixture.
+
+| Check | Result |
+| --- | --- |
+| EditMode `AscentTests`, `AscentLooksUseSignedSeatsAndOnlyConfirmedLocalPracticeInventory` and `OriginalSkinsRequireTheExactAuthenticatedSeatEntitlement` | 20 passed. Includes Road thresholds and authenticated seat selection. |
+| PlayMode `AscentPlayTests`, `AscentGalleryTests` and `DuelShowsEquippedFlairBeforePlay` | 9 passed. Both named portraits stayed up for 4.009 seconds. Wave appeared at entry and after a knockout. Both Ion ribbons emitted, and the first-person streaks left input accessible. |
+| Firestore emulator on port 18183, `node --test functions/ascent.test.cjs` | 25 passed, including simultaneous selections, rejected unowned items, retries and the five high-tier draws. |
+| `node functions/ascent-unity.cjs` with the same emulator | 5,000 simulated wins over 500 days reached all 103 milestones. Unity replayed the responses, including 50 Road and 500 daily capsules. |
+| `node functions/ascent-sim.cjs` and a byte comparison of the Unity and server catalogs | The simulation results appear below. Both catalogs match. |
+
+The changes cover AscentAppearance, AscentMark, AscentClient, both AscentPanel partials, SkinShopUI, BoundaryHUD.Duel, GameManager, PlayerAbilities and ColiseumAdmission. The two Ascent catalogs, ascent.js, coliseum-routing.js, the audit and simulation scripts and the focused Unity and backend tests changed with them.
+
+For a device check, equip Ion, Wave and Skyline in The Ascent → Locker. Restart, confirm all three, then enter a duel. Check both names, the four-second pause, movement with reduced motion on and off, a knockout and a fall. In a two-client staging match, swap roles, check the other fighter's overhead reaction and ribbons, then rematch and reconnect. Verify a shared skin and capsule threshold at 20,000 and ensure a retry grants neither reward twice.
+
+An iPhone and a hosted two-client match were unavailable for this run. A matched rollout needs the client, a Linux dedicated-server build, a new container for Edgegap v23 and the Firebase handlers `ascentAccount`, `provisionTeamMatch` and `ascentResult`. The local checks do not authorize a deployment.
+
 ## Build 31 compatibility and rollout
+
+An owner-authorized QA grant uses a create-only server transaction for a new wallet. It records a separate `ownerGrant` ledger entry, leaves paid currency, Apple receipts, daily limits and match records alone, and uses the standard pending capsule format. There is no grant action in the app or public API. The target starting balance includes the already credited capsule and milestone amounts. Opening a pending capsule acknowledges its display only. Existing clients read these records without a version change.
 
 The 1.17 client keeps v23, version-one checkout, the existing skin identifiers and signed duel callback. Earlier clients ignore the optional account field `storeState`. Only the new public 1v1 search requests a hosted CPU. Its private, short-lived server reservation adds `rankedCpu`, `cpuName` and `cpuTrophies`. The assignment exposes the CPU flag and name index, never the rank input or callback key. No new player save fields, PurrNet RPC, client database permissions, v21 or v22 changes are required. Legacy searches retain their old timeout. Existing ownership, purchase restoration, historic ledger entries and pending capsule rewards remain valid. Stale Shard quotes cannot debit the wallet.
 
-Ship the matched Linux image, provisioner and result handler before enabling rewarded reservations on v23. Keep the previous image for rollback. Disable new rewarded allocations and drain callbacks before reverting the image. Keep the wallet, refund and receipt handlers active for outstanding purchases. An iOS upload does not deploy the backend. The last recorded build 30 deployment omitted all three Ascent endpoints.
+Ship the matched Linux image, provisioner and result handler before enabling rewarded reservations on v23. Keep the previous image for rollback. Disable new rewarded allocations and drain callbacks before reverting the image. Keep the wallet, refund and receipt handlers active for outstanding purchases. An iOS upload does not deploy the backend. The December 25 account rollout published the wallet endpoint only among the three Ascent endpoints. Match settlement, refunds and paid Shard pack sales remain off. The wallet returns up to 24 pending reveals per response. A full page displays as 24+ and refills as players open capsules.
 
 ## 50,000-trophy update and compatibility
 
 The [gameplay and Ascent test report](QA/EntropyZero-2026-12-25/Feature-implementation.md) covers the updated catalog, rendered multiplayer checks, bot benchmarks and release requirements.
 
-This update supersedes the original budget and gallery checks below. It keeps all earlier road IDs, inventory, purchases, restores, signed roster assignments and v21/v22 routes. The v23 result adds an optional two-seat recovery mask from the dedicated server. Older callbacks count wins only. No gameplay RPC changes are needed for these grants. Clients retain the existing integer `drops`, `remaining`, `choices` and version-one requests. New clients read `capsules`, `pending` and `mastery`. The new `opened` request acknowledges an already credited receipt and has no authority over its outcome.
+This update supersedes the original budget and gallery checks below. It keeps earlier fixed reward IDs, inventory, purchases, restores, signed roster assignments and v21/v22 routes. The v23 result adds an optional two-seat recovery mask from the dedicated server. Older callbacks count wins only. No gameplay RPC changes are needed for these grants. Clients retain the existing integer `drops`, `remaining`, `choices` and version-one requests. New clients read `capsules`, `pending` and `mastery`. The new `opened` request acknowledges an already credited receipt and has no authority over its outcome.
 
 On first account access or settlement, preserve any trophy excess over 50,000 separately for reconciliation and grant earned milestone skins and new sector badges once. Previously earned receipts keep their actual values. Newly inserted random nodes and mastery begin prospectively, since older matches contain no reliable recovery evidence. A prior reveal can still be opened once. Neither client-reported values nor practice, team, interrupted or ineligible results can grant progress.
 
@@ -27,8 +55,8 @@ For rollout, stage the additive backend before the matching server and client. K
 | Tasks | Implementation | Remaining checks |
 | --- | --- | --- |
 | A01–A04 | BoundaryMatchController and its Ascent, Overthrow and Rift partials record participation from PlayerMovementCityInput and PlayerAbilities. ColiseumAdmission binds the signed side to a credential. team-match.js and coliseum-routing.js reserve the roster and pass a per-allocation secret. functions/index.js and ascent.js handle settlement. | Validate the hosted server callback, real disconnects and the allocation lifetime in staging. |
-| A05–A07 | The two Ascent.json catalogs, AscentClient and AscentPanel provide 432 milestones and 18 chapters. SkinPreview3D displays finishes. | Check device scrolling and safe areas. |
-| A08–A12 | The server holds earned and paid balances, purchase lots, daily counters, ownership and one active reward. The shop lives inside The Ascent. SkinShopUI handles switching back to existing skins. AscentAppearance and ArenaVictoryPose handle visual changes. | Check first-person visibility and device performance on low-end hardware. |
+| A05–A07 | The two Ascent.json catalogs, AscentClient and AscentPanel provide 103 milestones and 18 chapters. SkinPreview3D displays finishes. | Check device scrolling and safe areas. |
+| A08–A12 | The server holds earned and paid balances, purchase lots, daily counters, ownership, one featured reward and independent trail, emote and banner slots. The shop lives inside The Ascent. SkinShopUI handles switching back to existing skins. AscentAppearance and ArenaVictoryPose handle visual changes. | Check first-person visibility and device performance on low-end hardware. |
 | A13–A15 | SkinPurchaseManager supports gated consumables, localized prices, account tokens and pending transactions. The backend checks Apple signatures, product, environment, quantity, account and globally unique transaction ID. Refunds remove unused paid units and flag spent units for review. | App Store configuration, signed sandbox transactions, notification delivery, refund review and release approval remain open. |
 | A16–A20 | Each free draw rolls an independent tier and bonus skin. The server credits both before the swipe animation. A private queue holds unacknowledged receipts. One selection accrues per ten draws while designs remain to claim. | Verify sound, motion and interruption on device. Author four new choices per month if the content schedule is approved. |
 | A21–A23 | EZLayouts installs the menu panel, MenuUIController displays result receipts, GameManager clears practice state, and ColiseumMatchSearch and FirebaseLobbyManager accept optional assignment fields. The daily summary and next cosmetic share the top-right menu entry. | Check Boot → Menu → Game → Menu with two real accounts, including guest linking. |
@@ -42,16 +70,26 @@ A process exit before delivery or prolonged service outage can lose an unconfirm
 
 ## Cosmetic presentation
 
-The Locker holds 89 equipable rewards and the character skins a player owns. The single active reward can appear beside The Ascent on Home or change a fighter's appearance. Equipping a reward leaves combat and matchmaking unchanged. The authenticated server roster supplies the equipped ID for 1v1 and 2v2, including mixed human and CPU rosters.
+The Locker holds 89 equipable rewards and the character skins a player owns. An equipped banner appears beside The Ascent on Home and on the four-second pre-match nameplate. A trail, emote and banner can be worn together with one featured reward such as a tint or pose. Equipping a reward leaves combat and matchmaking unchanged. The authenticated server roster supplies verified equipped IDs for 1v1 and 2v2, including mixed human and CPU rosters.
 
 - AscentSuit and AscentEnamel build three vertex-painted mesh groups per suit. The preview, arena fighter and raised victory stage share this geometry.
-- Tap an emote face in the gallery to see it animate. In a supported match the equipped reaction plays automatically on appearance and after a non-fall opponent knockout. Pulse appears at the defeated fighter. Both use the existing replicated respawn transition. Players need no manual in-match emote input. Trails clear during respawn.
-- The winner's cinematic plays the equipped Nova, Solar, Tidal or Orbit pose using the same curve as the preview. The first three poses are in Moves. Orbit unlocks at 500 trophies.
+- Tap an emote face in the gallery to see it animate. The equipped reaction appears on the duel card, at entry and when the rival is knocked out. Falls do not trigger a reaction. In team play, the nearest opposing fighter reacts. The owner sees a first-person callout. Other players see the emote above the fighter. Movement leaves a world-space ribbon and shows matching speed lines at the edges of the owner’s screen when motion is enabled. Pulse appears at the defeated fighter. Both use the existing replicated respawn transition. Players need no manual in-match emote input. Trails clear during respawn.
+- The winner's cinematic plays the equipped Nova, Solar, Tidal or Orbit pose using the same curve as the preview. The first three poses are in Trails + Poses. Orbit unlocks at 500 trophies.
 - Goals shows the server-confirmed progress for three mastery crests. Ignition requires three Dyson duel wins, Ringkeeper requires three Rift duel wins, and Retriever requires a successful Star grapple in five separate Dyson duels. Each crest has its own winged medal and objective symbol. Tap a goal to track it on Home. Hide and reset change only the preferred display, stored locally under a per-profile key. The account keeps all three counters and earned cosmetics. Practice and team play give no career progress.
 
 ## Shop and capsules
 
-Skins and The Ascent → Shop open the same gallery. Tap a card to inspect an item, drag a character to rotate the model or swipe the grid to move between shelves. Only the large character preview keeps its camera running. Each dynamic control uses the standard menu click and master volume. Capsule sounds share the global volume, and the opening respects the existing motion preference.
+Each of these Shop categories links to its free starter on Trophy Road or in the Locker if already collected. Shop prices are per item.
+
+| Cosmetic | Free starter | Trophy threshold | Other designs in the Shop |
+| --- | --- | ---: | ---: |
+| Tint | Slate | 50 | 500 Shards |
+| Trail | Ion | 100 | 1,000 Shards |
+| Emote | Wave | 150 | 200 Shards |
+| Banner | Skyline | 200 | 300 Shards |
+| Victory pose | Orbit | 500 | 1,500 Shards |
+
+Skins and The Ascent → Shop open the same gallery. Tap a card to inspect an item, drag a character to rotate the model or swipe the grid to move between shelves. Only the large character preview keeps its camera running. Each dynamic control uses the standard menu click. The music slider controls the persistent soundtrack alone. Capsule, shop and gameplay sounds retain their authored levels. Capsule opening respects the existing motion preference.
 
 | Character | Earn through play | Apple purchase |
 | --- | --- | --- |
@@ -81,13 +119,13 @@ Each free draw has a separate 1% chance to award Sun Ducker until owned. Shards 
 
 ## Economy checks
 
-A win awards 10 trophies and a loss awards 3, capped at 50,000. Eligible duels continue to earn other rewards at the cap. The first ten valid duels against each human opponent per UTC day count. Hosted Find Match CPU duels count toward the same Trophy Road and Goals without a human pair cap. The first 20 eligible games per account per UTC day grant 9 base Shards for a win or 5 for a loss. The first three also give 20, 10 and a free draw respectively. Milestones continue after round 20. The road includes 3,850 fixed Shards, 353 capsules and 35 cosmetics, with Turtle and Solmolt added to their milestone badges. The 12 selectable rewards stay available through the locker. Every tenth capsule awards a choice only while more unclaimed designs remain than unspent credits. Existing balances survive unchanged.
+A win awards 10 trophies and a loss awards 3, capped at 50,000. Eligible duels continue to earn other rewards at the cap. The first ten valid duels against each human opponent per UTC day count. Hosted Find Match CPU duels count toward the same Trophy Road and Goals without a human pair cap. The first 20 eligible games per account per UTC day grant 9 base Shards for a win or 5 for a loss. The first three also give 20, 10 and a free draw respectively. Milestones continue after round 20. The road includes 3,850 fixed Shards, 50 capsules and 35 cosmetics, with Turtle and Solmolt added to their milestone badges. The 12 selectable rewards stay available through the locker. Every tenth capsule awards a choice only while more unclaimed designs remain than unspent credits. Existing balances survive unchanged.
 
 The server counts three Dyson victories, three Rift victories and five different Dyson duels with a legal grapple followed by pickup as three independent goals. Each unlocks its own crest. Settlement records the mode, version, actual contributions and grant in one transaction with the validated duel. A pair-limit denial, missing input or interruption does not progress any goal.
 
-Each capsule averages 28.15 Shards. Swiping never changes the outcome. Every reward is committed before display and cannot be rerolled through a retry.
+Ordinary capsules average 28.15 Shards. Five high-tier capsules at 10,000-trophy intervals average 200 each. The Road alone now averages 2,266.75 capsule Shards and 6,116.75 total Shards before any match or daily earnings. Swiping never changes the outcome. Every reward is committed before display and cannot be rerolled through a retry.
 
-For an account that starts without Sun Ducker, the probability of receiving it from free draws by draw `n` is `1 - 0.99^n`. That gives 9.56% after 10, 63.40% after 100 and 97.12% after 353 Road draws. Even if all 353 capsules pay the minimum, their 3,530 Shards plus 3,850 fixed Road Shards cover Sun Ducker if saved. Completing the Road therefore supports three character unlocks without spending money. Every other Shard item can be earned through eligible duels. The six nonstarter characters total 51,500 Shards if all bought early. The other 39 Shard items cost 35,300, giving 86,800 of total spendable inventory before any unlocks.
+For an account that starts without Sun Ducker, the probability of receiving it from free draws by draw `n` is `1 - 0.99^n`. That gives 39.50% after 50 Road draws, down from 97.12% under the previous schedule. Daily capsules are separate. The Road guarantees 1,075 capsule Shards plus 3,850 fixed Shards. Turtle and Solmolt still unlock automatically at their milestones. Every other Shard item can be earned through eligible duels. The six nonstarter characters total 51,500 Shards if all bought early. The other 39 Shard items cost 35,300, giving 86,800 of total spendable inventory before any unlocks.
 
 | Proposed US price | Shards | Shards per dollar |
 | --- | --- | --- |
@@ -118,19 +156,21 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:18183 node ascent-unity.cjs > /tmp/ascent-trac
 export ASCENT_UNITY_TRACE=/tmp/ascent-trace.json
 ```
 
-Launch Unity Test Runner from the same environment for the PlayMode transcript case. It skips when the path is absent. The generator uses an isolated demo project, simulated allocation records and 5,000 wins over 500 active days, retrying every hundredth event. It reconciles the ledger before writing the snapshot sequence. The recorded responses cover 432 milestones, three opening losses on a second account, 853 capsules, 39 ordinary purchases, 12 choices, 89 equips and an unequip. Hosted authentication and real charges are outside this transcript.
+Launch Unity Test Runner from the same environment for the PlayMode transcript case. It skips when the path is absent. The generator uses an isolated demo project, simulated allocation records and 5,000 wins over 500 active days, retrying every hundredth event. It reconciles the ledger before writing the snapshot sequence. The recorded responses cover 103 milestones, three opening losses on a second account, 550 capsules, 39 ordinary purchases, 12 choices, 89 equips and an unequip. Hosted authentication and real charges are outside this transcript.
+
+### 50-capsule balance simulation
 
 The [simulator](../functions/ascent-sim.cjs) uses the real award logic, seed 71428 and ten eligible duels per day. Each row shows results for 10,000 simulated accounts per pass. Days measure saving from zero for each target independently. A skin drop can make saving for Sun Ducker unnecessary.
 
 | Wins | Turtle, 1,500 | Sun Ducker, 5,000 | Solmolt, 15,000 | Both milestone skins early, 16,500 | Day 30 Shards, middle 90% |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 30% | 7 days | 28 days | 102 days | 113 days | 4,872–6,158 |
-| 50% | 6 days | 26 days | 94 days | 104 days | 5,269–6,609 |
-| 70% | 5 days | 24 days | 87 days | 96 days | 5,578–6,919 |
+| 30% | 9 days | 34 days | 111 days | 122 days | 4,322–5,275 |
+| 50% | 7 days | 31 days | 103 days | 113 days | 4,666–5,612 |
+| 70% | 7 days | 29 days | 95 days | 105 days | 4,972–5,934 |
 
-At 50% wins and ten daily duels, Trophy Road progress averages 65 trophies per day. Both early prices are much faster than waiting for the Road. Turtle serves as an early accessible character. This earlier simulation predates the six Shard-priced characters in build 31. This simulation measures progression. It does not demonstrate conversion, revenue or retention.
+At 50% wins and ten daily duels, Trophy Road progress averages 65 trophies per day. Both early prices are much faster than waiting for the Road. Turtle serves as an early accessible character. These estimates use the new 50-capsule schedule and six Shard-priced characters. This simulation measures progression. It does not demonstrate conversion, revenue or retention.
 
-### Shop verification on December 25, 2026
+### Earlier shop verification before the 50-capsule revision
 
 The final graphical Unity runs passed 46 EditMode cases and 9 PlayMode cases with zero skips. The PlayMode console counter found zero errors, exceptions or assertions. Editor logs still contained the earlier missing-listener messages around scene transitions. Unity built 67 iOS player script assemblies with ASCENT_STORE and BOUNDARY_ALIEN_METROPOLIS enabled in a disposable copy. This was a script compilation check. The live sales switches stayed off. The 5,000-win emulator replay generated 577 client steps and reported 42 of 42 Shard items owned or granted, 50,270 unspent Shards and 12 choices used.
 
@@ -163,7 +203,7 @@ That earlier build included a separate capsule gallery and local sound toggle. B
 ## Manual acceptance and rollout
 
 1. In Unity open Boot, enter Menu and choose The Ascent. Browse the last node, jump to Next Reward, inspect Shop, Goals and Locker, then reopen. Confirm that the selected goal survives a restart and that switching accounts hides the previous selection. Compare menu and shop clicks at full volume, half volume and mute. Check touch, mouse, different aspect ratios, safe areas, no overlap with Play and no changes to loadouts or existing shop restoration.
-2. On an approved staging backend and server use two different accounts. Test both modes in a code lobby and matchmaking. Both must move after start. A first win gives 10 trophies, 79 fixed Shards and a 10–500 Shard draw. Verify the separate 1% skin roll against a deterministic emulator fixture. A first loss gives 3 and 25. Three losses give 9 and at least 105. Rematch immediately, exit during reveal, reconnect and retry. Verify one receipt per player per allocation, no remote HUD or camera, unchanged collision and ability behavior, and no credits for practice, team play, inactivity, forfeits or disconnects. Reverse roles and switch codes for rounds 10 and 11. Test midnight UTC, late join, same-UID linking, cross-version fallback and offline purchases.
+2. On an approved staging backend and server use two different accounts. Test both modes in a code lobby and matchmaking. Both must move after start. A first win gives 10 trophies and 79 Shards. The first daily capsule arrives on the third eligible game. Verify the separate 1% skin roll against a deterministic emulator fixture. A first loss gives 3 and 25. Three losses give 9 and at least 105. Rematch immediately, exit during reveal, reconnect and retry. Verify one receipt per player per allocation, no remote HUD or camera, unchanged collision and ability behavior, and no credits for practice, team play, inactivity, forfeits or disconnects. Reverse roles and switch codes for rounds 10 and 11. Test midnight UTC, late join, same-UID linking, cross-version fallback and offline purchases.
 3. For a free pilot, audit consistent sanitized snapshots with `node ascent-audit.cjs < export.ndjson`. Each line contains snapshot and ledger, with eventId added from each receipt document ID. Exclude identities, account tokens and secrets. Group by activity and win rate. Count return flags only for cohorts old enough for day 1 and 7. Compare the observed median time to 2,500 and 5,000 Shards with the reference simulations of 9–12 and 24–28 days at ten rounds daily. Compare first affordable and first earned purchase. Separately measure rematch delays, abandonment, repeated opponents, overlapping sessions and rapid reciprocal losses using approved operational data. Verify every paid lot against Apple records. Stop sales on any paid discrepancy or if 10% of active potential buyers already cover remaining stock.
 4. After owner approval follow DEPLOYMENT.md. Stage the additive functions first, including teamMatch, provisionTeamMatch, ascentResult, ascentAccount, ascentRefund, verifyAppleSkinPurchase and deletePlayerAccount. Keep the current rules and verify default deny. Rebuild the Linux dedicated server, publish a new image, verify the active Edgegap application and version, update the approved version, then validate the client. Keep the old image. Enable ASCENT_REWARDS=1 only in the approved environment. Match the client and server function URLs to staging before testing.
 5. The iOS build includes the consumable catalog and checkout. Keep ASCENT_SALES off until the storefront and server are ready. In an isolated sandbox bind APPLE_APP_ID, set ASCENT_APPLE_ENV to Sandbox, configure all three consumables and refund notifications, and test the matching iOS build. Verify cancellation, pending approval, reinstall, wrong account, delayed delivery, refund before delivery, partially spent refund and duplicate notifications. Production requires separate approval.

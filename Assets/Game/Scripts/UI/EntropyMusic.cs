@@ -5,6 +5,12 @@ public sealed class EntropyMusic : MonoBehaviour
 {
     private static EntropyMusic active;
     private AudioSource source;
+    private float musicLevel;
+
+    internal static void SetVolumePercent(float percent)
+    {
+        if (active) active.musicLevel = Mathf.Clamp01(percent / 100f);
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Install()
@@ -31,7 +37,8 @@ public sealed class EntropyMusic : MonoBehaviour
         source = gameObject.AddComponent<AudioSource>();
         source.playOnAwake = false;
         source.spatialBlend = 0f;
-        source.volume = SettingsMenu.GetSavedVolume() / 100f;
+        musicLevel = SettingsMenu.GetSavedVolume() / 100f;
+        source.volume = musicLevel;
         source.clip = Resources.Load<AudioClip>("Entropy Cinematic Intro");
         source.ignoreListenerPause = true;
         source.loop = true;
@@ -41,9 +48,9 @@ public sealed class EntropyMusic : MonoBehaviour
     private void Update()
     {
         if (source == null) return;
-        float volume = SettingsMenu.GetSavedVolume() / 100f;
-        source.volume = Mathf.MoveTowards(source.volume, VictoryCinematic.DuckMusic ? 0f : volume,
-            Time.unscaledDeltaTime * 3f);
+        float target = VictoryCinematic.DuckMusic ? 0f : musicLevel;
+        if (source.volume != target)
+            source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * 3f);
     }
 
     private void OnDestroy()

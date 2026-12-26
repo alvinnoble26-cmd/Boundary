@@ -85,7 +85,10 @@ public static class ColiseumCpuRoute
             bridge = Extend(bridge, junction);
             int path = bridge;
             foreach (Vector3 point in walkway) path = Extend(path, point);
-            Link(path, hub);
+            // Exit along the level threshold before turning through the portal.
+            Vector3 end = walkway[walkway.Length - 1];
+            Vector3 threshold = end.x < 0 ? new Vector3(end.x, end.y, station.z) : new Vector3(station.x, end.y, end.z);
+            Link(Extend(path, threshold), hub);
         }
         Link(Extend(bridge, outerDeck), outerGate);
         int landing = hub;
@@ -216,13 +219,13 @@ public static class ColiseumCpuRoute
 
     public static Vector3 NextDeckPoint(Vector3 foot, Vector3 goal)
     {
-        // The west connector meets the span at a right angle. Once on its
+        // The west connector joins the high span. Once on its
         // deck, commit uphill instead of alternately aiming back at the seam.
         var inner = ColiseumSkybridge.DeckEnd(true);
         if (goal.x < inner.x && goal.y > inner.y)
         {
             var outer = ColiseumSkybridge.DeckEnd(false);
-            var turn = Vector3.Lerp(inner, outer, .31f);
+            var turn = Vector3.Lerp(inner, outer, ColiseumLandmarks.WestJunctionFraction);
             if ((foot - turn).sqrMagnitude < 16f && Mathf.Abs(foot.y - turn.y) < .6f)
             {
                 var uphill = (inner - outer).normalized;

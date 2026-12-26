@@ -53,6 +53,10 @@ public sealed class CharacterSkinTests
         Assert.AreEqual("", seat.Invoke(null, new object[] { roster, 2, 1 }));
         Assert.AreEqual("", seat.Invoke(null, new object[] { roster, 4, -1 }));
         Assert.AreEqual("pose-1", seat.Invoke(null, new object[] { new[]{"", "pose-1"}, 2, 1 }));
+        const string full="rare-1|road-100|road-150|road-200";
+        Assert.AreEqual(full,seat.Invoke(null,new object[]{new[]{full,""},2,0}));
+        foreach(var malformed in new[]{"trail-2|road-100","emote-1|emote-2","banner-1|missing","road-100|road-5"})
+            Assert.AreEqual("",seat.Invoke(null,new object[]{new[]{malformed,""},2,0}));
         var local = typeof(ColiseumAdmission).GetMethod("PracticeLook", Static);
         var type = typeof(AscentCatalog).Assembly.GetType("AscentProgress");
         var account = System.Activator.CreateInstance(type);

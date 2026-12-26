@@ -27,8 +27,7 @@ private typealias Completion = @convention(c) (Int32) -> Void
             if settings != 0 {
                 session.screen = .manage
                 if !session.guest {
-                    let body = try await session.api("status")
-                    session.name = body["name"] as? String ?? ""
+                    try await session.loadProfile()
                 }
             }
             else { try await session.restore() }
@@ -46,6 +45,7 @@ private enum Screen: String {
     case newEmail = "Sign up with email", returningEmail = "Log in with email"
     case verify = "Check your inbox", recover = "Reset password", choose = "Choose a username"
     case manage = "Your account", remove = "Delete account", change = "Change email"
+    case rename = "Change username"
     case age = "Your age range", blocked = "Account unavailable", consent = "Parent approval"
     case retry = "Unable to connect"
 }
@@ -63,6 +63,8 @@ private struct Notice: LocalizedError {
     @Published var password = ""
     @Published var confirm = ""
     @Published var name = ""
+    @Published var proposedName = ""
+    @Published var nextRenameAt: Date?
     @Published var message = ""
     @Published var busy = false
     @Published var agreed = false
@@ -186,9 +188,36 @@ private struct Notice: LocalizedError {
             throw error
         }
         if provider == "password" && !user.isEmailVerified { go(.verify); return }
-        let result = try await api("status")
-        name = result["name"] as? String ?? ""
+        try await loadProfile()
         if name.isEmpty { go(.choose) } else { close(1) }
+    }
+
+    func loadProfile() async throws {
+        let body = try await api("status")
+        name = body["name"] as? String ?? ""
+        updateRenameDate(body)
+    }
+
+    private func updateRenameDate(_ body:[String:Any]) {
+        let ms = (body["nextRenameAt"] as? NSNumber)?.doubleValue ?? 0
+        nextRenameAt = ms > 0 ? Date(timeIntervalSince1970:ms / 1000) : nil
+    }
+
+    var nextChangeMessage:String? {
+        guard let date = nextRenameAt, date > Date() else { return nil }
+        return "You can change your username again on " +
+            DateFormatter.localizedString(from:date,dateStyle:.medium,timeStyle:.short) + "."
+    }
+
+    func rename() async throws {
+        let body = try await api("rename",extra:["name":proposedName])
+        guard let saved = body["name"] as? String, !saved.isEmpty else { throw Notice("Retry saving your name.") }
+        name = saved
+        currentHandle = saved
+        updateRenameDate(body)
+        proposedName = ""
+        go(.manage)
+        message = "Username changed to @" + saved + "."
     }
 
     var pending: Screen = .welcome
@@ -213,7 +242,7 @@ private struct Notice: LocalizedError {
     func signOut() async throws {
         try Auth.auth().signOut()
         GIDSignIn.sharedInstance.signOut()
-        email = ""; name = ""; agreed = false
+        email = ""; name = ""; proposedName = ""; nextRenameAt = nil; agreed = false
         currentHandle = ""
         approvalTask?.cancel()
         for key in [approved, requested, "entropy.eligible.v1", "entropy.accountNotice.v1"] {
@@ -238,7 +267,10 @@ private struct Notice: LocalizedError {
         let body = try JSONSerialization.jsonObject(with:data) as? [String:Any] ?? [:]
         switch body["error"] as? String {
         case "taken": throw Notice("That username is taken. Choose another.")
-        case "invalidName": throw Notice("Use 3–16 letters, numbers or underscores. Start with a letter and keep it appropriate.")
+        case "invalidName": throw Notice("That username isn’t allowed. Choose a different, appropriate name.")
+        case "cooldown":
+            updateRenameDate(body)
+            throw Notice(nextChangeMessage ?? "You can change your username once every 30 days.")
         case "deleting": go(.remove); throw Notice("Your deletion was interrupted. Please retry.")
         default: break
         }
@@ -366,6 +398,7 @@ private struct AccountView: View {
     private let ice = Color(red:0.41,green:0.94,blue:1)
     private let ink = Color(red:0.025,green:0.036,blue:0.092)
     @State private var loginWarning = false
+    @State private var confirmRename = false
     var body:some View {
         GeometryReader { geo in
             ZStack {
@@ -420,6 +453,12 @@ private struct AccountView: View {
                 Button("Log in",role:.destructive) { model.begin(.email) }
                 Button("Cancel",role:.cancel) {}
             } message: { Text("Logging into another account replaces this guest session. To keep this progress, choose Create account instead.") }
+            .alert("Change username to @" + model.proposedName + "?",isPresented:$confirmRename) {
+                Button("Change username") { model.run { try await model.rename() } }
+                Button("Cancel",role:.cancel) {}
+            } message: {
+                Text("You’ll keep all your progress. You can’t change your name again for 30 days. Your old name may become available to other players.")
+            }
     }
 
     func primary(_ title:String, danger:Bool = false, _ action:@escaping ()->Void) -> some View {
@@ -498,16 +537,27 @@ private struct AccountView: View {
             } }
             exitOptions
         case .choose:
-            Text("Other players can see this name. Avoid real names and contact information.").font(.callout)
-            TextField("Username",text:$model.name).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .padding(13).background(ink,in:RoundedRectangle(cornerRadius:12))
-            Text("3–16 letters, digits or underscores. Start with a letter.").font(.footnote)
+            usernameField($model.name)
             agreement
             primary("Save and play") { model.run { try await model.claim() } }
             exitOptions
+        case .rename:
+            Text("Current username  @" + model.name).foregroundColor(ice)
+            usernameField($model.proposedName)
+            Text("You can change your username once every 30 days.").font(.footnote)
+            primary("Review change") { confirmRename = true }
+                .disabled(model.proposedName == model.name || model.proposedName.isEmpty)
+            link("Cancel") { model.proposedName = ""; model.go(.manage) }
         case .manage, .remove, .change:
             management
         }
+    }
+    @ViewBuilder func usernameField(_ value:Binding<String>) -> some View {
+        Text("Other players can see this name. Keep it appropriate and avoid personal information.").font(.callout)
+        TextField("Username",text:value).keyboardType(.asciiCapable)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .padding(13).background(ink,in:RoundedRectangle(cornerRadius:12))
+        Text("3–16 characters. Start with A–Z. Use letters A–Z, numbers or underscores.").font(.footnote)
     }
     @ViewBuilder var providers:some View {
         let create = model.screen == .register
@@ -545,8 +595,19 @@ private struct AccountView: View {
     }
     @ViewBuilder var management:some View {
         if model.screen == .manage {
-            if !model.name.isEmpty { Text("@" + model.name).font(.title3.bold()).foregroundColor(ice) }
+            if !model.guest && !model.name.isEmpty {
+                Text("@" + model.name).font(.title3.bold()).foregroundColor(ice)
+                if let next = model.nextChangeMessage {
+                    Text(next).font(.footnote)
+                } else {
+                    link("Change username") { model.proposedName = ""; model.go(.rename) }
+                }
+            }
             Text(model.guest ? "Guest profile" : model.user?.email ?? "Linked account")
+            if model.provider == "apple.com",
+               model.user?.email?.lowercased().hasSuffix("@privaterelay.appleid.com") == true {
+                Text("Apple’s Hide My Email gave this game a private forwarding address. Keep using Sign in with Apple to access this profile.").font(.footnote)
+            }
             if model.guest { primary("Save guest progress") { model.begin(.register) } }
             if model.provider == "password" {
                 link("Change email") { model.go(.change) }

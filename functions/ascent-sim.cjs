@@ -24,8 +24,8 @@ for(const rate of [30,50,70]) {
     series.sort((a,b)=>a-b);
     console.log(rate+"% wins",metric,"p05/median/p95",series[499],series[4999],series[9499]);
   }
-  // Fixed-seed regression baseline for the denser 50k road and independent tiers.
-  const expected={30:[20,12,28,5335],50:[16,11,26,5748],70:[13,9,24,6075]};
+  // One Road capsule per thousand trophies, plus the unchanged daily draw.
+  const expected={30:[20,14,34,4596],50:[16,13,31,4947],70:[13,12,29,5257]};
   assert.deepEqual(Object.values(metrics).map(series=>series[4999]),expected[rate]);
 }
 

@@ -21,7 +21,7 @@ internal sealed class StarBowView : MonoBehaviour
     AudioClip idle, charge, intake, vent;
     int lastShot = -1;
     string equipped;
-    float released = float.NegativeInfinity, strength, gain, recoil, loadedAt;
+    float released = float.NegativeInfinity, strength, recoil, loadedAt;
     bool held, drawing, awaitingFree, predictedTap;
     float tappedAt = float.NegativeInfinity;
 
@@ -165,9 +165,8 @@ internal sealed class StarBowView : MonoBehaviour
             (lastShot + variation.Next(1,shots.Length)) % shots.Length;
         lastShot = index;
         cue.pitch = Mathf.Lerp(1.09f,.93f,strength);
-        gain = Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f);
-        if (shots[index]) cue.PlayOneShot(shots[index],gain*(.8f+.2f*strength));
-        if (skinRelease) cue.PlayOneShot(skinRelease,gain*.68f);
+        if (shots[index]) cue.PlayOneShot(shots[index],.8f+.2f*strength);
+        if (skinRelease) cue.PlayOneShot(skinRelease,.68f);
     }
 
     internal void Present(Transform frame, bool local, bool carrying, bool charging, float progress)
@@ -195,12 +194,11 @@ internal sealed class StarBowView : MonoBehaviour
             tappedAt = float.NegativeInfinity;
             age = float.PositiveInfinity;
             strength = 0;
-            gain = Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f);
             cue.Stop(); cue.pitch = 1;
-            if (intake) cue.PlayOneShot(intake,gain*.72f);
-            if (skinIntake) cue.PlayOneShot(skinIntake,gain*.66f);
+            if (intake) cue.PlayOneShot(intake,.72f);
+            if (skinIntake) cue.PlayOneShot(skinIntake,.66f);
         }
-        if (carrying && drawing && !charging && vent) cue.PlayOneShot(vent,gain*.55f);
+        if (carrying && drawing && !charging && vent) cue.PlayOneShot(vent,.55f);
         held = carrying;
         drawing = carrying && charging;
         strength = Mathf.MoveTowards(strength,drawing ? progress : 0,Time.deltaTime*6);
@@ -212,7 +210,7 @@ internal sealed class StarBowView : MonoBehaviour
                 loop.clip = bed;
                 loop.Play();
             }
-            loop.volume = gain*(drawing ? .25f+.24f*strength : .16f);
+            loop.volume = drawing ? .25f+.24f*strength : .16f;
             loop.pitch = drawing ? .86f+.5f*strength : 1;
         }
         float kick = Mathf.Exp(-age*24)*recoil;

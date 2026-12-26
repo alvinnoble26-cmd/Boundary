@@ -2,9 +2,15 @@
 
 ## Scope and compatibility
 
+The username update adds an authenticated `rename` action to `playerAccount`. Existing clients retain the status, claim, report and player actions. They ignore the extra `nextRenameAt` value, which is an absolute Unix time in milliseconds. The first change is available immediately. Only a successful change sets `gameAccounts/{uid}.renamedAt`, a private server timestamp. The server swaps the case-insensitive `gameNames` reservation and display name in the same transaction. An old name becomes available immediately. Purchases, progress, reports and blocks stay linked to the same UID. No changes to client Firestore permissions or the game protocol are required. Roll back the client before removing rename support. Retain the cooldown timestamp and reservations on rollback.
+
 The new registration experience targets the iPhone and iPad player. Unity Editor, non-iOS and dedicated server startup retain their existing paths. The native view uses the same default Firebase app as Unity. Guest registration links a credential to the current UID. Logging into another account replaces the current session without merging it. A verified email or a provider sign-in precedes username assignment. Only the server owns gameAccounts and gameNames. Existing Firestore rules deny client access by default. Never grant client writes to those collections.
 
-The new playerAccount HTTPS function accepts one Firebase bearer token per request. Actions are status, claim, players and report. The server binds the UID to the verified token. Public names are resolved once per match from the existing lobby or server seat. No new PurrNet payloads, gameplay authority changes or server image are planned. Existing guest clients can continue to use deletePlayerAccount. Registered users must authenticate within five minutes of deletion. Roll back the iOS release independently of the account functions. Keep name reservations and deletion available to already registered players.
+The playerAccount HTTPS function accepts one Firebase bearer token per request. Actions are status, claim, rename, players and report. The server binds the UID to the verified token. Public names are resolved once per match from the existing lobby or server seat. No new PurrNet payloads, gameplay authority changes or server image are planned. Existing guest clients can continue to use deletePlayerAccount. Registered users must authenticate within five minutes of deletion. Roll back the iOS release independently of the account functions. Keep name reservations and deletion available to already registered players.
+
+Names use 3–16 ASCII letters, digits and underscores and start with a letter. The server checks both new submissions and names returned to other players. It screens common impersonation terms, abusive words and transliterations, including disguised spellings. Existing owners retain access to their account if a new filter hides their name. Many languages and ambiguous spellings cannot be reliably classified. Review name reports, keep block controls available and refine the rules for missed abuse or innocent names that get rejected. No external moderation provider receives a username. See [Unicode identifier security](https://www.unicode.org/reports/tr39/) and [Apple’s user-generated content guideline](https://developer.apple.com/app-store/review/guidelines/#user-generated-content).
+
+An Apple relay address belongs to the Sign in with Apple identity. Keep the existing UID and provider. Never link a second account by guessing a relay address’s destination. See [Apple’s explanation](https://support.apple.com/en-us/105078).
 
 ## Limited publication on December 25, 2026
 
@@ -14,6 +20,32 @@ The owner waived outstanding multiplayer checks and the tag requirement only for
 - Firebase functions in us-central1 are playeraccount-00001-siq and deleteplayeraccount-00002-cix. Staging included only the account handlers and their dependencies. The existing Firestore ruleset remained 4d468861-b0fb-4c03-8273-635dca2ba503.
 - Four staged emulator tests passed. Initial live requests intermittently returned an upstream HTML 401. Two subsequent production runs passed with temporary email accounts and generated verification and reset links. They covered name uniqueness, recovery, deletion, invalidated sessions and name reuse. Guest upgrade using the iOS SDK’s sign-up flow preserved the UID. No test emails were sent. Recheck provider sign-in and real delivery on devices before release.
 - Physical iPhone checks passed for welcome, age selection navigation, provider buttons, email fields and reset screen. The two-client checklist remains open. Marketing is off. Before adding re-engagement email, implement separate consent, withdrawal, age and geographic safeguards, suppression and unsubscribe handling. Review every data type used for targeting, including last activity, and update the privacy label when applicable.
+
+## December 25 follow-up for accounts and the wallet
+
+The owner approved just three Firebase functions and waived outstanding checks for this operation. Firebase reported the following active revisions in `entropy-7c113`, `us-central1`, on December 25 local time (December 26 UTC).
+
+| Function | Active revision | Change |
+| --- | --- | --- |
+| playerAccount | playeraccount-00003-mox | Authenticated name changes, 30-day cooldown, stricter filtering at creation, rename and roster display |
+| deletePlayerAccount | deleteplayeraccount-00003-pif | Include wallet, pending capsules and purchase associations in deletion |
+| ascentAccount | ascentaccount-00001-nit | Authenticated wallet access, item redemption and capsule acknowledgement |
+
+The working tree was based on `556d3ecb` with uncommitted changes. No client was built or submitted in this operation. No changes to Firestore rules, Hosting, match settlement, paid Shard sales, Linux server, container or Edgegap were included. A single authorized wallet grant was recorded separately from match results. No account identifiers or grant credentials are needed in the client. The deployment CLI warned that the Firebase Functions SDK has a newer major version. Dependencies remained pinned.
+
+### Files in this update
+
+- Account code and regression cases are in `functions/player-accounts.js`, `functions/player-accounts.test.cjs` and `Assets/Game/Editor/Accounts/PlayerAccount.swift.txt`. The local help and privacy changes in `public/support.html` and `public/privacy.html` were not published.
+- Wallet bookkeeping and capsule counts are in `functions/ascent-audit.cjs`, `Assets/Game/Scripts/GameRegistry/AscentPanel.cs` and `Docs/ASCENT.md`.
+- The music control uses `SettingsMenu.cs`, `AudioSettingsInitializer.cs`, `EntropyMusic.cs`, `EZLayouts.cs` and `EZRestyle.cs`. Effects keep their own levels in `SfxManager.cs`, `AscentPanel.Capsules.cs`, `VictoryCinematic.cs`, `ColiseumAudio.cs`, `CosmicFieldVisual.cs`, `CityFractureEffects.cs`, `DysonObjectiveView.cs`, `StarBowView.cs` and `VoidFlagshipController.cs`.
+
+### Manual checks for a future build
+
+Only the grant, deployment responses and function revision metadata were recorded. No tests or device checks were run during this update.
+
+1. In Unity 6000.3.6f1, enter through Boot, open Settings and tap or drag Music Volume to 0, 50 and 100. Check clicks, capsule effects and gameplay effects at zero. Close and reopen Settings and restart the client to confirm the saved percentage.
+2. On iOS, use Sign in with Apple and refresh Get Shards. Check the Road, Locker and pending reveals. Acknowledge a capsule and reopen the app. It should stay opened with no second credit. A full page continues to show 24+ until fewer than 24 remain.
+3. Use a disposable linked account for rename checks. Cancel an edit, try a taken name and an inappropriate name, then save one valid change. Confirm the local date shown for the next change. On another device signed in to the same account, confirm the new name and wait period. Use a second player in a new match to check the roster, flag and block behavior.
 
 ## Before releasing the game
 

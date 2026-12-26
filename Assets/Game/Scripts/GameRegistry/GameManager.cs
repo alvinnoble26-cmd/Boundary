@@ -793,10 +793,22 @@ private IEnumerator WaitForBothLoadedPlayers()
     }
 
     waitingForRandomOpponent = false;
-    // Run alongside the existing ready gate. Never hold the simulation for UI.
-    if (requiredPlayers == 2 && !IsPlayground && !IsStarTutorial && !IsServerBuild())
-        BoundaryHUD.ShowDuelOpening();
-    yield return new WaitForSecondsRealtime(0.5f);
+    // Clients and the dedicated host share the same paused gate. Never leave a
+    // reconnecting player behind a card while the authoritative round is live.
+    if (requiredPlayers == 2 && !IsPlayground && !IsStarTutorial)
+    {
+        float start = Time.unscaledTime;
+        bool presented = IsServerBuild();
+        while (Time.unscaledTime - start < DuelOpeningSeconds &&
+               SceneManager.GetActiveScene().name == gameSceneName)
+        {
+            var round = BoundaryMatchController.Instance;
+            if (round && round.Phase != BoundaryPhase.Waiting) break;
+            if (!presented) presented = BoundaryHUD.ShowDuelOpening(start);
+            yield return null;
+        }
+    }
+    else yield return new WaitForSecondsRealtime(0.5f);
 
     if (SceneManager.GetActiveScene().name == gameSceneName)
     {
@@ -806,6 +818,7 @@ private IEnumerator WaitForBothLoadedPlayers()
 
     roundStartGateRoutine = null;
 }
+internal const float DuelOpeningSeconds = 4f;
 private bool IsConnectedToServer()
 {
     ResolveNetworkManager();

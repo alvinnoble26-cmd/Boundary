@@ -1028,7 +1028,7 @@ public static partial class ColiseumPlayScenarios
             .GetField("panelByCollider",PrivateInstance).GetValue(city);
         var sites=((float angle,float radius,float y,float tilt)[])typeof(ColiseumUndercity)
             .GetField("Infill",BindingFlags.NonPublic|BindingFlags.Static).GetValue(null);
-        Assert.AreEqual(45,sites.Length);
+        Assert.AreEqual(50,sites.Length);
         foreach (var module in city.GetComponentsInChildren<ModularCityTile>())
         {
             var material=module.GetComponent<Renderer>().sharedMaterial;

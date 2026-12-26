@@ -1149,6 +1149,43 @@ public static partial class ColiseumPlayScenarios
             "The nominal airborne speed should survive the safety clamp.");
     }
 
+    public static IEnumerator StationRoofJumps()
+    {
+        yield return StartHost();
+        var jumps = new (Vector3 roof, Vector3 deck)[]
+        {
+            (new(-21,33.5f,-85), new(-24,34.5f,-98)),
+            (new(11.3f,32.5f,-75), new(30,34,-69)),
+            (new(71,32,-84), new(77,33.3f,-101.5f)),
+            (new(14.5f,32,-134), new(31,34,-144)),
+            (new(42,33,-151), new(32,34,-147))
+        };
+        var failures = new List<string>();
+        foreach (var (roof,deck) in jumps)
+        {
+            Place(rider, roof);
+            for (int tick=0; tick<10; tick++) yield return PhysicsTick;
+            Assert.IsTrue(rider.IsGrounded && Mathf.Abs(Feet.y-roof.y)<.2f, $"No rooftop at {roof}");
+            bool airborne=false, landed=false;
+            for (int tick=0; tick<75; tick++)
+            {
+                var delta=Vector3.ProjectOnPlane(deck-Feet,Vector3.up);
+                var desired=Vector3.ClampMagnitude(delta*6, rider.maxSpeed);
+                var velocity=Vector3.ProjectOnPlane(rider.rb.linearVelocity,Vector3.up);
+                rider.SetCpuInput(Vector3.ClampMagnitude((desired-velocity)*.35f,1), tick==0);
+                yield return PhysicsTick;
+                airborne |= Feet.y>roof.y+.75f;
+                if (airborne && rider.IsGrounded && Mathf.Abs(Feet.y-deck.y)<.55f && delta.magnitude<2.5f)
+                {
+                    landed=true;
+                    break;
+                }
+            }
+            if (!landed) failures.Add($"Jump from {roof} to {deck} ended at {Feet}");
+        }
+        Assert.IsEmpty(failures,string.Join("\n",failures));
+    }
+
     public static IEnumerator FourStationEntrances()
     {
         yield return StartHost();

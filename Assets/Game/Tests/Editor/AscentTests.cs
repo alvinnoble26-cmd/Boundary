@@ -8,6 +8,85 @@ using System.Collections.Generic;
 #if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
 public static partial class ColiseumPlayScenarios
 {
+    public static System.Collections.IEnumerator DuelShowsEquippedFlairBeforePlay()
+    {
+        if(Application.isBatchMode) Assert.Ignore("Needs the rendered practice host.");
+        var client=typeof(AscentCatalog).Assembly.GetType("AscentClient");
+        const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
+        var exchange=client.GetProperty("EditorExchange",flags);
+        var owner=client.GetField("owner",flags);
+        var state=client.GetField("state",flags);
+        var localName=typeof(FirebaseManager).GetField("localName",flags);
+        object oldName=localName.GetValue(null);
+        object oldExchange=exchange.GetValue(null), oldOwner=owner.GetValue(null), oldState=state.GetValue(null);
+        int prior=PlayerPrefs.GetInt("ascent.motion",-1);
+        var shots=System.Environment.GetEnvironmentVariable("ASCENT_SHOTS");
+        void Shot(string name)
+        {
+            if(!string.IsNullOrEmpty(shots)) ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shots,name+".png"));
+        }
+        try
+        {
+            PlayerPrefs.SetInt("ascent.motion",1);
+            const string fixture="{\"token\":\"test\",\"remaining\":[5,3,1,1],\"owned\":[\"road-100\",\"road-150\",\"road-200\"],\"trail\":\"road-100\",\"emote\":\"road-150\",\"banner\":\"road-200\",\"equipped\":\"road-200\"}";
+            exchange.SetValue(null,new System.Func<string,string>(_=>fixture));
+            yield return EnterPracticeMenu();
+            var read=(System.Threading.Tasks.Task<bool>)client.GetMethod("Send",flags).Invoke(null,new object[]{"read","",0,null});
+            Assert.IsTrue(read.IsCompletedSuccessfully && read.Result);
+            startedPractice=true;
+            localName.SetValue(null,"OrbitPilot");
+            typeof(GameManager).GetMethod("PlayFallbackCpuMatch",BindingFlags.NonPublic|BindingFlags.Instance)
+                .Invoke(GameManager.I,new object[]{false});
+            yield return Until(()=>GameObject.Find("Orbital duel"),"No pre-match cards",45);
+            var faceoff=GameObject.Find("Orbital duel");
+            float begin=Time.unscaledTime;
+            yield return new WaitForSecondsRealtime(.82f);
+            Assert.AreEqual(0,Time.timeScale);
+            Assert.AreEqual(2,faceoff.GetComponentsInChildren<SkinPreview3D>().Length);
+            var names=faceoff.GetComponentsInChildren<UnityEngine.UI.Text>().Select(x=>x.text).ToArray();
+            CollectionAssert.Contains(names,"OrbitPilot");
+            CollectionAssert.Contains(names,typeof(GameManager).GetProperty("CpuOpponentName",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(GameManager.I));
+            foreach(var item in new[]{"Wave emote","Ion trail","Skyline banner"})
+                Assert.AreEqual(1,faceoff.GetComponentsInChildren<Transform>().Count(x=>x.name=="Ascent "+item),item);
+            Shot("MATCHUP");
+            yield return Until(()=>!faceoff,"Matchup did not finish",6);
+            float elapsed=Time.unscaledTime-begin;
+            Debug.Log("Duel opening elapsed seconds "+elapsed);
+            Assert.That(elapsed,Is.InRange(3.75f,4.5f));
+            yield return Until(()=>GameObject.Find("My auto emote"),"No local Wave",2);
+            Assert.Greater(Time.timeScale,0);
+            rider=Object.FindObjectsByType<PlayerMovement>(FindObjectsSortMode.None).Single(x=>x.isOwner && !x.IsCpuControlled);
+            var trails=rider.GetComponentsInChildren<TrailRenderer>().Where(x=>x.name=="Ascent wake").ToArray();
+            Assert.AreEqual(2,trails.Length);
+            rider.SetPracticeAutopilot(true);
+            rider.SetCpuInput(Vector3.forward,false);
+            yield return Until(()=>trails.All(x=>x.emitting && x.enabled && !x.forceRenderingOff &&
+                x.sharedMaterial && x.positionCount>2),"Moving fighter has no trail",3);
+            yield return new WaitForSecondsRealtime(.25f);
+            var edges=GameObject.Find("First-person trail").GetComponent<CanvasGroup>();
+            Assert.Greater(edges.alpha,0);
+            Assert.IsFalse(edges.blocksRaycasts);
+            Shot("WAVE-AND-TRAIL");
+            rider.SetPracticeAutopilot(false);
+            yield return Until(()=>!GameObject.Find("My auto emote"),"Entry emote never cleared",4);
+            var actor=rider.GetComponent<BoundaryPlayerState>();
+            Assert.IsTrue(BoundaryPlayerState.TryGetOpponent(actor,out var rival));
+            Assert.IsNull(rival.GetComponent<AscentAppearance>());
+            typeof(BoundaryPlayerState).GetMethod("BeginColiseumRespawn",BindingFlags.NonPublic|BindingFlags.Instance)
+                .Invoke(rival,new object[]{BoundaryMatchController.Instance,false});
+            yield return Until(()=>GameObject.Find("My auto emote"),"No reaction to an opponent knockout",2);
+            Assert.AreEqual(1,Object.FindObjectsByType<CanvasGroup>(FindObjectsSortMode.None).Count(x=>x.name=="First-person trail"));
+        }
+        finally
+        {
+            exchange.SetValue(null,oldExchange);
+            localName.SetValue(null,oldName);
+            owner.SetValue(null,oldOwner);
+            state.SetValue(null,oldState);
+            if(prior<0) PlayerPrefs.DeleteKey("ascent.motion"); else PlayerPrefs.SetInt("ascent.motion",prior);
+        }
+    }
+
     public static System.Collections.IEnumerator SkinsButtonOpensAscentGalleryWithAudio()
     {
         yield return EnterPracticeMenu();
@@ -67,8 +146,8 @@ public static partial class ColiseumPlayScenarios
 
 public class AscentTests
 {
-    [TestCase(0,5)] [TestCase(4,5)] [TestCase(5,10)] [TestCase(9,10)] [TestCase(10,20)]
-    [TestCase(999,1000)] [TestCase(1000,1125)] [TestCase(19999,20000)] [TestCase(20000,20125)]
+    [TestCase(0,5)] [TestCase(4,5)] [TestCase(5,20)] [TestCase(9,20)] [TestCase(10,20)]
+    [TestCase(999,1000)] [TestCase(1000,1250)] [TestCase(19999,20000)] [TestCase(20000,21000)]
     [TestCase(49999,50000)] [TestCase(50000,-1)] [TestCase(50001,-1)]
     public void NextMilestone(int trophies,int expected)
     {
@@ -174,12 +253,14 @@ public class AscentTests
     [Test] public void EconomyMatchesPlan()
     {
         var c = AscentCatalog.Load();
-        Assert.AreEqual(432,c.road.Length);
+        Assert.AreEqual(103,c.road.Length);
         Assert.IsTrue(c.road.Select(x=>x.at).SequenceEqual(c.road.Select(x=>x.at).Distinct().OrderBy(x=>x)));
         Assert.AreEqual(3850,c.road.Where(x=>x.name=="Shards").Sum(x=>x.amount));
-        Assert.AreEqual(353,c.road.Count(x=>x.name=="Capsule"));
+        Assert.AreEqual(50,c.road.Count(x=>x.capsule));
+        Assert.AreEqual(5,c.road.Count(x=>x.HighTier));
+        Assert.IsTrue(c.road.All(x=>x.capsule==(x.at%1000==0)));
         Assert.AreEqual(35300,c.shop.Sum(x=>x.amount));
-        Assert.AreEqual(493,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
+        Assert.AreEqual(164,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
         Assert.AreEqual(AscentCatalog.Chapters.Length,AscentCatalog.Thresholds.Length);
         for (int i=0;i<AscentCatalog.Thresholds.Length;i++) Assert.AreEqual(i,AscentCatalog.Chapter(AscentCatalog.Thresholds[i]));
         foreach(var hero in c.skins)

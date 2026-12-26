@@ -754,7 +754,7 @@ MonoBehaviour:
   maxSlopeAngle: 75
   acceleration: 90
   airborneAcceleration: 90
-  maxSpeed: 22.5
+  maxSpeed: 24.75
   deceleration: 50
   jumpForce: 22.95
   fallGravityMultiplier: 1

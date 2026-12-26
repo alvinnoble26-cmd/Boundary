@@ -15,7 +15,6 @@ public sealed class CosmicFieldVisual : MonoBehaviour
     private AudioClip wellRelease;
     private bool wellCharging, wellFired, wellArrived;
     private int wellSerial = -1;
-    private float wellVolume;
     private LineRenderer[] stormBands;
     private static readonly Vector2[] circle = MakeCircle();
 
@@ -79,7 +78,6 @@ public sealed class CosmicFieldVisual : MonoBehaviour
             visual.stormBands = new LineRenderer[4];
             for (int i=0;i<visual.stormBands.Length;i++)
                 visual.stormBands[i]=visual.MakeLine("Infall filament",circle.Length,.17f);
-            visual.wellVolume = Mathf.Clamp01(SettingsMenu.GetSavedVolume() / 100f);
             visual.line.enabled = false;
         }
         if (field.ability == AbilityId.Magnetar || field.ability == AbilityId.AccretionJet) visual.line.positionCount=13;
@@ -135,7 +133,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 core.gameObject.SetActive(false);
                 if (burstAge < .35f)
                 {
-                    AbilityFeedback.GravityWellDetonation(wellCharge, wellRelease, well.first.point, wellVolume);
+                    AbilityFeedback.GravityWellDetonation(wellCharge, wellRelease, well.first.point, 1f);
                     ImpactJuice.Burst(well.first.point, Orchid, 15f, .5f, 23f);
                     ImpactJuice.Sparks(well.first.point, well.velocity, Ice, Orchid, 48, 12f, 38f, .17f, .55f);
                 }
@@ -231,7 +229,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         }
         if (!wellCharge || !well.paired || now < well.launchTime) return;
         wellCharge.pitch = Mathf.Lerp(.58f, 1.54f, charge);
-        wellCharge.volume = Mathf.Lerp(.18f, .52f, charge) * wellVolume;
+        wellCharge.volume = Mathf.Lerp(.18f, .52f, charge);
         if (wellCharging) return;
         wellCharging = true;
         wellCharge.Play();

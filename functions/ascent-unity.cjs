@@ -53,14 +53,14 @@ async function main() {
   for(const item of choices) await record("choose",item);
   for(const item of [...road.filter(x=>!["Shards","Capsule"].includes(x.name)),...shop,...choices,...mastery])
     await record("equip",item);
-  await record("equip");
+  await record("unequip",{id:mastery.at(-1).id,amount:0});
   const snapshot=await record();
   const receipts=await db.collection("ascentPlayers").doc(uid).collection("ledger").get();
   const ledger=receipts.docs.map(row=>({...row.data(),eventId:row.id}));
   const summary=audit({snapshot,ledger});
   assert.equal(summary.rounds,5000);
   assert.equal(snapshot.trophies,50000);
-  assert.equal(snapshot.boxes,853);
+  assert.equal(snapshot.boxes,550);
   assert.equal(snapshot.choices,0);
   assert.ok(snapshot.owned.includes("solmolt") && snapshot.owned.includes("turtle"));
   assert.equal(snapshot.owned.filter(id=>!skins.some(x=>x.id===id)).length,89);

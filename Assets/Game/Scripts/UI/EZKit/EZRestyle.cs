@@ -324,11 +324,61 @@ public static class EZRestyle
                     s.handleRect.sizeDelta = new Vector2(44f, 44f);
             }
             s.transition = Selectable.Transition.None;
+            // The Options panel can be inactive on the first style pass, before
+            // SettingsMenu.Awake resolves its serialized slider reference.
+            if (s.transform.parent && s.transform.parent.TryGetComponent<SettingsMenu>(out var settings) &&
+                (settings.MusicSlider == s || (!settings.MusicSlider && s.name == "Slider")))
+                StyleMusicSlider(s, bgT as RectTransform);
         }
         catch (System.Exception e)
         {
             Debug.LogWarning("[EZ] Slider styling skipped: " + e.Message);
         }
+    }
+
+    static void StyleMusicSlider(Slider slider, RectTransform track)
+    {
+        // Give the whole row to the Slider, including the quiet space above and
+        // below the track. The fill and the thumb use the same travel limits.
+        var touch = slider.GetComponent<Image>();
+        if (!touch) touch = slider.gameObject.AddComponent<Image>();
+        touch.color = Color.clear;
+        touch.raycastTarget = true;
+        const float inset = 68f;
+        void Rail(RectTransform rect, float halfHeight)
+        {
+            if (!rect || rect == slider.transform) return;
+            rect.anchorMin = new Vector2(0, .5f);
+            rect.anchorMax = new Vector2(1, .5f);
+            rect.offsetMin = new Vector2(inset, -halfHeight);
+            rect.offsetMax = new Vector2(-inset, halfHeight);
+        }
+        Rail(track, 6f);
+        if (slider.fillRect)
+        {
+            Rail(slider.fillRect.parent as RectTransform, 6f);
+            slider.fillRect.sizeDelta = Vector2.zero;
+            slider.fillRect.anchoredPosition = Vector2.zero;
+        }
+        if (slider.handleRect)
+        {
+            Rail(slider.handleRect.parent as RectTransform, 20f);
+            slider.handleRect.sizeDelta = new Vector2(40f, 0f);
+            slider.handleRect.anchoredPosition = Vector2.zero;
+        }
+        void Endpoint(string value, bool right)
+        {
+            string id = "EZ Music " + value;
+            if (slider.transform.Find(id)) return;
+            var label = EZ.Txt(slider.transform, id, value, 22, EZTheme.Ink, TextAlignmentOptions.Center, false);
+            SetupAbilityName(label);
+            var rect = label.rectTransform;
+            rect.anchorMin = rect.anchorMax = new Vector2(right ? 1 : 0, .5f);
+            rect.sizeDelta = new Vector2(46, 40);
+            rect.anchoredPosition = new Vector2(right ? -21 : 21, 0);
+        }
+        Endpoint("0", false);
+        Endpoint("100", true);
     }
 
     // ------------------------------------------------------------------ images / cards

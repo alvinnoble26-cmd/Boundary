@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.Audio;
 using UnityEngine.UI;
+using TMPro;
 
 public class SettingsMenu : MonoBehaviour
 {
@@ -37,11 +38,14 @@ public class SettingsMenu : MonoBehaviour
     [SerializeField] private Slider volumeSlider;
     [SerializeField] private Button screenShakeButton;
     [SerializeField] private Text screenShakeCheck;
+    private TMP_Text musicPercent;
+    private bool volumeChanged;
+    internal Slider MusicSlider => volumeSlider;
 
     void Awake()
     {
         if (volumeSlider == null)
-            volumeSlider = GetComponentInChildren<Slider>(true);
+            volumeSlider = transform.Find("Slider")?.GetComponent<Slider>();
 
         float savedVolume = GetSavedVolume();
         if (volumeSlider != null)
@@ -50,6 +54,14 @@ public class SettingsMenu : MonoBehaviour
             volumeSlider.maxValue = 100f;
             volumeSlider.wholeNumbers = true;
             volumeSlider.SetValueWithoutNotify(savedVolume);
+            var heading = transform.Find("VolumeLabel");
+            if (heading)
+            {
+                musicPercent = EZ.Txt(heading, "EZ Music percent", "", 30, EZTheme.Accent,
+                    TextAlignmentOptions.Right, false);
+                EZRestyle.SetupAbilityName(musicPercent);
+                EZ.Stretch(musicPercent.rectTransform);
+            }
         }
 
         ApplyVolume(savedVolume);
@@ -91,28 +103,39 @@ public class SettingsMenu : MonoBehaviour
 
     public void SetVolume(float volumePercent)
     {
-        volumePercent = Mathf.Clamp(volumePercent, 0f, 100f);
+        volumePercent = Mathf.Clamp(Mathf.Round(volumePercent), 0f, 100f);
+        if (volumeSlider && volumeSlider.value != volumePercent)
+            volumeSlider.SetValueWithoutNotify(volumePercent);
         ApplyVolume(volumePercent);
         PlayerPrefs.SetFloat(VolumePreferenceKey, volumePercent);
-        PlayerPrefs.Save();
+        volumeChanged = true;
     }
 
     private void ApplyVolume(float volumePercent)
     {
-        if (audioMixer == null)
-        {
-            Debug.LogError("[SettingsMenu] audioMixer is NULL!");
-            return;
-        }
+        // The serialized mixer is shared by gameplay effects. Only the persistent
+        // soundtrack should respond to this control.
+        EntropyMusic.SetVolumePercent(volumePercent);
+        if (musicPercent) musicPercent.SetText("{0:0}%", volumePercent);
+    }
 
-        // The UI is an intuitive 0-100 percentage. Convert it to the mixer's
-        // logarithmic decibel range, reserving 0 for complete silence.
-        audioMixer.SetFloat("volume", VolumePercentToDecibels(volumePercent));
+    private void OnDisable() => SaveMusicSetting();
+    private void OnApplicationPause(bool paused)
+    {
+        if (paused) SaveMusicSetting();
+    }
+
+    private void SaveMusicSetting()
+    {
+        // Avoid a synchronous disk write for each step during a drag.
+        if (!volumeChanged) return;
+        PlayerPrefs.Save();
+        volumeChanged = false;
     }
 
     public static float GetSavedVolume()
     {
-        return Mathf.Clamp(PlayerPrefs.GetFloat(VolumePreferenceKey, 100f), 0f, 100f);
+        return Mathf.Clamp(Mathf.Round(PlayerPrefs.GetFloat(VolumePreferenceKey, 100f)), 0f, 100f);
     }
 
     public static float VolumePercentToDecibels(float volumePercent)

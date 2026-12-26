@@ -85,6 +85,45 @@ public sealed class ColiseumCpuRouteTests
     }
 
     [Test]
+    public void EveryStationRampHasOneStraightInclineWithThreeClearLanes()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic;
+        var type = typeof(ColiseumLandmarks);
+        Check((Vector3[])type.GetField("ReturnWalk",flags).GetValue(null));
+        foreach (string name in new[] { "AdditionalApproaches", "StationGalleries" })
+            foreach (var path in (Vector3[][])type.GetField(name,flags).GetValue(null)) Check(path);
+        foreach (var path in (Vector3[][])type.GetMethod("SkybridgeConnectors",flags).Invoke(null,null)) Check(path);
+
+        void Check(Vector3[] path)
+        {
+            int slopes = 0;
+            for (int i = 1; i < path.Length; i++)
+            {
+                Vector3 a = path[i-1], b = path[i];
+                if (Mathf.Abs(a.y-b.y)<.01f) continue;
+                slopes++;
+                var side = Vector3.Cross(Vector3.up,b-a).normalized;
+                var normal = Vector3.Cross(b-a,side).normalized;
+                Assert.Less(Vector3.Angle(normal,Vector3.up),35f);
+                int steps = Mathf.CeilToInt(Vector3.Distance(a,b));
+                for (int n=1;n<steps;n++)
+                for (int lane=-1;lane<=1;lane++)
+                {
+                    var point = Vector3.Lerp(a,b,n/(float)steps)+side*(lane*2f);
+                    var foot = TestOffset+point;
+                    Assert.IsTrue(Physics.Raycast(foot+Vector3.up*.45f,Vector3.down,out var hit,.9f,
+                        1<<3,QueryTriggerInteraction.Ignore), $"Gap on station ramp at {point}");
+                    Assert.Less(Vector3.Angle(normal,hit.normal),1f,$"Unexpected grade at {point} on {hit.collider.name}");
+                    Assert.IsFalse(Physics.CheckCapsule(foot+Vector3.up*.94f,foot+Vector3.up*2.4f,.44f,
+                        1<<3,QueryTriggerInteraction.Ignore), $"Blocked station lane at {point}");
+                }
+            }
+            Assert.AreEqual(1,slopes);
+        }
+    }
+
+    [Test]
     public void ExpressCabinClearsTheSkylineOnReturn()
     {
         Vector3 axis = ColiseumHoverBus.ExpressTerminal(true) - ColiseumHoverBus.ExpressTerminal(false);
@@ -131,8 +170,8 @@ public sealed class ColiseumCpuRouteTests
     [Test]
     public void WestStationApproachRoutesUphillTowardTheBall()
     {
-        var lower = new Vector3(-89f, 5.12f, -106.5f);
-        var upper = new Vector3(-76f, 8f, -106f);
+        var lower = new Vector3(-98f, 5.12f, -105f);
+        var upper = new Vector3(-15f, 34f, -105f);
         Vector3 foot = Vector3.Lerp(lower, upper, .5f);
         var goal = new Vector3(ColiseumLandmarks.Station.x, ColiseumLandmarks.StationFloor, ColiseumLandmarks.Station.z);
         Vector3 next = ColiseumCpuRoute.NextDeckPoint(foot, goal);
@@ -183,6 +222,7 @@ public sealed class ColiseumCpuRouteTests
         Assert.Greater(next.x, 95f, "Round the east apron instead of colliding with its side hull");
     }
 
+    [TestCase(.19f)]
     [TestCase(.31f)]
     [TestCase(.65f)]
     public void BridgeConnectorsReachTheOpeningStarWithoutDescending(float bridgeFraction)
@@ -190,7 +230,7 @@ public sealed class ColiseumCpuRouteTests
         Vector3 feet = Vector3.Lerp(ColiseumSkybridge.DeckEnd(true), ColiseumSkybridge.DeckEnd(false), bridgeFraction);
         Vector3 goal = ColiseumLandmarks.Station;
         goal.y = ColiseumLandmarks.StationFloor;
-        for (int step = 0; step < 180 && Vector3.Distance(feet, goal) > 1f; step++)
+        for (int step = 0; step < 240 && Vector3.Distance(feet, goal) > 1f; step++)
         {
             feet = Vector3.MoveTowards(feet, ColiseumCpuRoute.NextDeckPoint(feet, goal), .65f);
             Assert.Greater(feet.y, ColiseumLandmarks.StationFloor - 1f);

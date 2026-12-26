@@ -236,7 +236,7 @@ public sealed class AscentGalleryTests
             Tap(view,"SOLAR EMOTE");
             Assert.IsFalse(view.GetComponentsInChildren<Transform>().Any(x=>x.name=="EZ Try emote"));
             PlayerPrefs.SetInt("ascent.motion",1);
-            Tap(view,"MOVES");
+            Tap(view,"TRAILS + POSES");
             Tap(view,"NOVA POSE");
             yield return Capture("Moves");
             Assert.AreEqual(0,writes,"Browsing, emote previews and Road navigation must not spend or equip");

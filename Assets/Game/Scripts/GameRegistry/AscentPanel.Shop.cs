@@ -8,7 +8,7 @@ using Design = AscentShopArt.Design;
 
 public sealed partial class AscentPanel
 {
-    static readonly string[] Shelves={"SKINS","SUITS","TINTS","EMOTES","MOVES","ICONS","BANNERS"};
+    static readonly string[] Shelves={"SKINS","SUITS","TINTS","EMOTES","TRAILS + POSES","ICONS","BANNERS"};
     static readonly Color[] OriginalColors={
         new Color32(58,187,255,255),new Color32(102,232,118,255),new Color32(255,120,51,255),
         new Color32(180,120,255,255),new Color32(52,224,213,255),new Color32(255,81,154,255),
@@ -47,7 +47,7 @@ public sealed partial class AscentPanel
             3 => "VICTORY POSE    /    WAVE RIDE",
             _ => "MOVEMENT TRAIL"
         },
-        5 => "ICON   /   SHOWN BESIDE THE ASCENT", _ => "BANNER   /   SHOWN BESIDE THE ASCENT"
+        5 => "ICON   /   SHOWN BESIDE THE ASCENT", _ => "BANNER   /   DUEL NAMEPLATE"
     };
 
     RectTransform DetailPanel()
@@ -63,15 +63,18 @@ public sealed partial class AscentPanel
         Clear(shelf);
         shelf=Box(page,"EZ Gallery",-308,-15,910,660);
         shelfIndex=Shelf(list[selected]);
+        float left=-452;
         for(int i=0;i<Shelves.Length;i++)
         {
             int group=i;
-            var button=ButtonAt(shelf,Shelves[i],(i-3)*130,300,124,54,i==shelfIndex,()=>{
+            float width=i==4 ? 172 : 116;
+            var button=ButtonAt(shelf,Shelves[i],left+width*.5f,300,width,54,i==shelfIndex,()=>{
                 int n=Array.FindIndex(list,x=>Shelf(x)==group);
                 if(n>=0) Select(n);
             });
             button.fontSizeMax=20;
             button.fontSizeMin=14;
+            left+=width+6;
         }
         content=Box(shelf,"EZ Cards",0,-35,910,585);
         var swipe=content.gameObject.AddComponent<SkinCarouselSwipe>();
@@ -124,7 +127,7 @@ public sealed partial class AscentPanel
         int index=OriginalIndex(item);
         Color tone=CardColor(item);
         bool owned=index>=0 ? OwnsOriginal(item) : user.Owns(item.id);
-        bool equipped=owned && (index>=0 ? WearingOriginal(item) : user.equipped==item.id);
+        bool equipped=owned && (index>=0 ? WearingOriginal(item) : user.Equipped(item.id));
         var root=row.root;
         Art(root,EZSprites.Rounded,new Color32(2,6,26,255),0,-6,width,280);
         row.face=Art(root,EZSprites.Rounded,tone,0,0,width,280);

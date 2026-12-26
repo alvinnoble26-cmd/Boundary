@@ -624,6 +624,12 @@ private async void LoadAndSyncSelectedSkin()
         ? FirebaseManager.I.SelectedSkin
         : "beard";
     string locallyAppliedSkin = NormalizeSkinId(selectedSkin);
+    if (isOwner && isServer && GameManager.I && GameManager.I.IsPracticeMode &&
+        AscentClient.State==null && AscentClient.Uid!=null)
+    {
+        practiceWalletOwner=AscentClient.Uid;
+        AscentClient.Changed+=ApplyPendingPracticeLook;
+    }
 
     // Practice can begin while the cloud refresh is still in flight. Apply
     // the locally persisted choice immediately, then reconcile it once the
@@ -646,8 +652,18 @@ private async void LoadAndSyncSelectedSkin()
                          selectedSkin + "': " + e.Message);
     }
 
-    if (NormalizeSkinId(selectedSkin) != locallyAppliedSkin)
+    if (this && isSpawned && isOwner && NormalizeSkinId(selectedSkin) != locallyAppliedSkin)
         RequestSelectedSkin(selectedSkin);
+}
+
+// A Menu read may finish after the local host has spawned its fighter.
+private string practiceWalletOwner;
+private void ApplyPendingPracticeLook()
+{
+    AscentClient.Changed-=ApplyPendingPracticeLook;
+    if (this && isSpawned && isOwner && isServer && GameManager.I && GameManager.I.IsPracticeMode &&
+        practiceWalletOwner==AscentClient.Uid && AscentClient.State!=null)
+        RequestSelectedSkin(bowSkinId);
 }
 
 [ServerRpc]
@@ -661,19 +677,31 @@ private void RequestSelectedSkin(string skinId)
     SyncSelectedSkin(original + (string.IsNullOrEmpty(look) ? "" : "#" + look));
 }
 
+internal AscentAppearance Appearance { get; private set; }
+
 [ObserversRpc(bufferLast: true, runLocally: true)]
 private void SyncSelectedSkin(string skinId)
 {
     int separator = skinId.IndexOf('#');
     string look = separator < 0 ? null : skinId.Substring(separator+1);
     if (separator >= 0) skinId = skinId.Substring(0,separator);
-    var item = string.IsNullOrEmpty(look) ? null : AscentCatalog.Load().Find(look);
-    bool tint = item != null && (item.Skin || item.name.EndsWith("tint",System.StringComparison.OrdinalIgnoreCase));
-    ApplySkinVisual(tint ? "beard" : skinId);
-    if (item != null && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+    var ids = string.IsNullOrEmpty(look) ? System.Array.Empty<string>() : look.Split('|');
+    var catalog = ids.Length==0 ? null : AscentCatalog.Load();
+    bool tint = false;
+    foreach (string id in ids)
     {
-        var style = GetComponent<AscentAppearance>() ?? gameObject.AddComponent<AscentAppearance>();
-        style.Apply(item,tint);
+        var item = catalog.Find(id);
+        if (item != null && (item.Skin || item.name.EndsWith("tint",System.StringComparison.OrdinalIgnoreCase)))
+            tint = true;
+    }
+    ApplySkinVisual(tint ? "beard" : skinId);
+    if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+    foreach (string id in ids)
+    {
+        var item = catalog.Find(id);
+        if (item == null) continue;
+        if (!Appearance) Appearance = GetComponent<AscentAppearance>() ?? gameObject.AddComponent<AscentAppearance>();
+        Appearance.Apply(item,tint && AscentStyle.Slot(id)==0);
         if (item.Skin) RefreshLocalFirstPersonVisuals("beard");
     }
 }
@@ -4083,6 +4111,7 @@ private void ConfirmSpiderState(PlayerID target, int slotIndex, int shotsUsed,
 
 private void OnDisable()
 {
+    AscentClient.Changed-=ApplyPendingPracticeLook;
     UnbindColiseumControls();
     serverHasAuthoritativeLoadout = false;
     ClearActiveCasts();

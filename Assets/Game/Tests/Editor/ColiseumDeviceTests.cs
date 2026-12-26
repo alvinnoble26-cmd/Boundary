@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 public sealed class ColiseumDeviceTests
 {
     [Test]
-    public void InfillAddsFortyFiveDistinctBuildingsWithInwardTiltAndMatchingHulls()
+    public void InfillAddsFiftyDistinctBuildingsWithInwardTiltAndMatchingHulls()
     {
         var root = new GameObject("Building test");
         try
@@ -20,7 +20,7 @@ public sealed class ColiseumDeviceTests
             var heights = new System.Collections.Generic.HashSet<int>();
             var sites = ((float angle, float radius, float y, float tilt)[])typeof(ColiseumUndercity)
                 .GetField("Infill", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
-            Assert.AreEqual(45, sites.Length);
+            Assert.AreEqual(50, sites.Length);
             int tilted = 0;
             foreach (var shell in root.GetComponentsInChildren<BoxCollider>())
             {
@@ -36,7 +36,7 @@ public sealed class ColiseumDeviceTests
                 Assert.Less(Vector3.Dot(Vector3.ProjectOnPlane(basePoint, Vector3.up), t.up), 0);
                 heights.Add(Mathf.RoundToInt(basePoint.y));
             }
-            Assert.AreEqual(45, footprints.Count);
+            Assert.AreEqual(50, footprints.Count);
             Assert.AreEqual(14, tilted);
             Assert.AreEqual(14, heights.Count);
         }

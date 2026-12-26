@@ -7,7 +7,7 @@ using static UnityEngine.Mathf;
 internal sealed class AscentMark : MaskableGraphic
 {
     static readonly Color Ink=new(.04f,.073f,.16f), Snow=new(.96f,.99f,1), Pink=new(1,.37f,.53f);
-    enum Design { Icon, Banner, Frame, Pennant, Insignia, Emote, Pulse, Badge, Trail, Mastery }
+    enum Design { Icon, Banner, Frame, Pennant, Insignia, Emote, Pulse, Badge, Trail, Mastery, Speed }
     Design design;
     int variant;
     Color paint, shade;
@@ -24,7 +24,7 @@ internal sealed class AscentMark : MaskableGraphic
         var mark=go.AddComponent<AscentMark>();
         mark.rectTransform.sizeDelta=new Vector2(240,210);
         mark.raycastTarget=false;
-        mark.motion=PlayerPrefs.GetInt("ascent.motion",1)!=0;
+        mark.motion=EZTheme.MotionEnabled && PlayerPrefs.GetInt("ascent.motion",1)!=0;
         mark.paint=AscentStyle.Tint(item.id);
         mark.shade=Color.Lerp(Ink,mark.paint,.27f);
         string category=item.id.Split('-')[0];
@@ -50,7 +50,7 @@ internal sealed class AscentMark : MaskableGraphic
         canvas.renderMode=RenderMode.WorldSpace;
         go.transform.SetParent(anchor,false);
         go.transform.position=anchor.position+Vector3.up*(knockout?.48f:3.17f);
-        go.transform.localScale=Vector3.one*(knockout?.017f:.0055f);
+        go.transform.localScale=Vector3.one*(knockout?.017f:.0095f);
         var mark=Draw(go.transform,item);
         mark.duration=knockout?.84f:2.1f;
         mark.world=true;
@@ -58,13 +58,21 @@ internal sealed class AscentMark : MaskableGraphic
         return mark;
     }
 
+    internal void Restart() => age=0;
+    internal void ShowBriefly() => duration=2.1f;
+    internal void SpeedLines()
+    {
+        design=Design.Speed;
+        SetVerticesDirty();
+    }
+
     void LateUpdate()
     {
-        age+=Time.unscaledDeltaTime;
-        if(world)
+        age+=duration>0 ? Time.deltaTime : Time.unscaledDeltaTime;
+        if(duration>0)
         {
             if(age>=duration) { Destroy(transform.parent.gameObject); return; }
-            if(viewer) transform.parent.rotation=viewer.transform.rotation;
+            if(world && viewer) transform.parent.rotation=viewer.transform.rotation;
             float envelope=Clamp01(Min(age*9,(duration-age)*6));
             canvasRenderer.SetAlpha(envelope);
             if(motion && design==Design.Emote)
@@ -78,7 +86,18 @@ internal sealed class AscentMark : MaskableGraphic
         mesh=vh;
         vh.Clear();
         float t=motion?age:.34f;
-        if(design==Design.Emote) Face(t);
+        if(design==Design.Speed)
+        {
+            // Taper toward the centre of the screen, well outside the aiming area.
+            for(int i=0;i<(variant==1 ? 4 : 3);i++)
+            {
+                float y=64-i*46;
+                Vector2 tip=new(variant==3 ? 63 : 87-i*18,y*.53f);
+                Tri(new(-120,y+8),new(-120,y-8),tip,paint);
+                Tri(new(-120,y+3),new(-120,y-3),tip*.85f,Snow);
+            }
+        }
+        else if(design==Design.Emote) Face(t);
         else if(design==Design.Pulse) Pulse(world?t/.84f:Repeat(t,.15f+1f)/1.15f);
         else if(design==Design.Trail) Trail(t);
         else if(design==Design.Mastery) Mastery();
@@ -179,10 +198,12 @@ internal sealed class AscentMark : MaskableGraphic
         }
         if(variant==0)
         {
-            var hand=new Vector2(69+10*bounce,5+4*Cos(t*5));
-            Disc(hand.x,hand.y,14,16,paint);
-            for(int i=-2;i<=1;i++) Line(hand+new Vector2(i*6,4),hand+new Vector2(i*8+7*bounce,27-Abs(i)*3),6,paint);
-            Arc(hand,39,.24f,1,3,Snow);
+            var hand=new Vector2(70+10*bounce,4+7*Cos(t*5));
+            Disc(hand.x,hand.y,22,24,Ink);
+            Disc(hand.x,hand.y,18,20,paint);
+            for(int i=-2;i<=1;i++) Line(hand+new Vector2(i*7,4),hand+new Vector2(i*9+11*bounce,34-Abs(i)*3),7,paint);
+            Arc(hand,44,.33f,1.19f,4,Snow);
+            Arc(hand,54,.56f,.93f,3,paint);
         }
         else if(variant==2)
         {

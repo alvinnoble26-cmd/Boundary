@@ -509,38 +509,54 @@ public static class ColiseumLandmarks
         }
     }
 
-    // Terrace landings stand slightly proud of the deck so the two tops resolve cleanly at distance.
-    private static readonly Vector3[] ReturnWalk =
+    private const float RampHalfWidth = 2.95f;
+    internal const float WestJunctionFraction = .19f;
+    private static readonly Vector3 EastDoor = new(66, StationFloor, -105);
+    private static readonly Vector3 NorthDoor = new(32, StationFloor, -71);
+    private static readonly Vector3 SouthDoor = new(32, StationFloor, -139);
+    private static readonly Vector3 SouthLanding = new(32, StationFloor, -149);
+
+    // Two ramps share a level landing. Their inside corners meet at the fork,
+    // then each full-width incline follows one heading and one grade to the ring.
+    private static Vector3[] Approach(Vector3 door, Vector3 fork, Vector3 target, int side)
     {
-        new(66f,StationFloor,-105f), new(97f,28.5f,-105f), new(133f,26f,-84f),
-        new(155f,17.5f,-56f), new(171f,14f,-43f), new(176.2f,12.12f,-37.1f), new(188f,12.12f,-20f)
-    };
+        Vector3 offset = Vector3.Cross(Vector3.up, target - fork).normalized * (side * RampHalfWidth);
+        return new[] { door, fork + offset, target + offset };
+    }
+
+    private static readonly Vector3 EastFork = new(74, StationFloor, -105);
+    private static readonly Vector3 NorthFork = new(37, StationFloor, -52);
+    private static readonly Vector3 SouthFork = new(30, StationFloor, -157);
+    private static readonly Vector3[] ReturnWalk =
+        Approach(EastDoor, EastFork, new(172, 12.12f, -85), -1);
     public static int ReturnWalkCount => ReturnWalk.Length;
     public static Vector3 ReturnWalkPoint(int i) => ReturnWalk[i];
 
-    // Three pedestrian approaches complement the east veranda and the west transit stop.
     internal static readonly Vector3[][] AdditionalApproaches =
     {
-        new Vector3[]{new(32,StationFloor,-71), new(32,32,-62), new(38,32,-58.7f), new(52,21,-51), new(70,10,-42), new(93,-2.88f,-34)},
-        new Vector3[]{new(32,StationFloor,-139), new(32,34,-149), new(54,33,-159), new(64,23,-172), new(69,12.12f,-184)},
-        new Vector3[]{new(-2,StationFloor,-105), new(-15,StationFloor,-105), new(-32,26,-101), new(-54,17,-96), new(-76,8,-106), new(-89,5.12f,-106.5f), new(-99,5.12f,-108)}
+        Approach(NorthDoor, NorthFork, new(92, -2.88f, -31), 1),
+        Approach(SouthLanding, SouthFork, new(0, 12.12f, -194), -1),
+        new Vector3[]{new(-2, StationFloor, -105), new(-15, StationFloor, -105), new(-98, 5.12f, -105)}
     };
 
     internal static readonly Vector3[][] StationGalleries =
     {
-        // The new galleries branch at the portal aprons and land on separate promenades.
-        new Vector3[]{AdditionalApproaches[0][1], new(32,32,-54), new(35,26,-42), new(51,18,-26), new(71,9,-15), new(94,-2.88f,-10), new(101,-2.88f,-10)},
-        new Vector3[]{AdditionalApproaches[1][1], new(33,35,-162), new(38,28,-175), new(51,12.12f,-190), new(54,12.12f,-197)},
-        new Vector3[]{ReturnWalk[0], new(86,29,-118), new(105,24,-133), new(122,18,-144), new(145,12.12f,-149)}
+        Approach(NorthDoor, NorthFork, new(101, -2.88f, -10), -1),
+        Approach(SouthLanding, SouthFork, new(-22, 12.12f, -190), 1),
+        Approach(EastDoor, EastFork, new(141, 12.12f, -126), 1)
     };
+
+    private static readonly Vector3[] SouthThreshold = { SouthDoor, SouthLanding };
 
     internal static void BuildApproaches(ColiseumGeometry g)
     {
+        Walkway(g, SouthThreshold);
         foreach(var path in AdditionalApproaches) Walkway(g,path);
         foreach (var path in StationGalleries) Walkway(g, path);
         var connectors = SkybridgeConnectors();
         foreach (var path in connectors) Walkway(g, path, joinsSkybridge: true);
         // Trusses also classify baked station triangles on a dedicated server.
+        WalkwayCladding(g, SouthThreshold);
         WalkwayCladding(g, ReturnWalk);
         foreach (var path in AdditionalApproaches) WalkwayCladding(g, path);
         foreach (var path in StationGalleries) WalkwayCladding(g, path);
@@ -553,29 +569,24 @@ public static class ColiseumLandmarks
         Vector3 outerDeck = ColiseumSkybridge.DeckEnd(false);
         Vector3 towardStation = Vector3.Cross(outerDeck - innerDeck, Vector3.up).normalized;
         if (Vector3.Dot(towardStation, Station - innerDeck) < 0f) towardStation = -towardStation;
-        Vector3 westJunction = Vector3.Lerp(innerDeck, outerDeck, .31f) +
+        Vector3 westJunction = Vector3.Lerp(innerDeck, outerDeck, WestJunctionFraction) +
             towardStation * ColiseumSkybridge.DeckHalfWidth;
         Vector3 southJunction = Vector3.Lerp(innerDeck, outerDeck, .65f) +
             towardStation * ColiseumSkybridge.DeckHalfWidth;
-        // Leave the bridge square before turning. A diagonal first span lets its
-        // inside edge cut through the neighbouring Solid Amber deck cell.
-        var westConnector = new[]
+        // Meet the bridge along its actual sloping edge, with no switchbacks.
+        return new[]
         {
-            westJunction,
-            westJunction + towardStation * 8f + Vector3.down * 1.25f,
-            new Vector3(-42f, 36f, -95f),
-            new Vector3(-14f, StationFloor - .45f, -96f),
-            new Vector3(-9f, StationFloor, -102.05f)
+            Connector(westJunction, new Vector3(-8.5f, StationFloor, -102.05f), 13f),
+            Connector(southJunction, new Vector3(29.05f, StationFloor, -144f), 5f)
         };
-        var southConnector = new[]
+
+        static Vector3[] Connector(Vector3 start, Vector3 end, float landingLength)
         {
-            southJunction,
-            southJunction + towardStation * 8f + Vector3.down * .7f,
-            new Vector3(-4f, 35f, -161f),
-            new Vector3(23f, StationFloor - .45f, -146f),
-            new Vector3(29.05f, StationFloor, -144f)
-        };
-        return new[] { westConnector, southConnector };
+            Vector3 axis = Vector3.ProjectOnPlane(end - start, Vector3.up).normalized;
+            // Only the aprons adapt to the adjoining deck edges. Both edges of
+            // the long run are parallel and stay at the same height throughout.
+            return new[] { start, start + axis * 5f, end - axis * landingLength, end };
+        }
     }
 
     private static Vector3 WalkwayEdge(Vector3[] line, int index, bool joinsSkybridge)
@@ -590,50 +601,42 @@ public static class ColiseumLandmarks
         if (joinsSkybridge && index == line.Length - 1)
         {
             // Join the side of the existing walkway at its edge, with both top faces flush.
-            return line[index].x < 0f ? -Vector3.right*2.95f : -Vector3.forward*2.95f;
+            return line[index].x < 0f ? -Vector3.right * 5.8f : -Vector3.forward * RampHalfWidth;
         }
 
-        Vector3 before = line[Mathf.Max(0, index - 1)];
-        Vector3 after = line[Mathf.Min(line.Length - 1, index + 1)];
-        return Vector3.Cross(Vector3.up, after - before).normalized * 2.95f;
+        int next = Mathf.Min(index + 1, line.Length - 1);
+        Vector3 direction = line[next] - line[next - 1];
+        return Vector3.Cross(Vector3.up, direction).normalized * RampHalfWidth;
     }
 
-    // Each fork divides one full incoming lip between the two outgoing ramps.
-    // Sharing the middle vertex also keeps the cladding and collision edges coincident.
-    private static void WalkwayLip(Vector3[] line, int index, bool outgoing, bool joinsSkybridge,
+    private static void WalkwayLip(Vector3[] line, int index, bool joinsSkybridge,
         out Vector3 left, out Vector3 right)
     {
         Vector3 center = line[index];
         Vector3 edge = WalkwayEdge(line, index, joinsSkybridge);
+        if (index == 0 && !joinsSkybridge && line != AdditionalApproaches[2] && line != SouthThreshold)
+        {
+            // The two halves of a doorway fan out on the level plaza. Their
+            // shared seam ends precisely where the two straight slopes start.
+            Vector3 axis = center == EastDoor ? Vector3.right :
+                center == NorthDoor ? Vector3.forward : Vector3.back;
+            edge = Vector3.Cross(Vector3.up, axis) * (center == SouthLanding ? RampHalfWidth : 2 * RampHalfWidth);
+            bool positive = Vector3.Dot(line[1] - (center == EastDoor ? EastFork :
+                center == NorthDoor ? NorthFork : SouthFork), edge) > 0;
+            left = positive ? center : center - edge;
+            right = positive ? center + edge : center;
+            return;
+        }
         left = center - edge;
         right = center + edge;
-        for (int fork = 0; fork < StationGalleries.Length; fork++)
-        {
-            var main = fork == 2 ? ReturnWalk : AdditionalApproaches[fork];
-            int split = fork == 2 ? 0 : 1;
-            bool gallery = line == StationGalleries[fork] && index == 0;
-            if (!gallery && (line != main || index != split)) continue;
-            Vector3 approach = split == 0 ? Vector3.right : main[split] - main[split - 1];
-            edge = Vector3.Cross(Vector3.up, approach).normalized * 2.95f;
-            left = center - edge;
-            right = center + edge;
-            if (outgoing)
-            {
-                if (gallery == (fork != 0)) left = center;
-                else right = center;
-            }
-            break;
-        }
     }
 
     private static void Walkway(ColiseumGeometry g,Vector3[] line, bool joinsSkybridge = false)
     {
-        // Continuous mitered veranda from the opposite portal to the outer promenade.
-
         for(int i=0;i<line.Length-1;i++)
         {
-            WalkwayLip(line, i, true, joinsSkybridge, out var a, out var b);
-            WalkwayLip(line, i+1, false, joinsSkybridge, out var d, out var c);
+            WalkwayLip(line, i, joinsSkybridge, out var a, out var b);
+            WalkwayLip(line, i+1, joinsSkybridge, out var d, out var c);
             FaceQuad(g,a,b,c,d,Vector3.up,ColiseumFinish.Obsidian,true);
             // The side armor and soffit are visible from below. Match their full depth for contacts.
             Vector3 drop = Vector3.down * 2.25f;
@@ -644,11 +647,13 @@ public static class ColiseumLandmarks
                 else g.Quad(p,q,r,s,ColiseumFinish.Edge,true,false);
             }
             Hull(a+drop,b+drop,c+drop,d+drop,Vector3.down);
-            Hull(a,d,d+drop,a+drop,a-b);
-            Hull(b,c,c+drop,b+drop,b-a);
+            if (a != line[i]) Hull(a,d,d+drop,a+drop,a-b);
+            if (b != line[i]) Hull(b,c,c+drop,b+drop,b-a);
             foreach(int side in new[]{-1,1})
             {
                 Vector3 from = side < 0 ? a : b, to = side < 0 ? d : c;
+                // No rail or vertical wall through the middle of the landing.
+                if (i == 0 && !joinsSkybridge && (from - line[0]).sqrMagnitude < .001f) continue;
                 // Leave room for the lip at the shared deck edge.
                 if (joinsSkybridge && i == 0)
                     from += (to - from).normalized * .4f;
@@ -656,12 +661,13 @@ public static class ColiseumLandmarks
                 float endDrop = westLanding ? .95f : .34f;
                 // Leave an opening where a skybridge connector meets this outside edge.
                 if (i == 0 && ((line == AdditionalApproaches[2] && side == 1) ||
-                               (line == AdditionalApproaches[1] && side == 1)))
+                               (line == SouthThreshold && side == 1)))
                 {
-                    float center = line == AdditionalApproaches[2] ? 7f : 5f;
+                    float center = line == AdditionalApproaches[2] ? 6.5f : 5f;
+                    float half = line == AdditionalApproaches[2] ? 5.8f : RampHalfWidth;
                     float span = Vector3.ProjectOnPlane(to-from, Vector3.up).magnitude;
-                    Trim(from, Vector3.Lerp(from,to,(center-2.95f)/span));
-                    Trim(Vector3.Lerp(from,to,(center+2.95f)/span),to);
+                    Trim(from, Vector3.Lerp(from,to,(center-half)/span));
+                    Trim(Vector3.Lerp(from,to,(center+half)/span),to);
                 }
                 else Trim(from,to);
 
@@ -680,7 +686,7 @@ public static class ColiseumLandmarks
     {
         // The walkable top retains its existing support geometry.
         Vector3 drop = Vector3.down * 2.25f;
-        WalkwayLip(line, 0, true, joinsSkybridge, out var a, out var b);
+        WalkwayLip(line, 0, joinsSkybridge, out var a, out var b);
         var vertices = new List<Vector3>();
         var triangles = new List<int>();
         var traces = new List<int>();
@@ -688,10 +694,10 @@ public static class ColiseumLandmarks
         if (!joinsSkybridge) Face(a, b, b + drop, a + drop);
         for (int i = 1; i < line.Length; i++)
         {
-            WalkwayLip(line, i-1, true, joinsSkybridge, out a, out b);
-            WalkwayLip(line, i, false, joinsSkybridge, out var d, out var c);
-            Face(a, a + drop, d + drop, d);
-            Face(b, c, c + drop, b + drop);
+            WalkwayLip(line, i-1, joinsSkybridge, out a, out b);
+            WalkwayLip(line, i, joinsSkybridge, out var d, out var c);
+            if (a != line[i-1]) Face(a, a + drop, d + drop, d);
+            if (b != line[i-1]) Face(b, c, c + drop, b + drop);
             Face(a + drop, b + drop, c + drop, d + drop);
             // Recessed trusses give each approach a consistent structural span.
             if (!joinsSkybridge && Vector3.Distance(line[i - 1], line[i]) > 12f)
@@ -707,23 +713,27 @@ public static class ColiseumLandmarks
                     g.Beam(low, to + trussShoulder, .38f, ColiseumFinish.Edge);
                 }
             }
-            if (g.RendersCity && Mathf.Abs(line[i].y - line[i - 1].y) > 1f)
+            if (g.RendersCity && (line == SouthThreshold || Mathf.Abs(line[i].y - line[i - 1].y) > 1f))
             {
                 Trace(a, d);
                 Trace(c, b);
-
-                // Two short chevrons mark the uphill direction, clear of the landing seams.
+            }
+            if (g.RendersCity && Mathf.Abs(line[i].y - line[i - 1].y) > 1f)
+            {
+                // Keep the chevrons the same physical size on short and long inclines.
+                float unit = 1f / Vector3.Distance(line[i - 1], line[i]);
                 float direction = line[i].y > line[i - 1].y ? 1f : -1f;
                 Vector3 Point(float across, float along) =>
                     Vector3.Lerp(Vector3.Lerp(a, b, across), Vector3.Lerp(d, c, across), along)
                     + Vector3.up * .065f;
-                foreach (float center in new[] { .43f, .57f })
+                foreach (float center in new[] { .5f - 1.5f * unit, .5f + 1.5f * unit })
                 {
-                    float tip = center + direction * .075f;
+                    float tip = center + direction * 1.5f * unit;
+                    float thickness = .24f * unit;
                     var paint = new Mesh { name = "Ramp direction marking" };
                     paint.vertices = new[] {
-                        Point(.29f,center), Point(.29f,center+.012f), Point(.5f,tip+.012f), Point(.5f,tip),
-                        Point(.5f,tip), Point(.5f,tip+.012f), Point(.71f,center+.012f), Point(.71f,center)
+                        Point(.29f,center), Point(.29f,center+thickness), Point(.5f,tip+thickness), Point(.5f,tip),
+                        Point(.5f,tip), Point(.5f,tip+thickness), Point(.71f,center+thickness), Point(.71f,center)
                     };
                     paint.uv = new[]{Vector2.zero,Vector2.up,Vector2.one,Vector2.right,
                         Vector2.zero,Vector2.up,Vector2.one,Vector2.right};

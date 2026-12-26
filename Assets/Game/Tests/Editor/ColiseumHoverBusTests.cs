@@ -56,7 +56,7 @@ public sealed class ColiseumHoverBusTests
                 count++;
             }
 
-            Assert.That(count, Is.EqualTo(9 * 2));
+            Assert.That(count, Is.EqualTo(10 * 2)); // Nine ramps and the level south threshold.
         }
         finally { Object.DestroyImmediate(root); }
     }

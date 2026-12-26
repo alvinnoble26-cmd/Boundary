@@ -14,7 +14,6 @@ public sealed class AudioSettingsInitializer : MonoBehaviour
         {
             var groups = audioMixer.FindMatchingGroups("Master");
             if (groups.Length > 0) Master = groups[0];
-            audioMixer.SetFloat("volume", SettingsMenu.VolumePercentToDecibels(SettingsMenu.GetSavedVolume()));
         }
     }
 }

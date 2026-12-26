@@ -152,7 +152,7 @@ public sealed class VoidFlagshipController : MonoBehaviour
             nextAudio = (nextAudio+1) % emitters.Length;
             source.transform.position = point;
             source.clip = shatter ? bank.structureShatter : bank.debrisImpact;
-            source.volume = .55f * Mathf.Clamp01(SettingsMenu.GetSavedVolume()/100f);
+            source.volume = .55f;
             if (source.clip) source.Play();
         }
         if (!shatter || Application.isBatchMode) return;

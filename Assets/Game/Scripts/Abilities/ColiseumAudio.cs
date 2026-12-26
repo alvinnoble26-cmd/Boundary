@@ -58,7 +58,7 @@ public sealed class ColiseumAudio : ScriptableObject
     {
         if (!source) return;
         source.transform.position = core;
-        source.volume = .9f * Mathf.Clamp01(SettingsMenu.GetSavedVolume() / 100f);
+        source.volume = .9f;
         source.Play();
     }
 
@@ -79,7 +79,7 @@ public sealed class ColiseumAudio : ScriptableObject
         source.rolloffMode = AudioRolloffMode.Linear;
         source.minDistance = 5f;
         source.maxDistance = 85f;
-        source.volume = gain * Mathf.Clamp01(SettingsMenu.GetSavedVolume() / 100f);
+        source.volume = gain;
         source.clip = clip;
         source.Play();
 #if UNITY_EDITOR
