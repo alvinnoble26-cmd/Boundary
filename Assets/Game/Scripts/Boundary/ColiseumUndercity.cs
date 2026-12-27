@@ -265,6 +265,45 @@ public static class ColiseumUndercity
         }
     }
 
+    // Append after the architectural hull so existing baked triangle addresses stay stable.
+    // Each pad gets a low catch, an inner roof and two rising paths flanking its launch lane.
+    internal static void BuildVoidRecovery(ColiseumGeometry g)
+    {
+        for (int pad = 0; pad < ColiseumMobility.Count(ColiseumDeviceKind.JumpPad); pad++)
+        {
+            Vector3 entry = ColiseumMobility.Entry(ColiseumDeviceKind.JumpPad, pad);
+            float angle = Mathf.Atan2(entry.x, entry.z) * Mathf.Rad2Deg;
+            Landing(angle, 14f, -19f, 9f);
+            Roof(angle, 23f, -16.5f, 9.5f, 39f + pad * 3f, pad * 3);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Roof(angle + side * 16f, 32f, -14.5f, 8.5f, 34f + pad * 2f + side * 4f,
+                    pad * 3 + (side < 0 ? 1 : 2));
+                Landing(angle + side * 14f, 42f, -12.5f, 10f);
+                // The ring already has a cantilever on the negative side.
+                if (side > 0) Landing(angle + 11.25f, 48f, -11.75f, 8f, 3.5f);
+            }
+        }
+
+        void Roof(float heading, float radius, float y, float width, float height, int variant)
+        {
+            Quaternion frame = Quaternion.Euler(0, heading, 0);
+            g.BeginTower(frame);
+            Stack(g, ColiseumGeometry.Polar(heading, radius, y), frame, width, 8f, height, variant);
+            g.EndTower();
+        }
+
+        void Landing(float heading, float radius, float y, float width, float depth = 8f)
+        {
+            Quaternion frame = Quaternion.Euler(0, heading, 0);
+            Vector3 top = ColiseumGeometry.Polar(heading, radius, y);
+            g.FinishedPanel(top - Vector3.up * .65f, new Vector3(width, 1.3f, depth), frame, ColiseumFinish.Slate);
+            // Mark the outward edge toward the next step without adding a raised lip.
+            g.Box(top + frame * new Vector3(0, -.24f, depth * .5f + .01f), new Vector3(width * .84f, .18f, .05f),
+                frame, ColiseumFinish.Cyan);
+        }
+    }
+
     private static void Apartment(ColiseumGeometry g, Vector3 roof, float width, float height,
         int variant, bool cool)
     {

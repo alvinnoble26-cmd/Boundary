@@ -227,7 +227,10 @@ public partial class Cam : NetworkBehaviour
         {
             EndVoidShot();
             wallRunCameraRoll = 0f;
-            if (GameplayCamera) GameplayCamera.fieldOfView = ControlLayoutSettings.LoadCameraFieldOfView();
+            // A quick pullback on elimination settles into the normal arrival view.
+            float impact = respawnState.DeathImpactWeight;
+            if (GameplayCamera) GameplayCamera.fieldOfView = ControlLayoutSettings.LoadCameraFieldOfView() +
+                13f * impact * impact;
             var ship=BoundaryMatchController.Instance.Stars.ship;
             var landing=respawnState.RespawnSite;
             var away=Vector3.ProjectOnPlane(landing-ship,Vector3.up).normalized;

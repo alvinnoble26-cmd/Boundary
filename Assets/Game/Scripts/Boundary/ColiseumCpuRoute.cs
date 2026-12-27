@@ -287,16 +287,16 @@ public static class ColiseumCpuRoute
     // Dwell means the rider is already interceptable at the current stop.
     public static Vector3 InterceptBerth(int car, double seconds)
     {
-        if (car == ColiseumHoverBus.ExpressCar)
+        if (car >= ColiseumHoverBus.ExpressCar)
         {
             double leg = ColiseumHoverBus.ExpressTravelSeconds + ColiseumHoverBus.ExpressDwellSeconds;
-            double cycle = (System.Math.Max(0, seconds) + ColiseumHoverBus.ExpressStartPhase) % ColiseumHoverBus.ExpressCycleSeconds;
+            double cycle = ColiseumHoverBus.ExpressPhase(car, seconds);
             return ColiseumHoverBus.ExpressDock(cycle >= ColiseumHoverBus.ExpressDwellSeconds &&
                 cycle < leg + ColiseumHoverBus.ExpressDwellSeconds);
         }
         double segment = ColiseumHoverBus.TravelSeconds + ColiseumHoverBus.DwellSeconds;
-        double local = System.Math.Max(0, seconds) % ColiseumHoverBus.LapSeconds;
-        int stop = (int)(local / segment) + car * (ColiseumHoverBus.StopCount / 2);
+        double local = ColiseumHoverBus.OrbitalPhase(car, seconds);
+        int stop = (int)(local / segment);
         if (local % segment >= ColiseumHoverBus.DwellSeconds) stop++;
         return ColiseumHoverBus.DockPoint(stop % ColiseumHoverBus.StopCount);
     }

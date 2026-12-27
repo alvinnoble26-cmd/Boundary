@@ -266,9 +266,9 @@ public static partial class ColiseumPlayScenarios
             for (int i = 0; i < poses.Length; i++)
             {
                 Transform car = bus.Car(i);
-                bool express = i == ColiseumHoverBus.ExpressCar;
+                bool express = i >= ColiseumHoverBus.ExpressCar;
                 float angle = express ? 0 : ColiseumHoverBus.AngleAt(i, 0);
-                car.SetPositionAndRotation(express ? ColiseumHoverBus.ExpressPoint(0) :
+                car.SetPositionAndRotation(express ? ColiseumHoverBus.ExpressPoint(i, 0) :
                     P(angle, ColiseumHoverBus.Radius, ColiseumHoverBus.DeckY),
                     express ? car.rotation : Quaternion.Euler(0, angle, 0));
             }

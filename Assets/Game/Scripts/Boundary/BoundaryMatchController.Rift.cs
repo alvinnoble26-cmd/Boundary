@@ -68,7 +68,59 @@ public struct RiftRound : IPackedAuto
         // Eight inner promenade sites, eight middle crossings and four outer overlooks.
         if (index < 8) return ColiseumGeometry.Polar(index*45f,101f,-3f);
         if (index < 16) return ColiseumGeometry.Polar((index-8)*45f+22.5f,144f,5f);
-        return ColiseumGeometry.Polar((index-16)*90f+45f,187f,12f);
+        // Leave the full landing clear of the station ramp on the southeast crossing.
+        return ColiseumGeometry.Polar((index-16)*90f+45f+(index == 17 ? 2.5f : 0f),187f,12f);
+    }
+}
+
+internal static class RiftLandings
+{
+    internal const float LessonOffset = 6f;
+    // The terrace arrows and light strips sit up to 8 cm above the floor.
+    internal static Vector3 Top(int index) => RiftRound.DeckPoint(index) + Vector3.up * .10f;
+
+    internal static void Build(ColiseumGeometry geometry, bool lesson)
+    {
+        // One static Ground collider per site. Keep it outside panel registration
+        // so even a direct strike can only fracture the terrace around it.
+        var mesh = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
+        var extent = mesh.bounds.extents;
+        Material alloy = null;
+        if (geometry.Visuals)
+        {
+            alloy = new Material(geometry.Material(ColiseumFinish.Metal)) { name = "Rift jade alloy" };
+            alloy.SetColor("_BaseColor", new Color(.13f, .73f, .59f));
+            alloy.SetFloat("_PanelDetail", 1f);
+            alloy.SetFloat("_ArmorSheen", .65f);
+            alloy.SetFloat("_Ink", 0f);
+            geometry.Root.GetComponent<ColiseumMeshLifetime>().Own(alloy);
+        }
+        for (int i = 0; i < RiftRound.SiteCount; i++) Add(Top(i), 3.6f);
+        if (lesson) Add(Top(0) + Vector3.right * LessonOffset, 2.3f);
+
+        void Add(Vector3 top, float radius)
+        {
+            var pad = new GameObject("Rift landing") { layer = 3 };
+            pad.transform.SetParent(geometry.Root, false);
+            pad.transform.localPosition = top - Vector3.up * .45f;
+            pad.transform.localScale = new Vector3(radius / extent.x, .45f / extent.y, radius / extent.z);
+            pad.AddComponent<MeshCollider>().sharedMesh = mesh;
+            if (!geometry.Visuals) return;
+            pad.AddComponent<MeshFilter>().sharedMesh = mesh;
+            pad.AddComponent<MeshRenderer>().sharedMaterial = alloy;
+
+            // Inlay the gold ring motif into the static city batch, without adding
+            // seams to the walkable surface or extra targets for the grapple.
+            Vector3 At(float angle, float r) => top + ColiseumGeometry.Polar(angle, r * radius, .012f);
+            for (int i = 0; i < 24; i++)
+            {
+                float a = 15f * i, b = a + 15f;
+                geometry.Quad(At(a,.84f), At(a,.95f), At(b,.95f), At(b,.84f), ColiseumFinish.Obsidian);
+                geometry.Quad(At(a,.79f), At(a,.84f), At(b,.84f), At(b,.79f), ColiseumFinish.Gold);
+                if (i % 3 == 0)
+                    geometry.Quad(At(a+5,.63f), At(a+5,.76f), At(b-5,.76f), At(b-5,.63f), ColiseumFinish.Gold);
+            }
+        }
     }
 }
 
@@ -105,21 +157,10 @@ public sealed partial class BoundaryMatchController
     {
         ringRandom = new System.Random(BoundaryMath.StableHash(System.Environment.TickCount,(int)CurrentTick));
         nextSite = siteOrder.Length;
-        var physics = gameObject.scene.GetPhysicsScene();
         for (int i=0; i<ringSites.Length; i++)
         {
             siteOrder[i] = i;
-            var center = RiftRound.DeckPoint(i);
-            ringSites[i] = center + Vector3.up * 1.35f;
-            for (int j=0; j<9; j++)
-            {
-                var probe = Quaternion.AngleAxis((j%2 == 0 ? 1 : -1)*((j+1)/2)*2.5f,Vector3.up)*center;
-                if (!physics.Raycast(probe + Vector3.up*2,Vector3.down,out var hit,3,1<<3,QueryTriggerInteraction.Ignore) ||
-                    hit.normal.y < .8f || physics.OverlapSphere(hit.point+Vector3.up*1.35f,1.1f,objectiveOverlap,
-                        1<<3,QueryTriggerInteraction.Ignore) != 0) continue;
-                ringSites[i] = hit.point + Vector3.up*1.35f;
-                break;
-            }
+            ringSites[i] = RiftLandings.Top(i) + Vector3.up * 1.35f;
         }
     }
 
@@ -202,7 +243,7 @@ public sealed partial class BoundaryMatchController
             {
                 TutorialStep = StarLesson.RingLead;
                 lessonResetAt = now + 2.5;
-                rings.site += Vector3.right * 6f;
+                rings.site += Vector3.right * RiftLandings.LessonOffset;
                 rings.opensAt = now + RiftRound.PreviewSeconds;
             }
             else

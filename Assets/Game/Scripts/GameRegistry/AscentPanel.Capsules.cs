@@ -11,10 +11,7 @@ using UnityEngine.UI;
 public sealed partial class AscentPanel
 {
     const string RevealName="EZ Capsule reveal";
-    static readonly string[] TierNames={"ION","PRISM","NOVA","ECLIPSE","SUPERNOVA"};
-    static readonly string[] TierOdds={"10  •  55%","20  •  27%","50  •  12%","125  •  5%","500  •  1%"};
-    // The unearned road shows different multicolour seals. Only the server roll determines the tier.
-    static Color CapsuleColor(int n) => Color.HSVToRGB(Mathf.Repeat(.53f+n*.113f,1),.49f,1);
+    static string TierName(int tier) => AscentCatalog.Load().capsuleLevels[tier].name;
     static readonly Color[] TierColors={
         new Color32(64,196,255,255),new Color32(45,248,180,255),new Color32(176,109,255,255),
         new Color32(255,84,151,255),new Color32(255,193,51,255)
@@ -34,29 +31,98 @@ public sealed partial class AscentPanel
         return prize;
     }
 
-    static RectTransform CapsuleArt(Transform parent,Color color,int variant,float x,float y,float scale)
+    // Use the same upright pip layout in the scrolling list and on the large seal.
+    static Image[] CapsuleDots(Transform parent,float diameter)
+    {
+        var dots=new Image[TierColors.Length];
+        for(int i=0;i<dots.Length;i++)
+        {
+            dots[i]=Art(parent,EZSprites.Disc,Snow,0,0,diameter,diameter);
+            dots[i].name="EZ Tier dot";
+        }
+        return dots;
+    }
+
+    static void SetDots(Image[] dots,int count,float offset,bool horizontal=false)
+    {
+        for(int i=0;i<dots.Length;i++)
+        {
+            var dot=dots[i];
+            dot.gameObject.SetActive(i<count);
+            if(i>=count) continue;
+            var position=horizontal ? new Vector2(i-(count-1)*.5f,0) :
+                count==1 || i==4 ? Vector2.zero :
+                count==2 ? new Vector2(i==0?-1:1,0) :
+                count==3 ? (i==0 ? Vector2.up : new Vector2(i==1?-1:1,-.8f)) :
+                new Vector2(i%2==0?-1:1,i<2?1:-1);
+            dot.rectTransform.anchoredPosition=position*offset;
+        }
+    }
+
+    static string RoadOdds(Item node)
+    {
+        var levels=AscentCatalog.Load().capsuleLevels;
+        var odds=node.Level.odds;
+        string line="";
+        for(int i=0;i<levels.Length;i++)
+        {
+            if(odds[i]==0) continue;
+            if(line.Length>0) line+="     /     ";
+            line+=$"{levels[i].shards}  ({odds[i]}%)";
+        }
+        return line;
+    }
+
+    static RectTransform CapsuleArt(Transform parent,Color color,int variant,float x,float y,float scale,bool ranked=false)
     {
         var root=Box(parent,"EZ Capsule",x,y,270,270);
         root.localScale=Vector3.one*scale;
         Art(root,EZSprites.SoftGlow,color,0,0,448,448);
-        Art(root,EZSprites.Disc,Ink,0,0,255,255);
-        Art(root,EZSprites.RingThick,color,0,0,252,252);
-        Art(root,EZSprites.RingThin,Color.Lerp(color,Snow,.5f),0,0,222,222);
-        int count=4+variant;
+        Art(root,EZSprites.Disc,Color.Lerp(color,Ink,.48f),0,0,261,261);
+        Art(root,EZSprites.Disc,Ink,0,0,249,249);
+        Art(root,EZSprites.Disc,Color.Lerp(color,Snow,.35f),0,0,211,211);
+        Art(root,EZSprites.Disc,Color.Lerp(Ink,color,.24f),0,0,201,201);
+        Art(root,EZSprites.Disc,Color.Lerp(Ink,color,.08f),0,0,178,178);
+        var rotor=Box(root,"EZ Rotor",0,0,1,1);
+        int count=ranked ? 4+2*variant : 4+variant;
         for(int i=0;i<count;i++)
         {
             float angle=Mathf.PI*2*i/count;
-            var wing=Box(root,"EZ Latch",122*Mathf.Cos(angle),122*Mathf.Sin(angle),44,56);
+            var wing=Box(rotor,"EZ Latch",117*Mathf.Cos(angle),117*Mathf.Sin(angle),44,56);
             wing.localRotation=Quaternion.Euler(0,0,angle*Mathf.Rad2Deg);
             Art(wing,EZSprites.Rounded,Color.Lerp(color,Ink,.45f),0,0,46,54);
             Art(wing,EZSprites.Rounded,color,6,0,32,44);
             Art(wing,EZSprites.Rounded,Snow,10,0,5,22);
+            if(ranked && variant>=3 && i%2==0)
+            {
+                var tip=Art(wing,null,color,29,0,19,19);
+                tip.rectTransform.localRotation=Quaternion.Euler(0,0,45);
+                if(variant==4) Art(wing,EZSprites.Flare,Snow,33,0,47,47);
+            }
         }
         var core=Art(root,EZSprites.Rounded,color,0,0,132,132);
         core.rectTransform.localRotation=Quaternion.Euler(0,0,45);
         Art(core.transform,EZSprites.Rounded,Ink,0,0,116,116);
-        Art(core.transform,EZSprites.RingThin,color,0,0,94,94);
-        Art(core.transform,EZSprites.Flare,Snow,0,0,87,87);
+        if(ranked)
+        {
+            SetDots(CapsuleDots(root,variant==0?38:variant<3?27:22),variant+1,24);
+            if(GalleryMotion) core.StartCoroutine(Turn());
+        }
+        else
+        {
+            Art(core.transform,EZSprites.RingThin,color,0,0,94,94);
+            Art(core.transform,EZSprites.Flare,Snow,0,0,87,87);
+        }
+        IEnumerator Turn()
+        {
+            while(rotor)
+            {
+                float t=Time.unscaledTime;
+                rotor.localRotation=Quaternion.Euler(0,0,t*(9+variant*4));
+                root.anchoredPosition=new Vector2(x,y+5*scale*Mathf.Sin(t*2));
+                yield return null;
+            }
+        }
         return root;
     }
 
@@ -84,13 +150,19 @@ public sealed partial class AscentPanel
         int chapter=AscentCatalog.Chapter(at>0?at:AscentClient.State.trophies);
         bool daily=drop.ShopDaily;
         bool summit=at==50000;
-        bool special=at==1000 || at==5000 || at==10000 || at==20000 || at==30000 || at==40000 || summit;
+        bool ranked=at>0 && node.capsule;
+        // Older saved openings still pay their original result, even below today's floor.
+        int startTier=ranked ? Mathf.Min(tier,node.dots-1) : 0;
+        bool special=ranked && node.dots>=4;
         var modal=Curtain(parent,RevealName);
         var stage=Box(modal.transform,"EZ Capsule stage",0,0,1280,804);
         FitScreen(stage,parent);
         bool motion=GalleryMotion;
         bool flashes=motion && SettingsMenu.ScreenFlashesEnabled;
-        var title=Text(stage,daily?"DAILY CAPSULE":"SEALED CAPSULE",54,Snow,0,337,850,70);
+        var title=Text(stage,daily?"DAILY CAPSULE":ranked?TierName(startTier).ToUpperInvariant()+" CAPSULE":"SEALED CAPSULE",
+            54,ranked?Color.Lerp(TierColors[startTier],Snow,.24f):Snow,0,337,850,70);
+        var rankDots=ranked ? CapsuleDots(Box(stage,"EZ Opening rank",0,288,172,20),14) : null;
+        if(ranked) SetDots(rankDots,startTier+1,26,true);
         Text(stage,at>0?$"{AscentCatalog.Chapters[chapter].ToUpperInvariant()}    /    {at:N0} TROPHIES":
             daily?"FREE    /    10–40 SHARDS":node!=null?"GOAL REWARD":"THE ASCENT",21,IceBlue,0,391,890,34);
         var core=Box(stage,"EZ Core",0,44,520,520);
@@ -136,7 +208,7 @@ public sealed partial class AscentPanel
             trails[i]=Art(stage,EZSprites.Flare,i%2==0?IceBlue:Snow,0,0,46,46).rectTransform;
             trails[i].localScale=Vector3.zero;
         }
-        int done=0,trail=0,level=0;
+        int done=0,trail=0,level=startTier;
         float pulse=0,lastReject=-2,clock=0;
         bool opening=false;
         Vector2 aim=Vector2.zero;
@@ -204,7 +276,7 @@ public sealed partial class AscentPanel
             pulse=1;
             done++;
             int lastTier=level;
-            level=done<2 ? 0 : Mathf.Min(tier,done-1);
+            level=Mathf.Min(tier,Mathf.Max(startTier,done-1));
             if(done==drop.Swipes) level=tier;
             for(int i=0;i<done;i++) progress[i].color=TierColors[level];
             Cue(core,done==1?"Lock":done==2?"Motor":"Split",.59f,1+done*.075f);
@@ -223,7 +295,8 @@ public sealed partial class AscentPanel
             }
             else if(done>=2)
             {
-                title.text=TierNames[level]+" CAPSULE";
+                if(ranked) SetDots(rankDots,level+1,26,true);
+                title.text=TierName(level).ToUpperInvariant()+" CAPSULE";
                 title.color=Color.Lerp(TierColors[level],Snow,.24f);
             }
             if(done<drop.Swipes) { Prompt(); return; }
@@ -316,7 +389,7 @@ public sealed partial class AscentPanel
             Cue(modal,"Collapse",daily?.63f:.51f,daily?.93f:1.24f-tier*.1f);
             yield return new WaitForSecondsRealtime(.12f);
             if(daily) Cue(modal,"Crest",.64f,1.22f);
-            else Cue(modal,summit?"Singularity":TierNames[tier][0]+TierNames[tier].Substring(1).ToLowerInvariant(),.82f);
+            else Cue(modal,summit?"Singularity":TierName(tier),.82f);
             var pieces=new List<Item>();
             void Add(string id)
             {

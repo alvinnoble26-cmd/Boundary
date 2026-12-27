@@ -43,7 +43,9 @@ public sealed class ColiseumCosmicAbility : IAbility
 
 public struct CosmicAttachment : IPackedAuto
 {
-    // -1 spawned network object, 0 world, 1..3 coach, 4 caster, 5 opponent, 6+ fracture geometry.
+    // Preserve 1/2 for the original orbitals and 3 for the first express. Added cars
+    // use negative IDs below -1 (network object). 4/5 are players and 6+ is city geometry.
+    private static readonly int[] CoachSupports = { 1, 2, -2, 3, -3, -4 };
     public int support, generation;
     public NetworkID objectId;
     public Vector3 point;
@@ -58,7 +60,7 @@ public struct CosmicAttachment : IPackedAuto
         if (parent != null && bus != null)
             for (int i = 0; i < ColiseumHoverBus.CarCount; i++)
                 if (parent.IsChildOf(bus.Car(i))) return new CosmicAttachment
-                    { support = i + 1, point = bus.PhysicsLocalPoint(i, point) };
+                    { support = CoachSupports[i], point = bus.PhysicsLocalPoint(i, point) };
         var world = hit != null ? CityFractureWorld.InScene(hit.gameObject.scene) : null;
         if (world != null && world.TrySupport(hit,out int index,out int generation))
         {
@@ -85,9 +87,11 @@ public struct CosmicAttachment : IPackedAuto
             position=targetObject.transform.TransformPoint(point);
             return true;
         }
-        if (support > 0 && support <= ColiseumHoverBus.CarCount && ColiseumHoverBus.Active != null)
+        if (support < -1 || support is >= 1 and <= 3)
         {
-            position = ColiseumHoverBus.Active.PhysicsWorldPoint(support - 1, point);
+            int car = System.Array.IndexOf(CoachSupports, support);
+            if (car < 0 || !ColiseumHoverBus.Active) return false;
+            position = ColiseumHoverBus.Active.PhysicsWorldPoint(car, point);
             return true;
         }
         if (support >= 6)

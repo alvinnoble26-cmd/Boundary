@@ -54,18 +54,19 @@ public static partial class ColiseumPlayScenarios
         rider.rb.linearVelocity = Vector3.zero;
         Assert.IsTrue(dash.StartDash(Vector3.up));
         float still = rider.rb.linearVelocity.y;
-        Assert.AreEqual(60f,still,.001f);
+        Assert.AreEqual(54f,still,.001f);
         var duration = typeof(DashAbility).GetProperty("BurstDuration",BindingFlags.Instance|BindingFlags.NonPublic);
         var endTime = typeof(DashAbility).GetField("endTime",PrivateInstance);
         Assert.AreEqual(.15f,(float)endTime.GetValue(dash) - Time.time,.0001f);
         Assert.AreEqual(.525f,(float)duration.GetValue(dash),.0001f);
-        Assert.AreEqual(31.5f,dash.TravelDistance,.001f);
-        Assert.AreEqual(2.5f,dash.CooldownDuration);
+        Assert.AreEqual(28.35f,dash.TravelDistance,.001f);
+        Assert.AreEqual(8.1f,still * ((float)endTime.GetValue(dash) - Time.time),.001f);
+        Assert.AreEqual(3.125f,dash.CooldownDuration);
         Server(dash,"ResetColiseumDash");
         rider.moveInput = Vector2.up;
         rider.rb.linearVelocity = Vector3.zero;
         Assert.IsTrue(dash.StartDash(Vector3.up));
-        Assert.AreEqual(60f,rider.rb.linearVelocity.y,.001f);
+        Assert.AreEqual(54f,rider.rb.linearVelocity.y,.001f);
         Assert.AreEqual(.525f,(float)endTime.GetValue(dash) - Time.time,.0001f);
     }
 
@@ -168,6 +169,54 @@ public static partial class ColiseumPlayScenarios
         }
     }
 
+    public static IEnumerator ColiseumEscapeWarning()
+    {
+        using var viewport = new PhoneViewport(1950,900);
+        yield return StartHost(liveCombat:true,rift:true);
+        var match = BoundaryMatchController.Instance;
+        var player = rider.GetComponent<BoundaryPlayerState>();
+        var hud = Object.FindFirstObjectByType<BoundaryHUD>();
+        var label = (UnityEngine.UI.Text)typeof(BoundaryHUD).GetField("horizonText",PrivateInstance).GetValue(hud);
+        var gradient = (UnityEngine.UI.RawImage)typeof(BoundaryHUD).GetField("damageGradient",PrivateInstance).GetValue(hud);
+        var safe = rider.TransitPhysicsFeet;
+        var outside = new Vector3(match.RingRadius * 1.6f, 12, 0);
+        var constraints = rider.rb.constraints;
+        rider.rb.constraints = RigidbodyConstraints.FreezeAll;
+        Place(rider, outside);
+        Look(Vector3.zero);
+        yield return Until(() => player.IsOutOfBounds && label.isActiveAndEnabled, "Missing perimeter warning", 1);
+        Assert.AreEqual(4f, player.EscapeWindowSeconds);
+        StringAssert.Contains("OUT OF BOUNDS", label.text);
+        StringAssert.Contains("4s", label.text);
+        Assert.IsFalse(label.raycastTarget || gradient.raycastTarget);
+        Assert.Greater(gradient.color.a, .3f);
+        yield return Photograph("perimeter-warning");
+        yield return new WaitForSeconds(.7f);
+        Place(rider, safe);
+        yield return Until(() => !label.isActiveAndEnabled && player.EscapeProgress == 0, "Warning did not clear", 1);
+        Assert.AreEqual(player.MaximumHealth, player.CurrentHealth);
+        Place(rider, outside);
+        yield return Until(() => player.IsOutOfBounds, "No fresh window", 1);
+        double start = match.NetworkTime - player.EscapeProgress * 4;
+        yield return new WaitForSeconds(1.1f);
+        Place(rider, new Vector3(0,BoundarySkyline.HorizonY - 3,0));
+        Look(new Vector3(25,0,80));
+        yield return Until(() => label.text.Contains("IN THE VOID"), "Missing void warning", 1);
+        Assert.Greater(player.EscapeProgress, .25f, "Switching hazards restarted the timer");
+        yield return Photograph("void-warning");
+        yield return Until(() => match.NetworkTime - start >= 3.65, "Clock stopped", 4);
+        Assert.IsFalse(player.Respawning);
+        Assert.Greater(player.CurrentHealth, 0);
+        rider.rb.constraints = constraints;
+        yield return Until(() => player.Respawning, "No death at expiry", 1);
+        Assert.That(match.NetworkTime - start, Is.InRange(3.99, 4.15));
+        Assert.IsTrue(player.VoidRespawn);
+        yield return new WaitForEndOfFrame();
+        Assert.IsFalse(label.isActiveAndEnabled);
+        Assert.Greater(gradient.color.a, .5f);
+        yield return Photograph("death-impact");
+    }
+
     public static IEnumerator TimedRescuePods()
     {
         yield return StartHost(liveCombat:true);
@@ -237,7 +286,7 @@ public static partial class ColiseumPlayScenarios
                 body.rb.position=body.transform.position=Vector3.up*(BoundarySkyline.HorizonY-1);
                 body.rb.linearVelocity=Vector3.down;
             }
-            yield return Until(()=>victim.Respawning,"Missing authoritative "+(fall ? "fall" : "elimination")+" penalty on "+body.name,1);
+            yield return Until(()=>victim.Respawning,"Missing authoritative "+(fall ? "fall" : "elimination")+" penalty on "+body.name, fall ? 5 : 1);
             double deadline=match.NetworkTime+victim.RespawnRemaining;
             Assert.That(victim.RespawnRemaining,Is.EqualTo(fall ? 4f : 6f).Within(.065f));
             Assert.AreEqual(fall,victim.VoidRespawn);
@@ -1074,23 +1123,49 @@ public static partial class ColiseumPlayScenarios
             yield return Until(() => rider.IsGrounded && Mathf.Abs(rider.rb.linearVelocity.y) < .1f, "Missing test deck", 2);
 
             Vector2 center = stick.transform.position;
+            Assert.AreEqual(100f, stick.movementRange);
             float radius = stick.movementRange * stick.GetComponentInParent<Canvas>().rootCanvas.scaleFactor;
             Finger(touch, 1, center, UnityEngine.InputSystem.TouchPhase.Began);
             yield return null;
             yield return null;
-            Finger(touch, 1, center + Vector2.right * radius * .5f, UnityEngine.InputSystem.TouchPhase.Moved);
-            yield return Until(() => rider.moveInput.x > .15f && rider.moveInput.x < .8f, "Half stick failed", 1);
-            var start = rider.rb.position;
-            Finger(touch, 1, center + Vector2.right * radius, UnityEngine.InputSystem.TouchPhase.Moved);
-            yield return Until(() => rider.moveInput.x > .95f && Vector3.Distance(start, rider.rb.position) > .1f,
-                "Full stick did not move the fighter", 1);
+
+            float FlatSpeed() => Vector3.ProjectOnPlane(rider.rb.linearVelocity, Vector3.up).magnitude;
+            IEnumerator HoldStick(float fraction, float minSpeed, float maxSpeed)
+            {
+                Finger(touch, 1, center + Vector2.right * radius * fraction, UnityEngine.InputSystem.TouchPhase.Moved);
+                yield return null;
+                yield return null;
+                for (int i = 0; i < 25; i++) yield return tick;
+                float speed = FlatSpeed();
+                Debug.Log($"[Touch movement] travel={fraction:P0} speed={speed:F2}");
+                Assert.That(speed, Is.InRange(minSpeed, maxSpeed), $"Speed at {fraction:P0} travel");
+                for (int i = 0; i < 25; i++) yield return tick;
+                Assert.AreEqual(speed, FlatSpeed(), .5f, $"Speed drift at {fraction:P0} travel");
+            }
+
+            yield return HoldStick(.15f, 0f, .1f);
+            yield return HoldStick(.33f, 1f, 4f);
+            yield return HoldStick(.5f, 6f, 9f);
+            yield return HoldStick(.75f, 15f, 19f);
+            Place(rider, origin);
+            yield return HoldStick(1f, rider.maxSpeed * .95f, rider.maxSpeed + 1.5f);
+            yield return HoldStick(.33f, 1f, 4f);
             var direction = Vector3.ProjectOnPlane(rider.rb.linearVelocity, Vector3.up).normalized;
+            Vector3 sideways = Vector3.Cross(Vector3.up, direction);
+            rider.ApplyAbilityImpulse(sideways * 10f);
+            yield return tick;
+            yield return tick;
+            Assert.Greater(Vector3.Dot(sideways, rider.rb.linearVelocity), 7f, "Walking clipped knockback");
+            Place(rider, origin);
+            yield return HoldStick(1f, rider.maxSpeed * .95f, rider.maxSpeed + 1.5f);
             Finger(touch, 1, center - Vector2.right * radius, UnityEngine.InputSystem.TouchPhase.Moved);
             yield return Until(() => Vector3.Dot(direction, rider.rb.linearVelocity) < -1f, "Reversal failed", 1);
             Finger(touch, 1, center - Vector2.right * radius, UnityEngine.InputSystem.TouchPhase.Ended);
             yield return Until(() => rider.moveInput == Vector2.zero && rider.rb.linearVelocity.magnitude < .15f,
                 "Stick release did not stop the fighter", 1);
 
+            Place(rider, origin);
+            yield return Until(() => rider.IsGrounded, "Missing jump deck", 2);
             wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
             wall.layer = 3;
             wall.tag = "Wall";
@@ -1103,7 +1178,7 @@ public static partial class ColiseumPlayScenarios
                     Place(rider, origin + new Vector3(10.62f, 4, 0));
                     yield return Until(() => rider.IsWallRunning, "Test wall did not attach", 2);
                 }
-                start = rider.rb.position;
+                var start = rider.rb.position;
                 yield return Tap(touch, jump);
                 float peak = rider.rb.position.y;
                 for (int i = 0; i < 65; i++)

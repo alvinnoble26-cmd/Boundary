@@ -58,6 +58,8 @@ public sealed partial class BoundaryHUD : MonoBehaviour
     private BoundaryTransition previousTransition = BoundaryTransition.None;
     private BoundaryDisaster previousDisaster = BoundaryDisaster.None;
     private BoundaryKnockoutState previousKnockout = BoundaryKnockoutState.Grounded;
+    private int lastEscapeLabel;
+    private float escapeTint;
 
     private void Awake()
     {
@@ -92,6 +94,7 @@ public sealed partial class BoundaryHUD : MonoBehaviour
         UpdateActionHint();
         UpdateLastSighting();
         bool ready = match != null;
+        if (!ready || !localState || !match.Rings.active) HideRiftHeader();
         canvas.enabled = ready;
         if (!ready)
             return;
@@ -384,7 +387,8 @@ public sealed partial class BoundaryHUD : MonoBehaviour
 
         damageTintRemaining = Mathf.Max(0f, damageTintRemaining - Time.unscaledDeltaTime);
         float hitTint = damageTintRemaining > 0f ? 0.15f * (damageTintRemaining / 0.28f) : 0f;
-        damageGradient.SetIntensity(CalculateDamageGradientIntensity(current, hitTint, Time.unscaledTime));
+        float damageTint = CalculateDamageGradientIntensity(current, hitTint, Time.unscaledTime);
+        damageGradient.SetIntensity(Mathf.Max(escapeTint, Mathf.Max(localState.DeathImpactWeight, damageTint)));
 
         UpdateHealthParticles();
     }
@@ -622,14 +626,44 @@ public sealed partial class BoundaryHUD : MonoBehaviour
 
     private void UpdateHorizon()
     {
+        escapeTint = 0f;
         bool inHorizon = localState != null && localState.State == BoundaryKnockoutState.EventHorizon;
         bool outOfBounds = localState != null && localState.State == BoundaryKnockoutState.OutOfBounds;
-        bool showWarning = inHorizon || outOfBounds;
+        bool showWarning = (inHorizon || outOfBounds) && !localState.Respawning && localState.CurrentHealth > 0f;
         horizonOverlay.gameObject.SetActive(showWarning);
         if (!showWarning)
+        {
+            lastEscapeLabel = 0;
             return;
+        }
 
         float progress = localState.EscapeProgress;
+        if (BoundarySkyline.IsColiseum)
+        {
+            // Keep the reticle and touch targets clear. The edge pulse accelerates
+            // smoothly from one to two beats per second as the deadline approaches.
+            float flash = .5f + .5f * Mathf.Cos(2f * Mathf.PI * (4f * progress + 2f * progress * progress));
+            escapeTint = .34f + .23f * progress + .39f * flash;
+            horizonOverlay.color = Color.clear;
+            int seconds = Mathf.Max(1, Mathf.CeilToInt((1f-progress) * localState.EscapeWindowSeconds));
+            int key = inHorizon ? seconds : -seconds;
+            if (lastEscapeLabel != key)
+            {
+                lastEscapeLabel = key;
+                horizonText.supportRichText = true;
+                horizonText.raycastTarget = false;
+                if (!horizonText.TryGetComponent<Outline>(out var outline))
+                    outline = horizonText.gameObject.AddComponent<Outline>();
+                outline.effectColor = new Color(.14f, .005f, .012f, .96f);
+                outline.effectDistance = new Vector2(2f,-2f);
+                string title = inHorizon ? "IN THE VOID" : "OUT OF BOUNDS";
+                string action = inHorizon ? "GRAPPLE BACK" : "RETURN TO THE ARENA";
+                horizonText.text = $"{title}   {seconds}s\n<size=29>{action}</size>";
+            }
+            horizonText.color = Color.Lerp(new Color(1f,.27f,.23f),Color.white,flash);
+            horizonText.rectTransform.localScale = Vector3.one * (.98f + .045f * flash);
+            return;
+        }
         float pulse = 0.18f + Mathf.Sin(Time.unscaledTime * 14f) * 0.07f + progress * 0.34f;
         horizonOverlay.color = new Color(0.42f, 0.01f, 0.40f, Mathf.Clamp01(pulse));
         float secondsRemaining = Mathf.CeilToInt(
@@ -693,7 +727,7 @@ public sealed partial class BoundaryHUD : MonoBehaviour
         BoundaryPlayerState[] states = FindObjectsByType<BoundaryPlayerState>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
         foreach (BoundaryPlayerState state in states)
         {
-            if (state != null && state.isOwner)
+            if (state != null && state.isOwner && !state.IsCpu)
                 return state;
         }
         return null;

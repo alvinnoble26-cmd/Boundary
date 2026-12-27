@@ -31,6 +31,15 @@ public sealed class ColiseumAudioTests
         Assert.That(clip.channels, Is.EqualTo(1));
     }
 
+    [Test]
+    public void EliminationUsesAMonoImpactWithAShortTail()
+    {
+        var clip = Resources.Load<AudioClip>("Boundary/DeathImpact");
+        Assert.IsNotNull(clip);
+        Assert.AreEqual(1, clip.channels);
+        Assert.That(clip.length, Is.InRange(1f, 2f));
+    }
+
     [TestCase("DashRush")]
     [TestCase("SliceCut")]
     [TestCase("SliceWave")]

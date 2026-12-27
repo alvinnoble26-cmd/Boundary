@@ -1,13 +1,18 @@
 "use strict";
 // Offline only. One sanitized {snapshot,ledger} object per line, from a consistent export.
 // Include document IDs as eventId. Omit UID, account token and allocation secrets.
-const {shop,skins,road,mastery}=require("./ascent.json");
+const {shop,skins,road,mastery,capsuleLevels}=require("./ascent.json");
 const priced=[...shop,...skins.filter(x=>x.amount>0)];
 // Earlier builds could sell or award these four characters. Only the offline
 // auditor accepts the former prices. Current checkout always uses ascent.json.
 const formerPrices={sun_ducker:[2500,5000],stripes:[2500,5000],burponaut:[5000,10000],flipshred:[7500,15000]};
 const assert=require("node:assert/strict");
 const day=ms=>Math.floor(ms/86400000);
+// Pre-level receipts used these 44 fixed grants and 50 thousand-trophy draws.
+function priorGrant(at) {
+  if (at<1000) return ({5:50,30:100,125:150,300:200,450:200,700:300})[at];
+  if (at<20000) return ({250:50,750:100})[at%1000];
+}
 function audit({snapshot,ledger}) {
   const ids=new Set(),days=new Set(),items=new Set();
   let earned=0,paid=0,trophies=0,boxes=0,credits=0,choices=0,wins=0,rounds=0,limit=0;
@@ -59,15 +64,18 @@ function audit({snapshot,ledger}) {
       const goal=e.source==="goal";
       const node=(goal?mastery:road).find(x=>x.id===e.eventId);
       assert.ok(node && e.id===e.eventId && (goal?snapshot.mastery[node.key]>=node.amount:trophies>=node.at));
-      assert.equal(goal || !!node.capsule,!!e.drop);
+      const prior = !goal && !e.drop ? priorGrant(node.at) : 0;
+      assert.equal(goal || (!!node.capsule && !prior),!!e.drop);
       if(e.drop?.crest) assert.ok(mastery.some(x=>x.id===e.drop.crest) && e.grants.includes(e.drop.crest));
       if(e.drop) {
         assert.equal(e.drop.id,e.id);
         assert.equal(e.drop.shards,[10,20,50,125,500][e.drop.tier]);
-        if(node.at%10000===0) assert.ok(e.drop.tier>=3);
+        // At multiples of 1,000 a genuine pre-level receipt can be below the new floor.
+        const oldDraw = !goal && node.at%1000===0 && (node.at%10000!==0 || e.drop.tier>=3);
+        assert.ok(oldDraw || capsuleLevels[(node.dots || 1)-1].odds[e.drop.tier]>0);
         boxes++;
       }
-      assert.equal(e.earned,(node.name==="Shards"?node.amount:0)+(e.drop?.shards||0));
+      assert.equal(e.earned,(prior||0)+(e.drop?.shards||0));
       earned+=e.earned;
       income+=e.earned;
       credits+=e.choiceCredits;
@@ -92,7 +100,7 @@ function audit({snapshot,ledger}) {
       assert.equal(e.trophies,road.at(-1).at);
       // This one-off grant was settled under the original 353-capsule schedule.
       assert.equal(e.drops.length,353);
-      assert.equal(e.milestones,road.filter(x=>x.name==="Shards").reduce((sum,x)=>sum+x.amount,0));
+      assert.equal(e.milestones,3850);
       assert.ok(Number.isSafeInteger(e.topUp) && e.topUp>=0);
       assert.equal(e.earned,e.milestones+e.drops.reduce((sum,x)=>sum+x,0)+e.topUp);
       earned+=e.earned;

@@ -207,13 +207,14 @@ public sealed class ColiseumHoverBusTests
 
     [TestCase(0)]
     [TestCase(1)]
-    public void BothCoachesDwellAtAllEightBerthsAndRepeatForLateObservers(int car)
+    [TestCase(2)]
+    public void AllOrbitalCoachesDwellAtAllEightBerthsAndRepeatForLateObservers(int car)
     {
         double leg = ColiseumHoverBus.DwellSeconds + ColiseumHoverBus.TravelSeconds;
         for (int hop = 0; hop < ColiseumHoverBus.StopCount; hop++)
         {
-            double t = hop * leg;
-            int stop = (hop + car * 4) % 8;
+            double t = hop * leg + ColiseumHoverBus.LapSeconds * (1d - car / 3d);
+            int stop = hop;
             Vector3 dock = ColiseumHoverBus.DockPoint(stop);
             float angle = Mathf.Atan2(dock.x, dock.z) * Mathf.Rad2Deg;
             Assert.That(Mathf.Abs(Mathf.DeltaAngle(ColiseumHoverBus.AngleAt(car, t), angle)), Is.LessThan(0.001f));
@@ -221,9 +222,37 @@ public sealed class ColiseumHoverBusTests
             double mid = t + ColiseumHoverBus.DwellSeconds + ColiseumHoverBus.TravelSeconds * 0.5d;
             Assert.That(Mathf.DeltaAngle(angle, ColiseumHoverBus.AngleAt(car, mid)), Is.EqualTo(22.5f).Within(0.001f));
             Assert.AreEqual(ColiseumHoverBus.AngleAt(car, mid), ColiseumHoverBus.AngleAt(car, mid + 10000d * ColiseumHoverBus.LapSeconds));
-            float other = ColiseumHoverBus.AngleAt(1 - car, mid);
-            Assert.That(Mathf.Abs(Mathf.DeltaAngle(other, ColiseumHoverBus.AngleAt(car, mid))), Is.EqualTo(180f).Within(0.001f));
         }
+    }
+
+    [Test]
+    public void ThreeCoachesPerLineClearOneAnotherThroughoutBothCycles()
+    {
+        Assert.AreEqual(3, ColiseumHoverBus.OrbitalCarCount);
+        Assert.AreEqual(3, ColiseumHoverBus.ExpressCarCount);
+        var centers = new Vector3[ColiseumHoverBus.CarCount];
+        float orbit = float.MaxValue, express = float.MaxValue, vertical = float.MaxValue;
+        for (double t = 0; t <= ColiseumHoverBus.LapSeconds; t += .01d)
+        {
+            for (int i = 0; i < centers.Length; i++)
+            {
+                bool upper = i >= ColiseumHoverBus.ExpressCar;
+                centers[i] = upper ? ColiseumHoverBus.ExpressPoint(i, t) :
+                    ColiseumGeometry.Polar(ColiseumHoverBus.AngleAt(i, t), ColiseumHoverBus.Radius, ColiseumHoverBus.DeckY);
+                for (int j = 0; j < i; j++)
+                {
+                    float distance = Vector3.Distance(centers[i], centers[j]);
+                    if (!upper) orbit = Mathf.Min(orbit, distance);
+                    else if (j >= ColiseumHoverBus.ExpressCar) express = Mathf.Min(express, distance);
+                    else vertical = Mathf.Min(vertical, centers[i].y - centers[j].y);
+                }
+            }
+        }
+        // Each hull fits inside a 13-unit sphere. The two routes are also separated vertically.
+        Assert.Greater(orbit, 28f);
+        Assert.Greater(express, 28f);
+        Assert.Greater(vertical, 6f);
+        Debug.Log($"Coach clearance: orbital {orbit:F1}, express {express:F1}, vertical {vertical:F1}");
     }
 
     [Test]
@@ -274,7 +303,7 @@ public sealed class ColiseumHoverBusTests
     }
 
     [Test]
-    public void EveryDockHasSupportAndAllThreeHeadlessCabinsHaveOpenSidesAndSolidRoofs()
+    public void EveryDockHasSupportAndAllSixHeadlessCabinsHaveOpenSidesAndSolidRoofs()
     {
         var root = new GameObject("Eight berth collider check");
         root.transform.position = new Vector3(30, 5000, 40);
@@ -347,6 +376,11 @@ public sealed class ColiseumHoverBusTests
             for (int i = 0; i < ColiseumHoverBus.CarCount; i++)
             {
                 Transform car = ColiseumHoverBus.Active.Car(i);
+                var anchor = CosmicAttachment.Capture(car.position, car.GetComponentInChildren<Collider>(),
+                    ColiseumHoverBus.Active.Car((i + 1) % ColiseumHoverBus.CarCount), null);
+                Assert.AreEqual(new[] { 1, 2, -2, 3, -3, -4 }[i], anchor.support);
+                Assert.IsTrue(anchor.TryResolve(null, null, out var resolved));
+                Assert.Less(Vector3.Distance(car.position, resolved), .001f);
                 Vector3 eye = car.position + Vector3.up * 1.5f;
                 Assert.IsFalse(Physics.Linecast(eye - car.forward * 4.5f, eye + car.forward * 4.5f, 1 << 3), $"Blocked open side on car {i} at {eye:F2}");
                 Assert.IsTrue(Physics.Raycast(eye, Vector3.down, out var deck, 2, 1 << 3), $"No deck on car {i} from eye {eye:F2}, collider={car.GetComponentInChildren<Collider>().bounds}");

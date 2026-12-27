@@ -4,13 +4,14 @@ public class DashAbility : MonoBehaviour, IAbility
 {
     public AbilityId Id => AbilityId.Dash;
     private bool coliseum;
-    private float BurstSpeed => coliseum ? 60f : dashSpeed * 0.9925f * 0.9925f;
+    private float BurstSpeed => coliseum ? 60f * .9f : dashSpeed * 0.9925f * 0.9925f;
     private float BurstDuration => 1.5f * (coliseum ? .35f : duration * .75f * .9925f);
     private float StationaryDuration => coliseum ? .15f : BurstDuration * .25f;
     private float activeSpeed;
     private bool StandingStill => pm && pm.moveInput.sqrMagnitude < .0001f &&
         Vector3.ProjectOnPlane(pm.WorldVelocity, Vector3.up).sqrMagnitude < .25f;
-    public float CooldownDuration => coliseum ? 2.5f : cooldownSeconds;
+    public const float ColiseumCooldownSeconds = 3.125f;
+    public float CooldownDuration => coliseum ? ColiseumCooldownSeconds : cooldownSeconds;
     public bool IsActive => active;
     public float TravelDistance => Mathf.Min(BurstSpeed, dashSpeedCap) * BurstDuration;
 

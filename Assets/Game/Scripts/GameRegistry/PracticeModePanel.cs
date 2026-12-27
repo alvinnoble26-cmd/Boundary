@@ -24,10 +24,15 @@ public sealed class PracticeModePanel : MonoBehaviour
         Canvas canvas = root.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         canvas.sortingOrder = 150;
-        CanvasScaler scaler = root.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1280f, 720f);
-        scaler.matchWidthOrHeight = 1f;
+        if (ColiseumMap.Selected)
+            root.AddComponent<ResponsiveCanvasMatch>();
+        else
+        {
+            CanvasScaler scaler = root.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1280f, 720f);
+            scaler.matchWidthOrHeight = 1f;
+        }
         root.AddComponent<SafeAreaFitter>();
         PracticeModePanel panel = root.GetComponent<PracticeModePanel>();
         panel.sourcePanel = sourcePanel;

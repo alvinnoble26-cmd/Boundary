@@ -10,6 +10,41 @@ public static partial class ColiseumPlayScenarios
 
     private static Vector3 OrbitalFeet => ColiseumHoverBus.Active.PhysicsLocalPoint(0, rider.TransitPhysicsFeet);
 
+    public static IEnumerator VoidRecoveryClimb()
+    {
+        yield return StartHost();
+        foreach (int side in new[] { 1, -1 })
+        {
+            Place(rider, P(45f, 14f, -19f));
+            yield return Until(() => rider.IsStableGrounded, "Missed the inner catch", 3);
+            float exit = 45f + side * 11.25f;
+            yield return JumpTo(P(45f, 23f, -16.5f));
+            yield return JumpTo(P(45f + side * 16f, 32f, -14.5f));
+            yield return JumpTo(P(45f + side * 14f, 42f, -12.5f));
+            if (side > 0)
+            {
+                yield return JumpTo(P(exit, 48f, -11.75f));
+                yield return JumpTo(P(exit, 55f, -11f));
+            }
+            else
+            {
+                yield return JumpTo(P(exit, 50f, -11f));
+                yield return WalkTo(() => P(exit, 55f, -11f), 1.4f, 4f, "Walk onto the ring");
+                Assert.IsTrue(rider.IsStableGrounded);
+            }
+        }
+
+        IEnumerator JumpTo(Vector3 target)
+        {
+            rider.SetCpuInput(Vector3.ProjectOnPlane(target - Feet, Vector3.up).normalized, true);
+            yield return PhysicsTick;
+            yield return WalkTo(() => target, 1.4f, 4f, "Jump toward the pad ring");
+            yield return Until(() => rider.IsStableGrounded && Mathf.Abs(Feet.y - target.y) < .3f,
+                $"Missed recovery surface at {target}", 3);
+            Assert.Less(Vector3.Distance(Feet, target), 4f);
+        }
+    }
+
     public static IEnumerator Bus()
     {
         yield return StartHost();
@@ -435,7 +470,8 @@ public static partial class ColiseumPlayScenarios
         {
             for(int k=0;k<ColiseumHoverBus.OrbitalCarCount;k++)
                 if(Mathf.Abs(Mathf.DeltaAngle(112.5f,ColiseumHoverBus.AngleAt(k,bus.ElapsedSeconds)))<0.08f &&
-                    bus.ElapsedSeconds%7<1) { car=k;return true; }
+                    (bus.ElapsedSeconds + k * (double)ColiseumHoverBus.LapSeconds / ColiseumHoverBus.OrbitalCarCount) %
+                    (ColiseumHoverBus.DwellSeconds + ColiseumHoverBus.TravelSeconds) < 1) { car=k;return true; }
             return false;
         },"No coach arrived at the berth",32);
         var cabin=bus.Car(car);

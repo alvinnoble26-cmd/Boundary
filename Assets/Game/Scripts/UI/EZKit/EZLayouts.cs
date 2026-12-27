@@ -323,9 +323,7 @@ public static class EZLayouts
         var menu = p.GetComponent<ColiseumMatchSearch>() ?? p.gameObject.AddComponent<ColiseumMatchSearch>();
         menu.Build(host, code, offline);
 
-        var (right, rightWidth, top, height, gap) = MatchModes(p, menu.Dyson, menu.Grab);
-        float find = (height - 3 * gap) * .281f;
-        float other = (height - 3 * gap) / 2 - find;
+        var (right, rightWidth, top, find, other, gap) = MatchModes(p, menu.Dyson, menu.Grab);
 
         MatchAction(p, menu.FindDuel, right, top - find / 2, rightWidth, find, 48, rightWidth * .145f);
         MatchAction(p, menu.FindTeams, right, top - find * 1.5f - gap, rightWidth, find, 48, rightWidth * .145f);
@@ -349,7 +347,7 @@ public static class EZLayouts
         text.textWrappingMode = TextWrappingModes.NoWrap;
     }
 
-    static (float right, float rightWidth, float top, float height, float gap) MatchModes(
+    static (float right, float rightWidth, float top, float primary, float secondary, float gap) MatchModes(
         RectTransform p, Button dyson, Button rift)
     {
         float width = Mathf.Min(1610f, p.rect.width - 160f);
@@ -373,25 +371,26 @@ public static class EZLayouts
 
         Mode(dyson, top - tile / 2);
         Mode(rift, top - tile * 1.5f - gap);
-        return (right, rightWidth, top, height, gap);
+        float primary = (height - 3 * gap) * .281f;
+        float secondary = (height - 3 * gap) / 2 - primary;
+        return (right, rightWidth, top, primary, secondary, gap);
     }
 
     internal static void Practice(RectTransform panel, Button dyson, Button rift, Button duel,
         Button teams, Button playground, Button tutorial)
     {
         Header(panel);
-        var (x, width, top, height, gap) = MatchModes(panel, dyson, rift);
-        int rows = tutorial ? 4 : 3;
-        float row = (height - (rows - 1) * gap) / rows;
-        float y = top - row / 2;
+        var (x, width, top, primary, secondary, gap) = MatchModes(panel, dyson, rift);
+        // Center the shorter stack without stretching the CPU or Playground buttons.
+        float y = top - (secondary + gap) * .5f;
         if (tutorial)
         {
-            MatchAction(panel, tutorial, x, y, width, row, 38);
-            y -= row + gap;
+            MatchAction(panel, tutorial, x, top - secondary / 2, width, secondary, 38);
+            y = top - secondary - gap;
         }
-        MatchAction(panel, duel, x, y, width, row, 48, width * .145f);
-        MatchAction(panel, teams, x, y - row - gap, width, row, 48, width * .145f);
-        MatchAction(panel, playground, x, y - 2 * (row + gap), width, row, 40);
+        MatchAction(panel, duel, x, y - primary / 2, width, primary, 48, width * .145f);
+        MatchAction(panel, teams, x, y - primary * 1.5f - gap, width, primary, 48, width * .145f);
+        MatchAction(panel, playground, x, y - 2 * (primary + gap) - secondary / 2, width, secondary, 40);
     }
 
     static void Options(RectTransform p)

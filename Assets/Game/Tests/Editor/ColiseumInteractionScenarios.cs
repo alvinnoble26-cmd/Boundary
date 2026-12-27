@@ -466,11 +466,13 @@ public static partial class ColiseumPlayScenarios
             Server(kit, "ServerGrapple", offsetEye, hit.point, null, -1);
             Assert.IsFalse(grapple.IsActive, "A falling cast attached behind the fighter");
 
-            wall.transform.position = eye + Vector3.forward * 77f;
+            Assert.AreEqual(63.75f, GrappleAbility.MaximumRange);
+            Assert.AreEqual(3.75f, grapple.CooldownDuration);
+            wall.transform.position = eye + Vector3.forward * 64.5f;
             Physics.SyncTransforms();
-            Server(kit, "ServerGrapple", eye, eye + Vector3.forward * 76.5f, null, -1);
-            Assert.IsFalse(grapple.IsActive, "The server accepted a target beyond 75 units");
-            wall.transform.position = eye + new Vector3(0f, -10f, 65f);
+            Server(kit, "ServerGrapple", eye, eye + Vector3.forward * 64f, null, -1);
+            Assert.IsFalse(grapple.IsActive, "The server accepted a target beyond 63.75 units");
+            wall.transform.position = eye + new Vector3(0f, -10f, 63f);
             Physics.SyncTransforms();
             aim = (wall.transform.position - eye).normalized;
             Assert.IsTrue(wall.GetComponent<Collider>().Raycast(new Ray(eye, aim), out hit, GrappleAbility.MaximumRange));
@@ -1249,7 +1251,7 @@ public static partial class ColiseumPlayScenarios
         Server(second,"RecordOverthrowDisplacement",first,Vector3.down*20f);
         enemy.rb.position=enemy.transform.position=new Vector3(0,BoundarySkyline.HorizonY-2,0);
         Physics.SyncTransforms();
-        yield return Until(()=>second.Respawning && second.VoidRespawn,"Void fall did not enter rematerialization",2);
+        yield return Until(()=>second.Respawning && second.VoidRespawn,"Void fall did not enter rematerialization",5);
         Vector3 landing = (Vector3)typeof(BoundaryPlayerState).GetProperty("RespawnSite",PrivateInstance).GetValue(second);
         Assert.IsTrue(Physics.Raycast(landing, Vector3.down, out var deck, 4f, 1 << 3));
         Assert.NotNull(deck.transform.GetComponentInParent<VoidFlagshipController>());

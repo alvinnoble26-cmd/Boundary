@@ -126,6 +126,7 @@ public partial class PlayerMovement : NetworkBehaviour
     public bool IsStunned => UseCityReplica ? CityStunned : Time.time < stunnedUntil;
     public float ExternalSpeedCap { get; private set; } = -1f;
     public float ExternalSpeedMultiplier { get; private set; } = 1f;
+    private float GroundSpeedCap => (ExternalSpeedCap > 0f ? ExternalSpeedCap : maxSpeed) * ExternalSpeedMultiplier;
     private readonly System.Collections.Generic.Dictionary<int, float> externalSpeedModifiers =
         new System.Collections.Generic.Dictionary<int, float>();
     private float preservedMomentumSpeedCap = -1f;
@@ -357,7 +358,8 @@ private void ConfigurePhysicsAuthority()
         Vector2 raw = (IsCpuControlled || IsPracticeAutopilot) ? cpuMoveInput :
             remoteInput ? CityRemoteStick : input != null ? input.Move : Vector2.zero;
         raw = Vector2.ClampMagnitude(raw, 1f);
-        if (raw.magnitude < deadzone)
+        float stickMagnitude = raw.magnitude;
+        if (stickMagnitude < deadzone)
             raw = Vector2.zero;
 
         if (raw == Vector2.zero)
@@ -421,14 +423,14 @@ private void ConfigurePhysicsAuthority()
             return;
         }
 
-        PerformNormalMovement();
+        PerformNormalMovement(stickMagnitude);
         HandleGravityAndWallPhysics();
         if (ColiseumMap.Selected && !isGrounded) AssistColiseumLedge();
         HandleJump();
         ApplyBoundaryForces();
         ApplyMasterRotation();
 
-        float cap = ((ExternalSpeedCap > 0f) ? ExternalSpeedCap : maxSpeed) * ExternalSpeedMultiplier;
+        float cap = GroundSpeedCap;
         if (IsWallRunning)
             cap *= wallRunSpeedMultiplier;
         if (Time.time >= preservedMomentumUntil)
@@ -525,7 +527,20 @@ private void ConfigurePhysicsAuthority()
             exitingSlope = false;
     }
 
-    void PerformNormalMovement()
+    private float GroundStickAcceleration(float magnitude, float forwardSpeed)
+    {
+        // Remap the usable range after the movement deadzone. Blend linear and
+        // quadratic response to leave room for walking before the final push.
+        float travel = Mathf.InverseLerp(deadzone, 1f, magnitude);
+        float target = GroundSpeedCap * travel * Mathf.Lerp(.65f, 1f, travel);
+        // Small pushes need enough force to overcome static friction. Brake only
+        // along the stick, without clamping lateral impulses or vertical velocity.
+        float drive = acceleration * Mathf.Lerp(.4f, 1f, travel);
+        return Mathf.Clamp((target - forwardSpeed) / Time.fixedDeltaTime,
+            -Mathf.Max(deceleration, groundedStopDeceleration), drive);
+    }
+
+    void PerformNormalMovement(float stickMagnitude)
     {
         Vector3 fwd = orientation ? orientation.forward : transform.forward;
         Vector3 right = orientation ? orientation.right : transform.right;
@@ -550,32 +565,33 @@ private void ConfigurePhysicsAuthority()
 
         if (inputMag > 0.001f)
         {
-            if (OnSlope() && !exitingSlope)
+            bool onSlope = OnSlope() && !exitingSlope;
+            Vector3 direction = onSlope ? GetSlopeMoveDirection(inputDirNorm) : inputDirNorm;
+            float drive = inputAcceleration * inputMag;
+            // Full stick and keyboard keep the original acceleration, including
+            // during input smoothing. Never brake a carried launch or a CPU path.
+            if (isGrounded && stickMagnitude < .999f && !IsCpuControlled && !IsPracticeAutopilot &&
+                Time.time >= preservedMomentumUntil)
             {
-                Vector3 slopeDirNorm = GetSlopeMoveDirection(inputDirNorm);
-                Vector3 slopeDir = slopeDirNorm * inputMag;
+                drive = GroundStickAcceleration(stickMagnitude, Vector3.Dot(vel, direction));
+            }
 
-                rb.AddForce(slopeDir * (inputAcceleration * movementMultiplier), ForceMode.Acceleration);
-
+            rb.AddForce(direction * (drive * movementMultiplier), ForceMode.Acceleration);
+            if (onSlope)
+            {
                 if (BoundarySkyline.Enabled)
                 {
                     // An upward velocity is expected on the station and bus ramps. Keep
                     // traction without converting forward input into a downhill force.
-                    if (isGrounded && Vector3.Dot(slopeDirNorm, Vector3.up * GravityY) < 0f)
+                    if (isGrounded && Vector3.Dot(direction, Vector3.up * GravityY) < 0f)
                         rb.AddForce(-Vector3.ProjectOnPlane(Vector3.up * GravityY, slopeHit.normal), ForceMode.Acceleration);
                 }
                 else if (rb.linearVelocity.y > 0f)
                 {
                     rb.AddForce(Vector3.down * 80f, ForceMode.Acceleration);
                 }
-
-                rb.useGravity = true;
             }
-            else
-            {
-                rb.useGravity = true;
-                rb.AddForce(inputDirNorm * (inputAcceleration * inputMag * movementMultiplier), ForceMode.Acceleration);
-            }
+            rb.useGravity = true;
         }
         else if (Time.time >= preservedMomentumUntil)
         {

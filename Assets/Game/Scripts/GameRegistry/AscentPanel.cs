@@ -30,6 +30,7 @@ public sealed partial class AscentPanel : MonoBehaviour
     {
         public RectTransform root;
         public Image face, jewel, track, capsule;
+        public Image[] dots;
         public TMP_Text index, title, status;
         public int data = -1;
     }
@@ -235,7 +236,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         entry.text = AscentClient.State==null ? "THE ASCENT" :
             $"THE ASCENT    /    {user.trophies:N0} T    /    {user.Balance:N0} SHARDS";
         var badge=catalog.Find(string.IsNullOrEmpty(user.Banner) ? user.equipped : user.Banner);
-        var next=catalog.road.FirstOrDefault(x=>x.at>user.trophies && x.name!="Shards" && x.name!="Capsule");
+        var next=catalog.road.FirstOrDefault(x=>x.at>user.trophies);
         Clear(insignia);
         if (badge!=null)
         {
@@ -255,7 +256,7 @@ public sealed partial class AscentPanel : MonoBehaviour
                 markers.text=user.RoadDrop(goal.id)!=null || user.Ready(goal) ? "GOAL CAPSULE READY" : user.Claimed(goal) ? "GOAL COMPLETE" :
                     $"{goal.goal}    /    {user.mastery.Count(goal.id)} of {goal.amount}";
             markers.text+="\n"+(ready>=0 ? $"Collect at {catalog.road[ready].at:N0} trophies" : next==null ? "Road complete" :
-                $"{(!string.IsNullOrEmpty(next.skin) && user.Owns(next.skin) ? next.name : catalog.Character(next.skin)?.Label ?? next.name)} in {next.at-user.trophies:N0} T");
+                $"{(!string.IsNullOrEmpty(next.skin) && user.Owns(next.skin) ? next.name : catalog.Character(next.skin)?.Label ?? next.Label)} in {next.at-user.trophies:N0} T");
         }
     }
 
@@ -458,12 +459,12 @@ public sealed partial class AscentPanel : MonoBehaviour
             r.index=Text(r.root,"",25,Gold,-176,0,128,52);
             if(tab==0)
             {
-                r.capsule=Art(r.root,EZSprites.Disc,Blue,275,0,58,58);
-                Art(r.capsule.transform,EZSprites.Disc,Ink,0,0,49,49);
-                Art(r.capsule.transform,EZSprites.Flare,Snow,0,0,44,44);
+                r.capsule=Art(r.root,EZSprites.Disc,Blue,267,0,76,76);
+                Art(r.capsule.transform,EZSprites.Disc,Ink,0,0,64,64);
+                r.dots=CapsuleDots(r.capsule.transform,12);
             }
             r.title=Text(r.root,"",29,Snow,79,14,369,47,TextAlignmentOptions.Left);
-            r.status=Text(r.root,"",18,Mist,79,-21,374,31,TextAlignmentOptions.Left);
+            r.status=Text(r.root,"",18,Mist,tab==0?55:79,-21,tab==0?326:374,31,TextAlignmentOptions.Left);
         }
         if(list.Length==0) Text(viewport.transform,"Your first rewards will appear here.",26,Mist,0,0,590,60);
         scroll.onValueChanged.AddListener(_=>Bind(false));
@@ -477,6 +478,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             else _=Refresh(tab==1 || tab==3);
         });
         message=Text(page,!WalletReady ? WalletStatus :
+            tab==0 ? "More dots guarantee more Shards. Capsules can upgrade as you open them." :
             "9 Shards for a win, 5 for a loss    /    20 games daily, 10 games per human opponent",20,Mist,34,-391,986,53);
         if(tab==3) message.rectTransform.sizeDelta=new Vector2(916,53);
         if(tab==1)
@@ -550,17 +552,34 @@ public sealed partial class AscentPanel : MonoBehaviour
                 r.capsule.gameObject.SetActive(capsule);
                 if(capsule)
                 {
-                    r.capsule.color=item.HighTier ? Gold : owned ? Blue : CapsuleColor(n);
-                    r.status.text=owned ? "CAPSULE CREDITED" : item.HighTier ? "+ ECLIPSE OR SUPERNOVA" :
-                        item.name=="Capsule" ? "FREE DRAW    /    10–500 SHARDS" : "+ MYSTERY CAPSULE";
+                    int dots=RoadDots(item);
+                    var level=catalog.capsuleLevels[dots-1];
+                    var color=TierColors[dots-1];
+                    r.capsule.color=color;
+                    SetDots(r.dots,dots,13);
+                    string minimum=level.shards+(dots==TierColors.Length?"":"+")+" SHARDS";
+                    bool standalone=item.name=="Capsule";
+                    if(standalone) r.title.text=level.name+" capsule";
+                    r.title.color=standalone?Color.Lerp(color,Snow,.43f):Snow;
+                    string extra=string.IsNullOrEmpty(item.skin)?"":"BADGE + ";
+                    string reward=standalone ? minimum : extra+level.name.ToUpperInvariant()+" CAPSULE";
+                    r.status.text=owned ? "COLLECTED" : ready ? "READY   /   "+reward : reward;
+                    if(user.RoadDrop(item.id)!=null) r.status.text="RESUME OPENING";
                 }
+                else
+                {
+                    r.title.color=Snow;
+                    if(ready) r.status.text="READY TO COLLECT";
+                }
+                if(!string.IsNullOrEmpty(item.crest)) r.status.text+="   +   CREST";
             }
-            if(tab==0 && !string.IsNullOrEmpty(item.skin))
-                r.status.text=(owned ? "UNLOCKED" : user.Owns(item.skin) ? "SKIN OWNED" : "FREE SKIN")+"   +   BADGE   +   CAPSULE";
-            if(ready) r.status.text=item.capsule ? "READY   /   COLLECT + OPEN" : "READY TO COLLECT";
-            else if(tab==0 && user.RoadDrop(item.id)!=null) r.status.text="RESUME OPENING";
-            if(tab==0 && !string.IsNullOrEmpty(item.crest)) r.status.text+="   +   CREST";
         }
+    }
+
+    int RoadDots(Item item)
+    {
+        var saved=user.RoadDrop(item.id);
+        return saved==null ? item.dots : Mathf.Clamp(saved.tier+1,1,item.dots);
     }
 
     void Select(int n)
@@ -621,8 +640,10 @@ public sealed partial class AscentPanel : MonoBehaviour
         int zone=AscentCatalog.Chapter(tab==0 ? item.at : user.trophies);
         int original=OriginalIndex(item);
         Color accent=tab==0 ? Color.HSVToRGB(Mathf.Repeat(.49f+zone*.072f,1),.55f,1) : Blue;
+        int dots=tab==0 && item.capsule ? RoadDots(item) : 0;
+        var level=dots>0 ? catalog.capsuleLevels[dots-1] : null;
         if(tab==1) accent=CardColor(item);
-        else if(tab==0 && item.name=="Capsule") accent=CapsuleColor(selected);
+        else if(dots>0) accent=TierColors[dots-1];
         var hero=Box(detail,"EZ Skyline",0,55,tab==1?588:820,390);
         hero.gameObject.AddComponent<RectMask2D>();
         if(tab==1) Spotlight(hero,accent);
@@ -630,9 +651,17 @@ public sealed partial class AscentPanel : MonoBehaviour
         bool canTry=(tab==1 || tab==3 || tab==PickReward) && item!=null && !confirming;
         if(tab==3) ButtonAt(detail,"HISTORY",-311,284,168,51,false,History);
         if(canTry) ButtonAt(detail,"TRY",tab==1?220:311,284,tab==1?123:168,51,true,()=>TryItem(item));
-        Text(detail,tab==0 ? (item.HighTier ? "ECLIPSE  125 SHARDS  (80%)    /    SUPERNOVA  500  (20%)" :
-             item.capsule ? "MYSTERY CAPSULE    /    10–500 SHARDS" :
-             $"SECTOR  {(zone+1):00}     /     {AscentCatalog.Chapters[zone].ToUpperInvariant()}") :
+        if(dots>0)
+        {
+            string minimum=level.shards+(dots==TierColors.Length ? " SHARDS GUARANTEED" : " SHARDS MINIMUM");
+            Text(detail,$"{level.name.ToUpperInvariant()}    /    {dots} {(dots==1?"DOT":"DOTS")}    /    {minimum}",
+                25,Color.Lerp(accent,Snow,.32f),0,287,793,49);
+            if(dots<item.dots) Text(detail,"Saved from the previous Road",19,Mist,0,244,780,35);
+            else if(dots<TierColors.Length) Text(detail,"SHARDS     "+RoadOdds(item),19,Mist,0,244,791,34);
+            else Text(detail,"SINGULARITY    /    50,000 TROPHIES",19,Gold,0,244,775,35);
+        }
+        else Text(detail,tab==0 ?
+             $"SECTOR  {(zone+1):00}     /     {AscentCatalog.Chapters[zone].ToUpperInvariant()}" :
              original>=0 ? "SKINS     /     DRAG TO ROTATE" :
              tab==2 ? "GOAL CAPSULE" : tab==PickReward ? "FREE LOCKER PICK" : tab==1 ? CategoryLabel(item) : "ENTROPY ZERO     /     COLLECTION",23,Color.Lerp(accent,Snow,.26f),canTry && tab!=3 ? -72 : 0,284,tab==3?437:canTry?417:tab==1?565:790,54);
         if(item==null)
@@ -651,20 +680,12 @@ public sealed partial class AscentPanel : MonoBehaviour
             preview.Initialize(character?.id ?? item.id,true);
             if(tab==1 && GalleryMotion && Application.isPlaying) preview.StartCoroutine(FocusPreview(model));
         }
-        else if(tab==2 || item.name=="Capsule") CapsuleArt(hero,accent,selected%5,0,34,.91f);
-        else if(item.name!="Shards")
-            Emblem(Box(hero,"EZ Emblem",0,34,240,210),item);
-        else
-        {
-            Color tint=Gold;
-            var emblem=Art(hero,EZSprites.Rounded,tint,0,20,137,137);
-            emblem.rectTransform.localRotation=Quaternion.Euler(0,0,45);
-            Art(emblem.transform,EZSprites.Rounded,Ink,0,0,123,123);
-            Art(hero,EZSprites.Slash,tint,0,20,112,112);
-        }
-        if(tab==0 && item.capsule && item.name!="Capsule")
-            CapsuleArt(hero,item.HighTier ? Gold : CapsuleColor(selected),item.HighTier ? 4 : selected%5,222,35,.53f);
-        Text(detail,tab==2 ? "MYSTERY CAPSULE" : (character?.Label ?? item.Label).ToUpperInvariant(),40,Snow,0,tab==1 ? -99 : -109,tab==1?565:790,67);
+        else if(tab==2 || item.name=="Capsule") CapsuleArt(hero,accent,tab==2?0:dots-1,0,27,.86f,dots>0);
+        else Emblem(Box(hero,"EZ Emblem",0,34,240,210),item);
+        if(dots>0 && item.name!="Capsule")
+            CapsuleArt(hero,accent,dots-1,222,35,.56f,true);
+        string title=tab==2 ? "MYSTERY CAPSULE" : item.name=="Capsule" ? level.name+" capsule" : character?.Label ?? item.Label;
+        Text(detail,title.ToUpperInvariant(),40,Snow,0,tab==1 ? -99 : -109,tab==1?565:790,67);
         if(original>=0)
         {
             OriginalDetail(item,original);
@@ -679,8 +700,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             bool ready=user.Ready(item);
             if(ready || pending!=null)
             {
-                string collectLabel=pending!=null ? "RESUME OPENING" : item.capsule ? "COLLECT + OPEN" :
-                    item.name=="Shards" ? $"COLLECT {item.amount:N0} SHARDS" : "COLLECT";
+                string collectLabel=pending!=null ? "RESUME OPENING" : item.capsule ? "COLLECT + OPEN" : "COLLECT";
                 if(WalletReady)
                     ButtonAt(detail,collectLabel,0,-258,546,72,true,()=>{
                         if(busy || !WalletReady || tab!=0 || list[selected]!=item) return;
@@ -688,10 +708,10 @@ public sealed partial class AscentPanel : MonoBehaviour
                         else CollectRoad(item);
                     });
                 else Text(detail,"Connect to collect this reward",24,Mist,0,-258,720,54);
-                string collectHint=character!=null ? character.name+"   +   "+item.name+"   +   capsule" :
-                    item.capsule && item.name!="Capsule" ? item.name+"   +   capsule" :
-                    item.capsule ? "10–500 Shards" : "Reward ready";
-                if(!string.IsNullOrEmpty(item.crest)) collectHint=(item.capsule ? "Capsule   +   " : "")+catalog.Find(item.crest).name;
+                string collectHint=character!=null ? character.name+"   +   "+item.name :
+                    item.name=="Capsule" ? $"{item.at:N0} TROPHIES" : item.name;
+                if(!string.IsNullOrEmpty(item.crest)) collectHint+="   +   "+catalog.Find(item.crest).name;
+                if(dots>0 && item.name!="Capsule") collectHint+="   +   "+level.name+" capsule";
                 Text(detail,collectHint,21,Gold,0,-206,770,33);
                 if(item.capsule)
                     Text(detail,"Bonus when unowned    /    10% crest    /    1% Sun Ducker",17,Mist,0,-311,770,28);
@@ -702,8 +722,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             Text(detail,status,24,accent,0,-211,750,44);
             if(item.name=="Capsule")
             {
-                for(int i=0;i<TierNames.Length;i++)
-                    Text(detail,TierNames[i]+"\n"+TierOdds[i],18,TierColors[i],(i-2)*155,-254,153,51);
+                Text(detail,$"{AscentCatalog.Chapters[zone].ToUpperInvariant()}    /    {item.at:N0} TROPHIES",20,Snow,0,-254,783,41);
                 var sunDucker=catalog.Character("sun_ducker");
                 Text(detail,sunDucker!=null && OwnsOriginal(sunDucker) ?
                     "10% chance of a bonus crest until you own all three." :
@@ -720,7 +739,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             else if(user.Owns(item.id))
                 ButtonAt(detail,"VIEW IN LOCKER",0,-277,460,55,true,()=>ViewLocker(item));
             else
-                Text(detail,item.name=="Shards" ? "Spend Shards on cosmetics in the Shop" : "Collect on the Road to add it to your Locker",22,Mist,0,-273,780,52);
+                Text(detail,"Collect on the Road to add it to your Locker",22,Mist,0,-273,780,52);
             return;
         }
         if(tab==2)
@@ -973,7 +992,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         Row(0,"DAILY CAPSULE","10–40 SHARDS","Shop / Daily. Open one free capsule each day, no match required.");
         Row(1,"RANKED 1V1","UP TO 9 SHARDS PER GAME","9 for a win, 5 for a loss. First 20 daily, up to 10 per opponent.");
         Row(2,"DAILY BONUS","+20   /   +10   /   CAPSULE","Game 1 adds 20 Shards, game 2 adds 10, game 3 gives a capsule.");
-        Row(3,"TROPHY ROAD","3,850 SHARDS","50 capsules, one per 1,000 trophies. Eclipse+ every 10,000.");
+        Row(3,"TROPHY ROAD",$"{catalog.road.Count(x=>x.capsule)} CAPSULES","More dots guarantee more Shards. Eclipse or higher every 5,000.");
         var sunDucker=catalog.Character("sun_ducker");
         Row(4,"GAMEPLAY CAPSULES","10–500 SHARDS",sunDucker!=null && OwnsOriginal(sunDucker) ?
             "10% chance of a bonus crest until you own all three." :
@@ -1087,11 +1106,12 @@ public sealed partial class AscentPanel : MonoBehaviour
         }
         var drop=user.RoadDrop(item.id);
         if(drop!=null) Reveal(safe,drop,prior:before);
-        else if(item.name=="Shards")
+        else if(item.capsule && user.Balance>before.Balance)
         {
+            // A previous wallet build can still settle the original fixed grant.
             Cue(page,"Shards");
             StartCoroutine(WalletFlow(page,walletLabel,new Vector2(341,40),new Vector2(457,380),before.Balance,user.Balance));
-            message.text=item.Label+" collected";
+            message.text=$"{user.Balance-before.Balance:N0} Shards collected";
         }
         else
         {

@@ -3,11 +3,11 @@ using UnityEngine;
 public sealed class GrappleAbility : MonoBehaviour, IAbility
 {
     public AbilityId Id => AbilityId.Grapple;
-    public float CooldownDuration => 3f;
+    public float CooldownDuration => CooldownSeconds;
     public bool IsActive => active;
-    public const float CooldownSeconds = 3f;
+    public const float CooldownSeconds = 3.75f;
     private const float FullTensionDistance = 50f;
-    public const float MaximumRange = FullTensionDistance * 1.5f;
+    public const float MaximumRange = FullTensionDistance * 1.5f * .85f;
     public const float MaximumActiveDuration = 4f;
     public const float MaximumServerFacingAngle = 60f;
     public const float MaximumTraversalSpeed = 70f;

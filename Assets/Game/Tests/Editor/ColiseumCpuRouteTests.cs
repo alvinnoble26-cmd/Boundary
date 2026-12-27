@@ -143,28 +143,62 @@ public sealed class ColiseumCpuRouteTests
     }
 
     [Test]
+    public void EachVoidPadHasThreeClearRoofsAndFourRecoveryPlatforms()
+    {
+        void Landing(float angle, float radius, float height)
+        {
+            Vector3 foot = TestOffset + ColiseumGeometry.Polar(angle, radius, height);
+            Assert.IsTrue(Physics.Raycast(foot + Vector3.up, Vector3.down, out var hit, 1.1f,
+                1 << 3, QueryTriggerInteraction.Ignore), $"No recovery floor at {angle}°, radius {radius}");
+            Assert.AreEqual(height, hit.point.y - TestOffset.y, .03f);
+            Assert.Greater(hit.normal.y, .99f);
+            Assert.IsFalse(Physics.CheckCapsule(foot + Vector3.up * .6f, foot + Vector3.up * 3f, .5f,
+                1 << 3, QueryTriggerInteraction.Ignore), $"Obstructed landing at {angle}°, radius {radius}");
+        }
+
+        for (int pad = 0; pad < 4; pad++)
+        {
+            float angle = 45f + pad * 90f;
+            Landing(angle, 14f, -19f);
+            Landing(angle, 23f, -16.5f);
+            foreach (int side in new[] { -1, 1 })
+            {
+                Landing(angle + side * 16f, 32f, -14.5f);
+                Landing(angle + side * 14f, 42f, -12.5f);
+            }
+            Landing(angle + 11.25f, 48f, -11.75f);
+            // Alternating ring slabs have a split ledge. Aim for its inner branch.
+            Landing(angle - (pad % 2 == 0 ? 11.25f : 13.5f), 50f, -11f);
+        }
+    }
+
+    [Test]
     public void AnOpponentOnTheMoveIsInterceptedAtTheDestinationBerth()
     {
         for (int stop = 0; stop < ColiseumHoverBus.StopCount; stop++)
         {
-            double start = stop * (ColiseumHoverBus.TravelSeconds + ColiseumHoverBus.DwellSeconds);
             for (int car = 0; car < ColiseumHoverBus.OrbitalCarCount; car++)
             {
-                int current = (stop + car * ColiseumHoverBus.StopCount / 2) % ColiseumHoverBus.StopCount;
-                Assert.AreEqual(ColiseumHoverBus.DockPoint(current), ColiseumCpuRoute.InterceptBerth(car, start + 0.1));
-                Assert.AreEqual(ColiseumHoverBus.DockPoint((current + 1) % ColiseumHoverBus.StopCount),
+                double start = stop * (ColiseumHoverBus.TravelSeconds + ColiseumHoverBus.DwellSeconds)
+                    + ColiseumHoverBus.LapSeconds * (1d - car / (double)ColiseumHoverBus.OrbitalCarCount);
+                Assert.AreEqual(ColiseumHoverBus.DockPoint(stop), ColiseumCpuRoute.InterceptBerth(car, start + 0.1));
+                Assert.AreEqual(ColiseumHoverBus.DockPoint((stop + 1) % ColiseumHoverBus.StopCount),
                     ColiseumCpuRoute.InterceptBerth(car, start + ColiseumHoverBus.DwellSeconds + 1));
             }
         }
         double leg = ColiseumHoverBus.ExpressDwellSeconds + ColiseumHoverBus.ExpressTravelSeconds;
-        double startWest = ColiseumHoverBus.ExpressCycleSeconds - ColiseumHoverBus.ExpressStartPhase;
-        int express = ColiseumHoverBus.ExpressCar;
-        Assert.AreEqual(ColiseumHoverBus.ExpressDock(false), ColiseumCpuRoute.InterceptBerth(express, startWest + 0.1));
-        Assert.AreEqual(ColiseumHoverBus.ExpressDock(true), ColiseumCpuRoute.InterceptBerth(express,
-            startWest + ColiseumHoverBus.ExpressDwellSeconds + 1));
-        Assert.AreEqual(ColiseumHoverBus.ExpressDock(true), ColiseumCpuRoute.InterceptBerth(express, startWest + leg + 0.1));
-        Assert.AreEqual(ColiseumHoverBus.ExpressDock(false), ColiseumCpuRoute.InterceptBerth(express,
-            startWest + leg + ColiseumHoverBus.ExpressDwellSeconds + 1));
+        for (int i = 0; i < ColiseumHoverBus.ExpressCarCount; i++)
+        {
+            double startWest = ColiseumHoverBus.ExpressCycleSeconds * (1d - i / (double)ColiseumHoverBus.ExpressCarCount)
+                - ColiseumHoverBus.ExpressStartPhase;
+            int express = ColiseumHoverBus.ExpressCar + i;
+            Assert.AreEqual(ColiseumHoverBus.ExpressDock(false), ColiseumCpuRoute.InterceptBerth(express, startWest + 0.1));
+            Assert.AreEqual(ColiseumHoverBus.ExpressDock(true), ColiseumCpuRoute.InterceptBerth(express,
+                startWest + ColiseumHoverBus.ExpressDwellSeconds + 1));
+            Assert.AreEqual(ColiseumHoverBus.ExpressDock(true), ColiseumCpuRoute.InterceptBerth(express, startWest + leg + 0.1));
+            Assert.AreEqual(ColiseumHoverBus.ExpressDock(false), ColiseumCpuRoute.InterceptBerth(express,
+                startWest + leg + ColiseumHoverBus.ExpressDwellSeconds + 1));
+        }
     }
 
     [Test]

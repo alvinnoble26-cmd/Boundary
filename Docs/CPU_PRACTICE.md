@@ -15,12 +15,25 @@ Practice uses a local host and no online queue, Firebase allocation or wait.
 The local host assigns all four seats before the first team round starts.
 The normal team objective, damage protection and opponent highlights apply.
 
-The shared city kit uses a 31.5-unit moving dash and a 9-unit stationary dash
-at 60 units per second before collisions or carried momentum. Grapple reaches
-75 units with the same pull strength at existing distances. Gravity Well fires
+The shared city kit uses a 28.35-unit moving dash and an 8.1-unit stationary dash
+at 54 units per second before collisions or carried momentum. Dash has a 3.125-second base cooldown. Grapple reaches
+63.75 units with unchanged pull strength and a 3.75-second base cooldown. Gravity Well fires
 on the second press using that press’s validated aim. Only the time between
 deployment and firing counts toward damage. These rules require matching
 client and server builds. The RPC signatures and replicated fields are unchanged.
+
+The orbital and station express routes each run three coaches a third of a cycle apart.
+All peers reconstruct them from the existing transit clock. Original coach attachment
+IDs 1–3 still refer to the first two orbital coaches and the first express. The added
+coaches use −2 through −4, leaving player, network object and fracture IDs intact.
+The new recovery structures are appended after existing city infill. Keep this
+simulation isolated from older clients and servers because they lack these surfaces
+and extra coaches. No changes to the released queue, saves or Firebase are required.
+
+Inside the central void, each of the four jump pads has three new building roofs
+and four standalone platforms. The lowest landing is at radius 14 and height −19.
+The routes climb in steps of at most 2.5 units toward the pad ring, leaving the
+center open and the existing pad flight paths above the new roofs.
 
 Spawn and respawn clear the previous wall lean. Respawn models and victory
 poses omit the root lean and temporary hit reaction from the copied meshes.

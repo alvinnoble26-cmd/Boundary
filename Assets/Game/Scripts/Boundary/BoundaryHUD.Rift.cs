@@ -13,7 +13,13 @@ public sealed partial class BoundaryHUD
     private readonly float[] notifyTime = new float[2];
     private readonly int[] notifySeat = new int[2], notifyCount = new int[2];
     private Text ringDial, dialTitle, holdCaption;
-    private Image ringSweep, ringHalo;
+    private Image ringSweep, ringHalo, ringShock, finalPlate;
+    private RectTransform riftHeader, holdDial, finalSeconds;
+    private readonly RectTransform[] finalWings = new RectTransform[2];
+    private readonly Image[] finalEdges = new Image[2];
+    private AudioSource finalAlarm;
+    private bool urgentHold, holdMotion, holdFlashes;
+    private Outline objectiveOutline;
     private Graphic siteIcon;
     private bool beaconLive;
     private int shownLeader, shownTick = -1, shownPreview = -1, shownSite, shownSeat;
@@ -42,8 +48,9 @@ public sealed partial class BoundaryHUD
         cyanRing = Ring(Ice);
         orangeRing = Ring(Ember);
         ringQuad = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
-        var root = CreateRect(safeAreaRoot,"Rift Rings");
-        SetRect(root,new Vector2(.5f,1),new Vector2(0,-67),new Vector2(638,108));
+        riftHeader = CreateRect(safeAreaRoot,"Rift Rings");
+        SetRect(riftHeader,new Vector2(.5f,1),new Vector2(0,-67),new Vector2(638,108));
+        var root = riftHeader;
         Image Art(string label,Sprite sprite,Color color,float x,float y,float w,float h)
         {
             var art = CreateImage(root,label,color);
@@ -84,6 +91,44 @@ public sealed partial class BoundaryHUD
             toast.gameObject.AddComponent<Outline>().effectColor = Color.black;
             ringEvents[i] = toast;
         }
+        // Build the impact layers once. None of them intercept aim or touch input.
+        finalSeconds = CreateRect(riftHeader,"Final seconds");
+        SetRect(finalSeconds,Vector2.one*.5f,new Vector2(0,-129),new Vector2(322,46));
+        root = finalSeconds;
+        finalPlate = Art("Lead callout",EZSprites.Rounded,Ice,0,0,302,46);
+        finalPlate.type = Image.Type.Sliced;
+        for(int i=0;i<2;i++)
+        {
+            int sign=i==0 ? -1 : 1;
+            var wing=finalWings[i]=CreateRect(finalSeconds,"Rush");
+            SetRect(wing,Vector2.one*.5f,new Vector2(sign*178,0),new Vector2(40,44));
+            root=wing;
+            for(int j=0;j<2;j++)
+            for(int k=-1;k<=1;k+=2)
+            {
+                var arm=Art("Chevron",EZSprites.Rounded,new Color(1,1,1,1-j*.48f),sign*j*17,k*8,22,7);
+                arm.rectTransform.localRotation=Quaternion.Euler(0,0,sign*k*53);
+            }
+            var edge=finalEdges[i]=CreateImage(safeAreaRoot,"Rift edge",Color.clear);
+            edge.sprite=EZSprites.SoftGlow;
+            edge.raycastTarget=false;
+            edge.transform.SetAsFirstSibling();
+            SetRect(edge.rectTransform,new Vector2(i,.5f),Vector2.zero,new Vector2(495,1900));
+            edge.gameObject.SetActive(false);
+        }
+        finalAlarm=finalSeconds.gameObject.AddComponent<AudioSource>();
+        finalAlarm.playOnAwake=false;
+        finalAlarm.spatialBlend=0;
+        finalAlarm.priority=40;
+        finalAlarm.outputAudioMixerGroup=audioSource.outputAudioMixerGroup;
+        finalAlarm.clip=CreateRiftAlarm();
+        finalSeconds.gameObject.SetActive(false);
+
+        holdDial=CreateRect(riftHeader,"Hold dial");
+        SetRect(holdDial,Vector2.one*.5f,Vector2.zero,new Vector2(111,111));
+        root=holdDial;
+        ringShock=Art("Impact wave",EZSprites.RingThick,Color.clear,0,0,230,230);
+        ringShock.enabled=false;
         ringHalo = Art("Halo",EZSprites.SoftGlow,Lilac,0,0,143,143);
         Art("Clock",EZSprites.Disc,ink,0,0,111,111);
         // EZ ring sprites have their bright band at 44 percent of the texture radius.
@@ -94,8 +139,10 @@ public sealed partial class BoundaryHUD
         ringSweep.fillOrigin = (int)Image.Origin360.Top;
         dialTitle = Label("Clock title",0,22,90,16,Lilac);
         ringDial = Label("Countdown",0,-10,93,41,Color.white);
+        root=riftHeader;
         holdCaption = Label("Objective",0,-76,435,21,Color.white);
-        holdCaption.gameObject.AddComponent<Outline>().effectColor = Color.black;
+        objectiveOutline=holdCaption.gameObject.AddComponent<Outline>();
+        objectiveOutline.effectColor = Color.black;
         shipMarker = Marker(false);
         shipMarker.name = "Rift location";
         shipMarker.rectTransform.sizeDelta = new Vector2(260,34);
@@ -109,6 +156,7 @@ public sealed partial class BoundaryHUD
 
     private void ReleaseRingArt()
     {
+        if (finalAlarm && finalAlarm.clip) Destroy(finalAlarm.clip);
         if (liveRing) Destroy(liveRing);
         if (previewRing) Destroy(previewRing);
         if (cyanRing) Destroy(cyanRing);
@@ -156,6 +204,7 @@ public sealed partial class BoundaryHUD
     private void UpdateRiftHeader()
     {
         if (!ringDial) BuildRiftHeader();
+        if (!riftHeader.gameObject.activeSelf) riftHeader.gameObject.SetActive(true);
         if (GameManager.I && GameManager.I.IsStarTutorial)
         {
             if (!tutorialOverlay) BuildTutorialTransmission();
@@ -213,23 +262,11 @@ public sealed partial class BoundaryHUD
             holdCaption.text = state.leader==0 ? tied ? "BREAK THE TIE" :
                 state.sequence==1 ? "COLLECT 10  •  HOLD FOR 10s" : "RIFT RINGS" :
                 me*state.leader>0 ? "HOLD THE LEAD" : "STOP THE HOLD";
-            holdCaption.color = color;
             if (state.leader != shownLeader) shownTick = -1;
             shownLeader = state.leader;
         }
         double now = match.NetworkTime;
-        float left = Mathf.Max(0,(float)(state.endsAt-now));
-        int tick = state.leader==0 ? RiftRound.Target : Mathf.CeilToInt(left);
-        if (tick != shownTick)
-        {
-            shownTick = tick;
-            ringDial.text = tied ? "=" : tick.ToString();
-            if (state.leader!=0 && tick>0) Play(tickCue,tick<=3 ? 1f : .62f);
-        }
-        ringSweep.fillAmount = state.leader==0 ? 1f : left/(float)RiftRound.HoldSeconds;
-        float beat = state.leader==0 ? 0 : Mathf.Pow(Mathf.Repeat(left,1f),4f);
-        ringDial.transform.localScale = Vector3.one*(1+beat*.19f);
-        ringHalo.transform.localScale = Vector3.one*(1+beat*.25f);
+        UpdateHoldClock(state,now,tied);
         for (int i=0;i<2;i++)
         {
             float age = Time.unscaledTime-notifyTime[i];
@@ -251,6 +288,113 @@ public sealed partial class BoundaryHUD
             beaconLive=preview==0;
         }
         displayed=state;
+    }
+
+    // A short descending thump and two bright resonances carry on small speakers.
+    // Generate once alongside the other local HUD tones, never in the tick path.
+    private static AudioClip CreateRiftAlarm()
+    {
+        const int rate=32000;
+        var samples=new float[15360];
+        static float Strike(float t)
+        {
+            if(t<=0) return 0;
+            const float tau=2*Mathf.PI;
+            float thump=Mathf.Sin(tau*(112*t+2.3f*(1-Mathf.Exp(-74*t))))*.42f*Mathf.Exp(-21*t);
+            float bell=.285f*Mathf.Sin(tau*(742*t+.92f*(1-Mathf.Exp(-100*t))))+
+                .115f*Mathf.Sin(tau*1498*t)+.08f*Mathf.Sin(tau*2074*t);
+            return Mathf.Min(1,t*650)*(thump+bell*Mathf.Exp(-10*t));
+        }
+        for(int i=0;i<samples.Length;i++)
+        {
+            float t=i/(float)rate;
+            samples[i]=(Strike(t)+.79f*Strike((t-.117f)*1.38f))*Mathf.Clamp01((.48f-t)*52);
+        }
+        var clip=AudioClip.Create("Rift final alarm",samples.Length,1,rate,false);
+        clip.SetData(samples,0);
+        return clip;
+    }
+
+    private void HideRiftHeader()
+    {
+        if(!riftHeader || !riftHeader.gameObject.activeSelf) return;
+        SetUrgentHold(false);
+        riftHeader.gameObject.SetActive(false);
+        if(shipMarker) shipMarker.gameObject.SetActive(false);
+        displayed=default;
+        shownTick=-1;
+    }
+
+    private void SetUrgentHold(bool urgent)
+    {
+        if(urgentHold==urgent) return;
+        urgentHold=urgent;
+        holdMotion=urgent && EZTheme.MotionEnabled && SettingsMenu.ScreenShakeEnabled;
+        holdFlashes=holdMotion && SettingsMenu.ScreenFlashesEnabled;
+        if(!urgent) finalAlarm.Stop();
+        finalSeconds.gameObject.SetActive(urgent);
+        foreach(var edge in finalEdges) edge.gameObject.SetActive(holdFlashes);
+        ringShock.enabled=holdFlashes;
+        dialTitle.enabled=objectiveOutline.enabled=!urgent;
+        holdDial.anchoredPosition=urgent ? new Vector2(0,-24) : Vector2.zero;
+        holdDial.localScale=Vector3.one*(urgent ? 1.31f : 1);
+        ringDial.fontSize=urgent ? 62 : 41;
+        ringDial.rectTransform.sizeDelta=urgent ? new Vector2(104,92) : new Vector2(93,55);
+        ringDial.rectTransform.anchoredPosition=new Vector2(0,urgent ? 2 : -10);
+        holdCaption.fontSize=urgent ? 26 : 21;
+        holdCaption.rectTransform.anchoredPosition=new Vector2(0,urgent ? -129 : -76);
+    }
+
+    private void UpdateHoldClock(RiftRound state,double now,bool tied)
+    {
+        float left=Mathf.Max(0,(float)(state.endsAt-now));
+        int tick=state.leader==0 ? RiftRound.Target : Mathf.CeilToInt(left);
+        // A clock correction must not replay a warning. A new hold can have the same leader.
+        if(state.endsAt!=displayed.endsAt) shownTick=-1;
+        if(shownTick>=0 && state.leader!=0) tick=Mathf.Min(tick,shownTick);
+        bool urgent=state.leader!=0 && state.winner==0 && tick>0 && tick<=3;
+        SetUrgentHold(urgent);
+        Color tint=dialTitle.color;
+        holdCaption.color=urgent ? Deep : tint;
+        if(tick!=shownTick)
+        {
+            shownTick=tick;
+            ringDial.text=tied ? "=" : tick.ToString();
+            if(urgent)
+            {
+                finalPlate.color=tint;
+                finalAlarm.mute=audioSource.mute;
+                finalAlarm.volume=audioSource.volume;
+                finalAlarm.pitch=1f+(3-tick)*.095f;
+                finalAlarm.Play();
+            }
+            else if(state.leader!=0 && state.winner==0 && tick>0) Play(tickCue,.62f);
+        }
+        float fraction=Mathf.Clamp01(left-tick+1);
+        float beat=state.leader==0 ? 0 : fraction*fraction*fraction*fraction;
+        ringSweep.fillAmount=urgent ? fraction : state.leader==0 ? 1f : left/(float)RiftRound.HoldSeconds;
+        if(urgent)
+        {
+            if(!holdMotion) beat=0;
+            float punch=beat*(1+.16f*(3-tick));
+            ringDial.transform.localScale=Vector3.one*(1+.27f*punch);
+            ringHalo.transform.localScale=Vector3.one*(1.28f+.55f*punch);
+            for(int i=0;i<2;i++)
+            {
+                finalWings[i].anchoredPosition=Vector2.right*((i==0?-1:1)*(168+42*punch));
+                if(holdFlashes) finalEdges[i].color=new Color(tint.r,tint.g,tint.b,.53f*punch);
+            }
+            if(holdFlashes)
+            {
+                ringShock.transform.localScale=Vector3.one*(1.05f+.83f*(1-beat));
+                ringShock.color=Color.Lerp(tint,Color.white,.55f)*new Color(1,1,1,beat);
+            }
+        }
+        else
+        {
+            ringDial.transform.localScale=Vector3.one*(1+beat*.19f);
+            ringHalo.transform.localScale=Vector3.one*(1+beat*.25f);
+        }
     }
 
     private void DrawRiftRings()
@@ -283,7 +427,7 @@ public sealed partial class BoundaryHUD
         labelPosition.x=Mathf.Clamp(labelPosition.x,-edge,edge);
         bool central=Mathf.Abs(labelPosition.x)<405f;
         labelPosition.y=Mathf.Clamp(labelPosition.y,(central ? 118 : 76)-safe.height*.5f,
-            safe.height*.5f-(central ? 215 : 76));
+            safe.height*.5f-(urgentHold && Mathf.Abs(labelPosition.x)<285 ? 290 : central ? 215 : 76));
         shipMarker.rectTransform.anchoredPosition=labelPosition;
         int meters=Mathf.RoundToInt(Vector3.Distance(localState.Respawning ? objectiveCamera.transform.position : localState.transform.position,state.site));
         if (shipMeters!=meters || shownPreview!=seconds)

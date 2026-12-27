@@ -60,7 +60,7 @@ async function main() {
   const summary=audit({snapshot,ledger});
   assert.equal(summary.rounds,5000);
   assert.equal(snapshot.trophies,50000);
-  assert.equal(snapshot.boxes,550);
+  assert.equal(snapshot.boxes,613);
   assert.equal(snapshot.choices,0);
   assert.ok(snapshot.owned.includes("solmolt") && snapshot.owned.includes("turtle"));
   assert.equal(snapshot.owned.filter(id=>!skins.some(x=>x.id===id)).length,89);

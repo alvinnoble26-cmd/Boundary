@@ -253,14 +253,28 @@ public class AscentTests
     [Test] public void EconomyMatchesPlan()
     {
         var c = AscentCatalog.Load();
-        Assert.AreEqual(103,c.road.Length);
+        Assert.AreEqual(122,c.road.Length);
         Assert.IsTrue(c.road.Select(x=>x.at).SequenceEqual(c.road.Select(x=>x.at).Distinct().OrderBy(x=>x)));
-        Assert.AreEqual(3850,c.road.Where(x=>x.name=="Shards").Sum(x=>x.amount));
-        Assert.AreEqual(50,c.road.Count(x=>x.capsule));
-        Assert.AreEqual(5,c.road.Count(x=>x.HighTier));
-        Assert.IsTrue(c.road.All(x=>x.capsule==(x.at%1000==0)));
+        Assert.IsFalse(c.road.Any(x=>x.name=="Shards"));
+        var capsules=c.road.Where(x=>x.capsule).ToArray();
+        Assert.AreEqual(113,capsules.Length);
+        Assert.AreEqual(68,capsules.Count(x=>x.at<=15000));
+        Assert.IsTrue(c.road.All(x=>x.capsule==(x.dots>0)));
+        CollectionAssert.AreEqual(new[]{10,20,50,125,500},c.capsuleLevels.Select(x=>x.shards));
+        for(int i=0;i<c.capsuleLevels.Length;i++)
+        {
+            var level=c.capsuleLevels[i];
+            Assert.AreEqual(100,level.odds.Sum());
+            Assert.IsTrue(level.odds.All(x=>x>=0));
+            Assert.AreEqual(0,level.odds.Take(i).Sum());
+            Assert.Greater(level.odds[i],0);
+        }
+        Assert.AreEqual(4380,capsules.Sum(x=>x.Level.shards));
+        Assert.AreEqual(611670,capsules.Sum(x=>x.Level.odds.Select((p,i)=>p*c.capsuleLevels[i].shards).Sum()));
+        Assert.AreEqual(5,c.road.Last().dots);
+        Assert.IsTrue(capsules.Where(x=>x.name=="Capsule").All(x=>x.Label==x.Level.name+" capsule"));
         Assert.AreEqual(35300,c.shop.Sum(x=>x.amount));
-        Assert.AreEqual(164,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
+        Assert.AreEqual(183,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
         Assert.AreEqual(AscentCatalog.Chapters.Length,AscentCatalog.Thresholds.Length);
         for (int i=0;i<AscentCatalog.Thresholds.Length;i++) Assert.AreEqual(i,AscentCatalog.Chapter(AscentCatalog.Thresholds[i]));
         foreach(var hero in c.skins)

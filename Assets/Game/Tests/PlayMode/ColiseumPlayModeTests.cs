@@ -64,12 +64,15 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator DysonTeamPractice() => Run("DysonTeamPractice");
     [UnityTest] public IEnumerator RiftTeamPractice() => Run("RiftTeamPractice");
     [UnityTest] public IEnumerator RiftRingRound() => Run("RiftRingRound");
+    [UnityTest] public IEnumerator RiftLandingsSurviveFlare() => Run("RiftLandingsSurviveFlare");
     [UnityTest] public IEnumerator ResultRequeuesOnceWithModeSizeAndFreshAttempt() => Run("ResultRequeuesOnceWithModeSizeAndFreshAttempt");
     [UnityTest] public IEnumerator TeamModeMenu() => Run("TeamModeMenu");
+    [UnityTest] public IEnumerator PracticeMatchesMultiplayerButtons() => Run("PracticeMatchesMultiplayerButtons");
     [UnityTest] public IEnumerator TeamVictorySplitScreen() => Run("TeamVictorySplitScreen");
     [UnityTest] public IEnumerator TouchMovementAndJumps() => Run("TouchMovementAndJumps");
     [UnityTest] public IEnumerator FighterMovementTuning() => Run("FighterMovementTuning");
     [UnityTest] public IEnumerator ArenaDashSpeedAndDurations() => Run("ArenaDashSpeedAndDurations");
+    [UnityTest] public IEnumerator VoidRecoveryClimb() => Run("VoidRecoveryClimb");
     [UnityTest] public IEnumerator StationRampAndWallContacts() => Run("StationRampAndWallContacts");
     [UnityTest] public IEnumerator FieldArtPreview() => Run("FieldArtPreview");
     [UnityTest] public IEnumerator FloorUndersides() => Run("FloorUndersides");
@@ -97,6 +100,7 @@ public sealed class ColiseumPlayModeTests
     [UnityTest,Timeout(900000)] public IEnumerator RenderedObjectiveDuel() => Run("RenderedObjectiveDuel");
     [UnityTest] public IEnumerator OperatorCanGrabAndRelease() => Run("OperatorCanGrabAndRelease");
     [UnityTest] public IEnumerator TimedRescuePods() => Run("TimedRescuePods");
+    [UnityTest] public IEnumerator ColiseumEscapeWarning() => Run("ColiseumEscapeWarning");
     [UnityTest] public IEnumerator PoolingAndLightingProfile() => Run("PoolingAndLightingProfile");
     [UnityTest] public IEnumerator ModularTerrainProfile() => Run("ModularTerrainProfile");
     [UnityTest] public IEnumerator RenderedSlabLanding() => Run("RenderedSlabLanding");

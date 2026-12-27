@@ -36,6 +36,7 @@ public class SfxManager : MonoBehaviour
     [SerializeField] private AudioClip baseDissolve;
 
     private AudioClip dashRush;
+    private AudioClip deathImpact;
     private AudioSource source;
     private AudioSource voidLoopSource;
 
@@ -54,6 +55,8 @@ public class SfxManager : MonoBehaviour
 
         source.playOnAwake = false;
         source.spatialBlend = 0f;
+        if (!Application.isBatchMode)
+            deathImpact = Resources.Load<AudioClip>("Boundary/DeathImpact");
 
         GameObject voidEmitter = new GameObject("Void Loop SFX", typeof(AudioSource));
         voidEmitter.transform.SetParent(transform, false);
@@ -160,7 +163,10 @@ public class SfxManager : MonoBehaviour
 
     public static void PlayTeleport(Vector3 position) =>
         I?.PlayWorld(I.teleport, position, 1f, -1f, AbilitySoundMaxDistance);
-    public static void PlayLethalHit() => I?.Play(I.lethalHit);
+    public static void PlayLethalHit()
+    {
+        if (I) I.Play(I.deathImpact ? I.deathImpact : I.lethalHit);
+    }
     public static void PlayBlackHoleThrow(Vector3 position) =>
         I?.PlayWorld(I.blackHoleThrow, position, 1f, -1f, AbilitySoundMaxDistance);
     public static void PlayAttractThrow(Vector3 position) =>

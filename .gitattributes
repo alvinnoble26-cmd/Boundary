@@ -92,3 +92,4 @@
 "Assets/Game/Resources/Boundary/StoneChip.wav" -filter -diff -merge -text
 "Assets/Game/Resources/Boundary/StoneCrush.wav" -filter -diff -merge -text
 "Assets/Game/Resources/Boundary/StoneThud.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/DeathImpact.wav" -filter -diff -merge -text

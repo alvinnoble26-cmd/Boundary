@@ -1,7 +1,7 @@
 "use strict";
 
 const {randomInt, randomUUID, createHash} = require("node:crypto");
-const {road, shop, choices, skins, mastery, bundles} = require("./ascent.json");
+const {road, shop, choices, skins, mastery, bundles, capsuleLevels} = require("./ascent.json");
 const teams = require("./team-match");
 const packs = new Map([500,2600,5300].map(n => ["com.alvin.entropy.shards." + n,n]));
 const wallet = (db,uid) => db.collection("ascentPlayers").doc(uid);
@@ -66,11 +66,12 @@ function check(ok) { if (!ok) throw new Error("Invalid Ascent operation"); }
 
 // A free capsule rolls once at settlement. Animation, acknowledgements and retries
 // cannot alter the outcome. The skin roll is independent of the Shard tier.
-function draw(p,random=randomInt,alreadyOwned=new Set(),id="",highTier=false) {
-  const roll = random(100);
-  const tier = highTier ? (roll < 80 ? 3 : 4) :
-    roll < 55 ? 0 : roll < 82 ? 1 : roll < 94 ? 2 : roll < 99 ? 3 : 4;
-  const shards = [10,20,50,125,500][tier];
+function draw(p,random=randomInt,alreadyOwned=new Set(),id="",dots=1) {
+  // The catalog row sets the minimum. A ticket can only upgrade the prize.
+  const odds = capsuleLevels[dots-1].odds;
+  let roll = random(100), tier = dots-1;
+  while (roll >= odds[tier]) roll -= odds[tier++];
+  const shards = capsuleLevels[tier].shards;
   let skin = "";
   if (random(100) === 0) {
     const pool = capsuleSkins.filter(x => !alreadyOwned.has(x.id) && !p.owned.includes(x.id));
@@ -117,20 +118,19 @@ function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned}
   const grants = nodes.map(x => x.id);
   const match = round <= 20 ? (won ? 9 : 5) : 0;
   const daily = round === 1 ? 20 : round === 2 ? 10 : 0;
-  let milestones = 0;
+  const milestones = 0; // Kept in match receipts for existing clients.
   const capsules = [];
   const priorChoices = p.choices;
-  function capsule(highTier=false) {
-    const result = draw(p,random,alreadyOwned,slot+"-"+capsules.length,highTier);
+  function capsule(dots=1) {
+    const result = draw(p,random,alreadyOwned,slot+"-"+capsules.length,dots);
     capsules.push(result);
     if (result.skin) grants.push(result.skin);
     if (result.crest) grants.push(result.crest);
   }
   if (round === 3) capsule();
   for (const item of nodes) {
-    if (item.name === "Shards") milestones += item.amount;
-    else if (item.name !== "Capsule" && !p.owned.includes(item.id)) p.owned.push(item.id);
-    if (item.capsule) capsule(item.at % 10000 === 0);
+    if (item.name !== "Capsule" && !p.owned.includes(item.id)) p.owned.push(item.id);
+    if (item.capsule) capsule(item.dots);
     if (item.skin && !p.owned.includes(item.skin)) {
       p.owned.push(item.skin);
       grants.push(item.skin);
@@ -301,10 +301,10 @@ function claimRoad(tx,db,ref,p,id,known) {
     grants.push(key);
     if (source) persistSkin(tx,db,ref.id,key,source,time);
   }
-  if (!goal && node.name !== "Shards" && node.name !== "Capsule") give(id);
+  if (!goal && node.name !== "Capsule") give(id);
   give(node.skin,"road");
   give(node.crest);
-  const drop = goal || node.capsule ? draw(p,randomInt,known,id,node.at%10000===0) : null;
+  const drop = goal || node.capsule ? draw(p,randomInt,known,id,node.dots) : null;
   if (drop) {
     (p.roadReveals ??= []).push(drop);
     if (drop.crest) grants.push(drop.crest);
@@ -313,7 +313,7 @@ function claimRoad(tx,db,ref,p,id,known) {
       grants.push(drop.skin);
     }
   }
-  const earned = (node.name==="Shards" ? node.amount : 0)+(drop?.shards || 0);
+  const earned = drop?.shards || 0;
   p.earned += earned;
   claims.push(id);
   remember(p,grants);

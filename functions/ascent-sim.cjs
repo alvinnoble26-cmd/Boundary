@@ -24,8 +24,8 @@ for(const rate of [30,50,70]) {
     series.sort((a,b)=>a-b);
     console.log(rate+"% wins",metric,"p05/median/p95",series[499],series[4999],series[9499]);
   }
-  // One Road capsule per thousand trophies, plus the unchanged daily draw.
-  const expected={30:[20,14,34,4596],50:[16,13,31,4947],70:[13,12,29,5257]};
+  // 113 ranked Road capsules plus the third-duel draw, excluding the optional shop daily.
+  const expected={30:[20,19,37,4146],50:[16,17,35,4421],70:[13,15,32,4726]};
   assert.deepEqual(Object.values(metrics).map(series=>series[4999]),expected[rate]);
 }
 

@@ -13,7 +13,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
     {
         "<b>TELEPORT</b>  •  4s cooldown\nAim where you want to go, then activate. After a 0.25s wind-up, you teleport to a valid open destination. A failed destination still uses the cooldown.",
         // Slide is currently disabled and intentionally omitted from the guide.
-        "<b>DASH</b>  •  2.5s cooldown\nUse on the ground or in the air. Dash immediately in your movement/aim direction for a 0.5s burst while preserving useful sideways momentum.",
+        $"<b>DASH</b>  •  {DashAbility.ColiseumCooldownSeconds}s cooldown\nUse on the ground or in the air. Dash immediately in your movement/aim direction for a 0.5s burst while preserving useful sideways momentum.",
         "<b>BLACK HOLE</b>  •  3.5s cooldown\nThrow a five-second black hole straight along your aim. It damages players immediately on contact and can consume movable arena cubes. Each loadout spawn carries five throws.",
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>ATTRACT</b>\nRip nearby city panels inward. Debris orbits as a shield for two seconds, then launches toward your aim.",
@@ -25,7 +25,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
 #else
         "<b>REPEL</b>  •  3s cooldown\nSurround yourself with a red repulsion field. It builds up for 0.5s, during which you are immune to all damage, then bursts, pushing players, hazards, and movable objects away from you; lighter and closer objects move the most.",
 #endif
-        $"<b>GRAPPLE</b>  •  3s cooldown\nAim at a valid surface or movable target within {GrappleAbility.MaximumRange}m. Pull yourself to a surface or pull a movable target toward you. Jump to release while keeping your momentum.",
+        $"<b>GRAPPLE</b>  •  {GrappleAbility.CooldownSeconds}s cooldown\nAim at a valid surface or movable target within {GrappleAbility.MaximumRange}m. Pull yourself to a surface or pull a movable target toward you. Jump to release while keeping your momentum.",
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>HOLLOW</b>\nAim and release to charge the City Carver. The beam vaporizes a corridor, throws molten rim fragments into stasis and blacks out damaged sectors.",
 #else

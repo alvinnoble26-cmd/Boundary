@@ -17,6 +17,8 @@ public sealed class FixedJoystickLayout : MonoBehaviour
             ControlLayoutSettings.ApplyToGameCanvas(canvas);
 
         OnScreenStick stick = GetComponent<OnScreenStick>();
+        // Allow more thumb travel without enlarging the hit area or moving saved controls.
+        stick.movementRange = 100f;
         stick.behaviour = OnScreenStick.Behaviour.RelativePositionWithStaticOrigin;
         stick.useIsolatedInputActions = true;
     }

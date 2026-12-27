@@ -1017,7 +1017,8 @@ public static partial class ColiseumPlayScenarios
                 yield return Until(()=>Object.FindFirstObjectByType<ColiseumLoadoutMenu>(),"Touch navigation did not reach loadout",3);
                 yield return new WaitForSecondsRealtime(1.1f);
                 var loadout = Object.FindFirstObjectByType<ColiseumLoadoutMenu>();
-                Assert.AreEqual("Grapple · 3s", loadout.transform.Find("Base kit controls/Grapple base move/Action").GetComponent<TMPro.TMP_Text>().text);
+                Assert.AreEqual("Dash · 3.125s", loadout.transform.Find("Base kit controls/Dash base move/Action").GetComponent<TMPro.TMP_Text>().text);
+                Assert.AreEqual("Grapple · 3.75s", loadout.transform.Find("Base kit controls/Grapple base move/Action").GetComponent<TMPro.TMP_Text>().text);
                 yield return CaptureDomainView("mobile-loadout-notch");
                 LoadoutManager.I.Clear();
                 var list = Object.FindFirstObjectByType<ColiseumLoadoutMenu>().transform.Find("Tactical abilities/Cards");

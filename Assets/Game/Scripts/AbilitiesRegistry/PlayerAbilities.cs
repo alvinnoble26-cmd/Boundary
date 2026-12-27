@@ -2701,7 +2701,7 @@ private void ActivateNetworkThrow(AbilityId id, Vector3 spawnPosition, Vector3 a
 [ObserversRpc]
 private void ObserversActivateAbility(AbilityId id, Vector3 aimDirection)
 {
-    if (id == AbilityId.Dash) coliseumControls?.MarkUsed(id, CityCooldown(2.5f));
+    if (id == AbilityId.Dash) coliseumControls?.MarkUsed(id, CityCooldown(DashAbility.ColiseumCooldownSeconds));
     AbilityFeedback.NoteCast(id, isOwner, transform.position);
 
     // In the metropolis, the host already played the effects during simulation.

@@ -26,6 +26,9 @@ public sealed partial class BoundaryPlayerState
     internal Vector3 RespawnSite=>arrival.value.site;
     public float RespawnRemaining=>BoundaryMatchController.Instance ?
         Mathf.Max(0,(float)(arrival.value.deadline-BoundaryMatchController.Instance.NetworkTime)) : 0;
+    private const float FallPenalty = 4f, CombatPenalty = 6f;
+    internal float DeathImpactWeight => Respawning ? Mathf.Clamp01(1f -
+        ((VoidRespawn ? FallPenalty : CombatPenalty) - RespawnRemaining) / .55f) : 0f;
 
     private void BeginColiseumRespawn(BoundaryMatchController match,bool voidFall)
     {
@@ -45,7 +48,7 @@ public sealed partial class BoundaryPlayerState
         SetState(BoundaryKnockoutState.Consumed);
         match.TryGetFlagshipRespawn(this, out var site);
         nextLandingCheck = match.NetworkTime + .25;
-        arrival.value=new Arrival {deadline=match.NetworkTime+(voidFall ? 4d : 6d),
+        arrival.value=new Arrival {deadline=match.NetworkTime+(voidFall ? FallPenalty : CombatPenalty),
             site=site,waiting=true,fall=voidFall};
         HideForArrival();
     }
@@ -58,6 +61,8 @@ public sealed partial class BoundaryPlayerState
         // waiting do not replay a knockout. A fall has no attributed attacker.
         if (SystemInfo.graphicsDeviceType!=UnityEngine.Rendering.GraphicsDeviceType.Null)
         {
+            if (isOwner && !IsCpu && !Application.isBatchMode && DeathImpactWeight > 0)
+                PlayLocalLethalFeedback();
             GetComponent<AscentAppearance>()?.SetRespawning(true);
             if (!VoidRespawn && TryGetOpponent(this,out var opponent))
                 opponent.GetComponent<AscentAppearance>()?.OnOpponentEliminated(transform);
@@ -167,6 +172,7 @@ public sealed partial class BoundaryPlayerState
     public bool VoidRespawn=>false;
     internal Vector3 RespawnSite=>transform.position;
     public float RespawnRemaining=>0;
+    internal float DeathImpactWeight=>0;
     private bool TickColiseumRespawn()=>false;
     private void ClearRespawnPresentation() {}
     private void BeginColiseumRespawn(BoundaryMatchController match,bool voidFall) {}

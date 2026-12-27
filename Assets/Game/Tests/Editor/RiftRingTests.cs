@@ -5,6 +5,37 @@ using UnityEngine;
 public sealed class RiftRingTests
 {
     [Test]
+    public void FinalAlarmIsDistinctAndLouderThanTheFullVolumeRingTick()
+    {
+        var factory=typeof(BoundaryHUD).GetMethod("CreateRiftAlarm",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var alarm=(AudioClip)factory.Invoke(null,null);
+        try
+        {
+            float Rms(AudioClip clip)
+            {
+                var pcm=new float[clip.samples*clip.channels];
+                Assert.IsTrue(clip.GetData(pcm,0));
+                float energy=0, peak=0;
+                foreach(float sample in pcm)
+                {
+                    energy+=sample*sample;
+                    peak=Mathf.Max(peak,Mathf.Abs(sample));
+                }
+                Assert.Less(peak,.95f);
+                return Mathf.Sqrt(energy/pcm.Length);
+            }
+            var tick=Resources.Load<AudioClip>("Boundary/RingTick");
+            Assert.AreNotSame(tick,alarm);
+            Assert.That(alarm.length,Is.InRange(.3f,.55f));
+            float gain=20*Mathf.Log10(Rms(alarm)/Rms(tick));
+            Debug.Log($"Rift final alarm compared with the previous final tick: {gain:F2} dB RMS");
+            Assert.That(gain,Is.InRange(5f,9f));
+        }
+        finally { Object.DestroyImmediate(alarm); }
+    }
+
+    [Test]
     public void TenRequiresAnUninterruptedLeadAndElevenBreaksTheTie()
     {
         var s = new RiftRound();
@@ -101,6 +132,36 @@ public sealed class RiftRingTests
             Assert.IsTrue(sites.Add(p));
         }
         Assert.AreEqual(20,sites.Count);
+    }
+
+    [Test] public void PhysicsOnlyLandingsMatchEveryPickupAndAcceptGrapples()
+    {
+        var root = new GameObject("Rift physics test");
+        try
+        {
+            using var geometry = new ColiseumGeometry(root.transform, false);
+            typeof(RiftRound).Assembly.GetType("RiftLandings", true)
+                .GetMethod("Build", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(null, new object[] { geometry, false });
+            Physics.SyncTransforms();
+            Assert.IsEmpty(root.GetComponentsInChildren<Renderer>());
+            var pads = root.GetComponentsInChildren<MeshCollider>();
+            Assert.AreEqual(RiftRound.SiteCount, pads.Length);
+            for (int i = 0; i < pads.Length; i++)
+            {
+                var pad = pads[i];
+                Assert.AreEqual(3, pad.gameObject.layer);
+                Assert.IsFalse(pad.isTrigger);
+                Assert.IsNull(pad.attachedRigidbody);
+                Assert.AreEqual(7.2f, pad.bounds.size.x, .05f);
+                Assert.AreEqual(7.2f, pad.bounds.size.z, .05f);
+                var origin = RiftRound.DeckPoint(i) + Vector3.up * 2f;
+                Assert.IsTrue(pad.Raycast(new Ray(origin, Vector3.down), out var hit, 2f));
+                Assert.IsTrue(GrappleAbility.IsColiseumAnchor(hit.point));
+                Assert.That(hit.normal.y, Is.GreaterThan(.99f));
+            }
+        }
+        finally { Object.DestroyImmediate(root); }
     }
 
     [Test] public void RingVisualAndFourCuesAreImported()

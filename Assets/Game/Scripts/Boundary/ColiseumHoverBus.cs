@@ -8,9 +8,10 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class ColiseumHoverBus : MonoBehaviour
 {
-    public const int OrbitalCarCount = 2;
+    public const int OrbitalCarCount = 3;
     public const int ExpressCar = OrbitalCarCount;
-    public const int CarCount = OrbitalCarCount + 1;
+    public const int ExpressCarCount = 3;
+    public const int CarCount = OrbitalCarCount + ExpressCarCount;
     public const double ExpressDwellSeconds = 2.8d;
     private const double ExpressSpeedMultiplier = 1.5d;
     public const double ExpressTravelSeconds = 8d / ExpressSpeedMultiplier;
@@ -55,14 +56,21 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     internal Vector3 PhysicsWorldPoint(int index, Vector3 local) =>
         cars[index].position + cars[index].rotation * local;
 
+    // Offset the clock, not the angle: all three coaches must stop on the same eight platforms.
+    internal static double OrbitalPhase(int car, double seconds) =>
+        (Math.Max(0d, seconds) + car * (double)LapSeconds / OrbitalCarCount) % LapSeconds;
+
+    internal static double ExpressPhase(int car, double seconds) =>
+        (Math.Max(0d, seconds) + ExpressStartPhase + (car - ExpressCar) * ExpressCycleSeconds / ExpressCarCount) % ExpressCycleSeconds;
+
     public static float AngleAt(int carIndex, double seconds)
     {
-        double local = Math.Max(0d, seconds) % LapSeconds;
+        double local = OrbitalPhase(carIndex, seconds);
         double leg = TravelSeconds + DwellSeconds;
         int stop = (int)(local / leg);
         float u = Mathf.Clamp01((float)((local - stop * leg - DwellSeconds) / TravelSeconds));
         float eased = u * u * (3f - 2f * u);
-        return 22.5f + (stop + eased + carIndex * (StopCount / OrbitalCarCount)) * (360f / StopCount);
+        return 22.5f + (stop + eased) * (360f / StopCount);
     }
 
     public static Vector3 DockPoint(int stop) =>
@@ -138,9 +146,11 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         return point;
     }
 
-    public static Vector3 ExpressPoint(double seconds)
+    public static Vector3 ExpressPoint(double seconds) => ExpressPoint(ExpressCar, seconds);
+
+    public static Vector3 ExpressPoint(int car, double seconds)
     {
-        double phase = (Math.Max(0d, seconds) + ExpressStartPhase) % ExpressCycleSeconds;
+        double phase = ExpressPhase(car, seconds);
         if (phase <= ExpressUpperArrival)
             return ExpressTrack(Mathf.SmoothStep(0, 1, (float)((phase - ExpressDwellSeconds) / ExpressTravelSeconds)));
 
@@ -179,13 +189,15 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         BuildExpressRails(geo);
         for (int i = 0; i < CarCount; i++)
         {
-            Transform cabin = Child(geo.Root, i == ExpressCar ? "Sphere express" : "Hover-Bus " + (i + 1));
+            string name = i < ExpressCar ? "Hover-Bus " + (i + 1) :
+                i == ExpressCar ? "Sphere express" : "Sphere express " + (i - ExpressCar + 1);
+            Transform cabin = Child(geo.Root, name);
             var body = cabin.gameObject.AddComponent<Rigidbody>();
             body.isKinematic = true;
             body.useGravity = false;
             body.interpolation = RigidbodyInterpolation.None;
             bus.cars[i] = body;
-            bus.BuildCabin(cabin, geo);
+            bus.BuildCabin(cabin, geo, i % OrbitalCarCount);
         }
         bus.SetClock(0, 0d);
     }
@@ -376,7 +388,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 
     private static readonly float[] GuideRadii = { Radius - 1.22f, Radius + 1.22f };
 
-    private void BuildCabin(Transform cabin, ColiseumGeometry geo)
+    private void BuildCabin(Transform cabin, ColiseumGeometry geo, int service)
     {
         var hull = geo.Visuals ? new CoachMesh() : null;
         var frame = geo.Visuals ? new CoachMesh() : null;
@@ -406,7 +418,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             }
         }
         // Exterior armor and the window bank are part of the moving compound.
-        // All three cars use the same geometry on a rendered or headless peer.
+        // All cars use the same geometry on a rendered or headless peer.
         void Support(string name,Vector3 center,Vector3 size)
         {
             var child=Child(cabin,name);
@@ -480,7 +492,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         Attach(cabin, hull, geo.Material(ColiseumFinish.Slate), "Armored hull");
         Attach(cabin, frame, geo.Material(ColiseumFinish.Obsidian), "Window framing");
         Attach(cabin, lamp, geo.Material(ColiseumFinish.Cyan), "Cabin lighting");
-        Attach(cabin, gold, geo.Material(ColiseumFinish.Gold), "Marker lights");
+        var marker = service == 0 ? ColiseumFinish.Gold : service == 1 ? ColiseumFinish.Magenta : ColiseumFinish.Violet;
+        Attach(cabin, gold, geo.Material(marker), "Marker lights");
     }
 
     private static void Surface(Transform cabin, string name, float x, float top, float length, float width,
@@ -544,9 +557,9 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         bool continuous = hasClock && epoch == departure && time >= ElapsedSeconds && time - ElapsedSeconds <= 0.25d;
         for (int i = 0; i < CarCount; i++)
         {
-            bool express = i == ExpressCar;
+            bool express = i >= ExpressCar;
             float angle = express ? 0f : AngleAt(i, time);
-            Vector3 center = express ? ExpressPoint(time) : ColiseumGeometry.Polar(angle, Radius, DeckY);
+            Vector3 center = express ? ExpressPoint(i, time) : ColiseumGeometry.Polar(angle, Radius, DeckY);
             Quaternion facing = express ? ExpressYaw : Quaternion.Euler(0, angle, 0);
             Pose next = new Pose(transform.TransformPoint(center), transform.rotation * facing);
             beforePrevious[i] = continuous ? previous[i] : next;

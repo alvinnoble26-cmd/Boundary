@@ -1127,6 +1127,7 @@ public static partial class ColiseumPlayScenarios
         yield return StartHost(liveCombat:true,autonomous:true,rift:rift,teams:true);
         var match=BoundaryMatchController.Instance;
         yield return Until(() => rift ? match.Rings.active : match.Stars.active,"Practice objective did not start",6);
+        Assert.AreEqual(rift, GameObject.Find("Rift landing") != null);
         Assert.AreEqual(4,GameManager.I.RequiredPlayerObjects);
         Assert.AreEqual(1,PurrNet.NetworkManager.main.playerCount);
         var roster=Object.FindObjectsByType<BoundaryPlayerState>(FindObjectsSortMode.None);
@@ -1193,8 +1194,35 @@ public static partial class ColiseumPlayScenarios
         GameManager.I.RequestPlayAgain();
         yield return Until(() => GameManager.I.State==GameManager.GameState.Playing && BoundaryMatchController.Instance &&
             (rift ? BoundaryMatchController.Instance.Rings.active : BoundaryMatchController.Instance.Stars.active),"Practice rematch lost mode",45);
+        Assert.AreEqual(rift, GameObject.Find("Rift landing") != null);
         Assert.AreEqual(4,GameManager.I.RequiredPlayerObjects);
         Assert.AreEqual(3,Object.FindObjectsByType<BoundaryCpuController>(FindObjectsSortMode.None).Length);
+    }
+
+    public static IEnumerator RiftLandingsSurviveFlare()
+    {
+        yield return StartHost(liveCombat:true,rift:true);
+        var match = BoundaryMatchController.Instance;
+        yield return Until(() => match.Rings.active, "No Rift objective", 5);
+        var kit = rider.GetComponent<PlayerAbilities>();
+        var site = match.Rings.site;
+        var top = site - Vector3.up * 1.35f;
+        Assert.Greater(match.ServerFracture(CityImpactKind.Hollow, site, Vector3.down, 105, null, 8), 0,
+            "The surrounding terrace must still fracture");
+        yield return new WaitForSeconds(.5f);
+        Assert.IsTrue(Physics.Raycast(site, Vector3.down, out var hit, 2, Ground, QueryTriggerInteraction.Ignore));
+        Assert.AreEqual("Rift landing", hit.collider.name);
+        Assert.IsTrue(hit.collider.GetComponent<MeshRenderer>().enabled);
+        object[] ray = { top + Vector3.up * 3 + Vector3.right * 2, Vector3.down, 5f, null };
+        Assert.IsTrue((bool)Server(kit, "GrappleRay", ray));
+        Assert.AreSame(hit.collider, ((RaycastHit)ray[3]).collider);
+        object[] anchor = { ray[3], false, null, null };
+        Assert.IsTrue((bool)Server(kit, "TryResolveGrappleTarget", anchor));
+        Assert.IsFalse((bool)anchor[1], "The grapple should attach to a static surface");
+        Place(rider, top);
+        yield return Until(() => rider.IsGrounded, "Could not stand on the exposed landing", 2);
+        yield return Until(() => match.Rings.Cyan == 1, "Ring unreachable after a flare", 7);
+        Assert.IsTrue(hit.collider.enabled && rider.IsGrounded, "Pickup removed the landing");
     }
 
     public static IEnumerator RiftRingRound()
@@ -1231,6 +1259,15 @@ public static partial class ColiseumPlayScenarios
             Assert.IsTrue(Physics.Raycast(point,Vector3.down,out var floor,2,Ground,QueryTriggerInteraction.Ignore),
                 $"Missing deck under {point}");
             Assert.Greater(floor.normal.y,.8f);
+            Assert.AreEqual("Rift landing", floor.collider.name);
+            Assert.AreEqual("Rift jade alloy", floor.collider.GetComponent<Renderer>().sharedMaterial.name);
+            Assert.AreEqual(1.35f, floor.distance, .01f);
+            for (int angle = 0; angle < 360; angle += 45)
+            {
+                var edge = point + ColiseumGeometry.Polar(angle, 3.35f, 0);
+                Assert.IsTrue(Physics.Raycast(edge, Vector3.down, out var support, 2, Ground, QueryTriggerInteraction.Ignore));
+                Assert.AreSame(floor.collider, support.collider, $"Blocked or missing landing at {edge}");
+            }
             Assert.IsFalse(Physics.CheckSphere(point,1.05f,Ground,QueryTriggerInteraction.Ignore),$"Blocked site {point}");
         }
         var field=typeof(BoundaryMatchController).GetField("rings",PrivateInstance);
@@ -1266,13 +1303,38 @@ public static partial class ColiseumPlayScenarios
         yield return Until(() => match.Rings.leader==1,"No hold at ten",3);
         yield return new WaitForSecondsRealtime(1.4f);
         yield return CaptureRift("rift-hold");
-        Assert.AreEqual("HOLD THE LEAD",GameObject.Find("Rift Rings/Objective").GetComponent<UnityEngine.UI.Text>().text);
+        var objective=GameObject.Find("Rift Rings/Objective").GetComponent<UnityEngine.UI.Text>();
+        var dial=objective.transform.parent.Find("Hold dial/Countdown").GetComponent<UnityEngine.UI.Text>();
+        var alarm=objective.transform.parent.Find("Final seconds").GetComponent<AudioSource>();
+        Assert.AreEqual("HOLD THE LEAD",objective.text);
+        Assert.IsFalse(alarm.isActiveAndEnabled);
+        int regularSize=dial.fontSize;
+        var deadline=match.Rings.endsAt;
+        float pitch=0;
+        for(int second=3;second>=1;second--)
+        {
+            yield return Until(()=>match.NetworkTime>=deadline-second,"Hold did not reach "+second,6);
+            yield return null;
+            Assert.AreEqual(second.ToString(),dial.text);
+            Assert.Greater(dial.fontSize,regularSize);
+            Assert.IsTrue(alarm.isActiveAndEnabled);
+            Assert.AreEqual("Rift final alarm",alarm.clip.name);
+            Assert.Greater(alarm.pitch,pitch);
+            pitch=alarm.pitch;
+            Assert.AreEqual(deadline,match.Rings.endsAt,"The presentation cannot change the hold");
+            yield return CaptureRift("rift-final-"+second);
+        }
+        yield return new WaitForSecondsRealtime(.38f);
         Place(bot,match.Rings.site-Vector3.up*1.35f);
         yield return Until(() => match.Rings.Orange==10,"No tie",7);
         Assert.Zero(match.Rings.leader);
         Assert.Zero(match.Rings.endsAt);
         yield return null;
         Assert.AreEqual("BREAK THE TIE",GameObject.Find("Rift Rings/Objective").GetComponent<UnityEngine.UI.Text>().text);
+        Assert.IsFalse(alarm.isActiveAndEnabled);
+        Assert.IsFalse(alarm.isPlaying);
+        Assert.AreEqual(regularSize,dial.fontSize);
+        Assert.AreEqual("=",dial.text);
         yield return CaptureRift("rift-tie");
         var position=match.Rings.site;
         Place(rider,Quaternion.AngleAxis(4,Vector3.up)*position-Vector3.up*1.35f);
@@ -1289,6 +1351,33 @@ public static partial class ColiseumPlayScenarios
         yield return Until(() => match.NetworkTime>match.Rings.opensAt,"Waiting for live marker",7);
         yield return new WaitForSecondsRealtime(.15f);
         yield return CaptureRift("rift-open");
+
+        // Join an opposing hold mid-beat, then interrupt it before the sound ends.
+        state=match.Rings;
+        state.Add(-1,1);
+        state.Resolve(match.NetworkTime-7.3);
+        state.opensAt=match.NetworkTime+5;
+        bool motion=EZTheme.MotionEnabled;
+        try
+        {
+            EZTheme.MotionEnabled=false;
+            field.SetValue(match,state);
+            yield return null;
+            Assert.AreEqual("STOP THE HOLD",objective.text);
+            Assert.AreEqual("3",dial.text);
+            Assert.AreEqual(Vector3.one,dial.transform.localScale);
+            Assert.IsTrue(alarm.isActiveAndEnabled);
+            Assert.IsFalse(objective.transform.parent.Find("Hold dial/Impact wave").GetComponent<UnityEngine.UI.Image>().enabled);
+            yield return CaptureRift("rift-final-defend");
+            state.Add(1,1);
+            state.Resolve(match.NetworkTime);
+            field.SetValue(match,state);
+            yield return null;
+            Assert.IsFalse(alarm.isPlaying);
+            Assert.IsFalse(alarm.isActiveAndEnabled);
+            Assert.AreEqual("BREAK THE TIE",objective.text);
+        }
+        finally { EZTheme.MotionEnabled=motion; }
     }
 
     public static IEnumerator ResultRequeuesOnceWithModeSizeAndFreshAttempt()
@@ -1401,6 +1490,51 @@ public static partial class ColiseumPlayScenarios
         typeof(GameManager).GetField("onlineCapacity",PrivateInstance).SetValue(game,2);
         typeof(GameManager).GetProperty("RiftMatch",PrivateInstance).SetValue(game,false);
         yield return null;
+    }
+
+    public static IEnumerator PracticeMatchesMultiplayerButtons()
+    {
+        yield return EnterPracticeMenu();
+        yield return Until(() => EZRunner.Main && EZRunner.Main.enabled, "Menu styling did not finish", 8);
+        var canvas = GameObject.Find("Canvas").transform;
+        var panel = (RectTransform)canvas.Find("MuiltiplayerMenu");
+        canvas.Find("MainMenu").gameObject.SetActive(false);
+        canvas.Find("StartMenu").gameObject.SetActive(false);
+        panel.gameObject.SetActive(true);
+        var output = System.IO.Path.Combine(Application.dataPath, "../Artifacts/ColiseumCaptures");
+        System.IO.Directory.CreateDirectory(output);
+        foreach (var size in new[] { new Vector2Int(1950, 900), new Vector2Int(1200, 900) })
+        {
+            using var viewport = new PhoneViewport(size.x, size.y);
+            // Let the multiplayer panel finish its staggered button entrance.
+            yield return new WaitForSecondsRealtime(1.25f);
+            Canvas.ForceUpdateCanvases();
+            EZLayouts.Apply(panel);
+            Vector2 Pixels(Transform parent, string name) =>
+                ((RectTransform)parent.Find(name)).rect.size * parent.GetComponentInParent<Canvas>().scaleFactor;
+            var pairs = new[] { ("Dyson","Dyson"), ("Grab","Grab"), ("Random Match","CPU"),
+                ("Team Match","CPU 2v2"), ("JOIN","Playground"), ("BackButton (4)","Back") };
+            var expected = System.Array.ConvertAll(pairs, pair => Pixels(panel, pair.Item1));
+            yield return new WaitForEndOfFrame();
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(output, $"multiplayer-{size.x}.png"));
+            yield return null;
+            panel.Find("PracticeButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            yield return new WaitForSecondsRealtime(.5f);
+            var practice = GameObject.Find("Practice Mode").transform;
+            yield return new WaitForEndOfFrame();
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(output, $"practice-{size.x}.png"));
+            yield return null;
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                var name = pairs[i].Item2;
+                var actual = Pixels(practice, name);
+                Assert.Less(Vector2.Distance(expected[i], actual), 1f, $"{size} {name}: {expected[i]} vs {actual}");
+                Assert.IsFalse(practice.Find(name).GetComponentInChildren<TMPro.TMP_Text>().isTextTruncated, name);
+            }
+            practice.Find("Back").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(panel.gameObject.activeInHierarchy);
+        }
     }
 
     public static IEnumerator TeamModeMenu()
@@ -1685,7 +1819,7 @@ public static partial class ColiseumPlayScenarios
         body.position=brain.transform.position=new Vector3(ledge.x,BoundarySkyline.HorizonY-2,ledge.z);
         body.linearVelocity=Vector3.zero;
         Physics.SyncTransforms();
-        yield return Until(()=>state.Respawning,"Missing void penalty",1);
+        yield return Until(()=>state.Respawning,"Missing void penalty after escape window",5);
         // Move the ship after the penalty starts. The landing must use its new position.
         Vector3 initialShip = director.Stars.ship;
         Server(director, "StarImpulse", rider.GetComponent<BoundaryPlayerState>(), initialShip,

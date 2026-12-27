@@ -8,6 +8,10 @@ release. `StoneChip`, `StoneCrush` and `StoneThud` cover masonry sounds.
 `GlassBreak` plays on fracture and `GlassTick` on glass contact. Piece spawns
 are silent. The original bank entries below remain available for legacy uses.
 
+`DeathImpact` is a mono ElevenLabs elimination effect with a low armor hit and a
+descending rumble. The local player hears it once on death. The arrival cue
+remains separate. The four-second arena warning uses the existing horizon cue.
+
 | Path | Timing | Integration | Duration (seconds) | Prompt |
 |---|---|---|---|---|
 | Assets/SFX/sfx_tile_fracture_impact.mp3 | Confirmed tile fracture | CityFractureEffects.cs, structureShatter | 1.2 | A heavy paving tile snaps with a sharp concrete crack and a low structural thump. |

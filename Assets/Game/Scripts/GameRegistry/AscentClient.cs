@@ -10,14 +10,20 @@ public class AscentCatalog
 {
     [Serializable] public class Item
     {
-        public int at, amount;
+        public int at, amount, dots;
         public string name, id, skin, goal, crest;
         public bool capsule;
-        public bool HighTier => capsule && at%10000==0;
-        public string Label => name == "Shards" ? amount + " Shards" :
-            name == "Capsule" ? "Mystery capsule" : name;
+        public CapsuleLevel Level => capsule ? Load().capsuleLevels[dots-1] : null;
+        public string Label => name=="Capsule" ? Level.name+" capsule" : name;
         public bool Skin => name.EndsWith(" skin",StringComparison.Ordinal) || SkinAssetCatalog.Normalize(id)==id;
     }
+    [Serializable] public class CapsuleLevel
+    {
+        public string name;
+        public int shards;
+        public int[] odds;
+    }
+    public CapsuleLevel[] capsuleLevels;
     [Serializable] public class Bundle
     {
         public string id,name;
@@ -265,9 +271,13 @@ internal static class AscentClient
                 string summary = !string.IsNullOrEmpty(r.reason) ? r.reason :
                     $"+{r.trophies} trophies    +{r.shards} Shards    {limit}\n" +
                     $"Match {r.match}    Daily {r.daily}    Road {r.milestones}";
-                if(State.manualRoad && r.milestones==0 && string.IsNullOrEmpty(r.reason))
-                    summary=summary.Replace("Road 0",Array.Exists(catalog.road,State.Ready) ?
-                        "Collect on Trophy Road" : "Trophy Road");
+                if(r.milestones==0 && string.IsNullOrEmpty(r.reason))
+                {
+                    string road=State.manualRoad && Array.Exists(catalog.road,State.Ready) ?
+                        "Collect on Trophy Road" : "Trophy Road";
+                    if(!State.manualRoad && r.drops?.Length>0) road=$"Capsules +{r.drops.Sum()}";
+                    summary=summary.Replace("Road 0",road);
+                }
                 foreach (var id in r.grants ?? Array.Empty<string>())
                 {
                     var reward=catalog.Find(id);
@@ -286,7 +296,7 @@ internal static class AscentClient
                     if(button) button.onClick.RemoveAllListeners();
                     if (pending==null)
                     {
-                        label.text=summary+(r.drops?.Length>0 ? $"    /    Capsules +{r.drops.Sum()}" : "");
+                        label.text=summary+((State.manualRoad || r.milestones>0) && r.drops?.Length>0 ? $"    /    Capsules +{r.drops.Sum()}" : "");
                         return;
                     }
                     label.text=summary+"    /    TAP TO OPEN";

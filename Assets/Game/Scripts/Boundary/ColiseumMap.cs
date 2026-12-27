@@ -24,6 +24,9 @@ public sealed class ColiseumMap : MonoBehaviour
         ColiseumUndercity.BuildDistricts(geometry);
         geometry.IncludeArchitecturalHull();
         ColiseumUndercity.BuildInfill(geometry);
+        ColiseumUndercity.BuildVoidRecovery(geometry);
+        if (GameManager.I && GameManager.I.RiftMatch)
+            RiftLandings.Build(geometry, GameManager.I.IsStarTutorial);
         geometry.Bake();
         fracture.CompleteRegistration(visuals);
         if (visuals) ColiseumAtmosphere.Build(root);

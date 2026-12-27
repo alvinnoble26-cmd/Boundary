@@ -11,8 +11,16 @@ Teammates pool their scores, but each player carries their own rings.
 Gaining more rings while ahead keeps the clock running. A tie or a drop below
 ten cancels the clock. The next qualifying lead starts a fresh ten seconds.
 
+At 3, 2 and 1 seconds, the clock grows and plays a louder two-hit warning
+that rises in pitch each second. The leader's color frames HOLD THE LEAD or
+STOP THE HOLD. Losing the lead stops the warning immediately. The enlarged
+number and callout remain visible with motion and screen flashes disabled.
+
 The server shuffles twenty deck sites without repeating the last site at the
 start of a new cycle. A violet preview marks the next site for five seconds.
+Each site has a permanent 7.2-meter jade alloy landing with a gold rim.
+Grapple to it or stand on it to collect the ring even after a blast destroys
+the surrounding walkway. The landing stays in place after pickup.
 The gold ring is live until a player touches it. That pickup starts the next
 preview, including after ten rings. A marker stays visible through buildings
 and changes to a directional arrow off screen.
@@ -35,7 +43,9 @@ the rings on the deck and the player can reclaim their seat with empty hands.
    seven-ring carrier. Verify the other three stay with the teammate, the hold
    stops and either team can collect each drop only once. Repeat with a void
    fall and check the 4 and 3 transfer against the previous opponent counts.
-4. Reach 10–9, then 10–10 before the clock ends. Confirm the tie cancels it.
+4. Reach 10–9. Check that both clients hear one warning per second at 3, 2
+   and 1, with opposite instructions and the same clock. Tie at 10–10 during
+   the final second and confirm the warning stops and the dial resets.
    Reach 11–10 and hold the lead. Check both winners dance, each side sees
    the correct result and the next round starts with empty inventories.
 

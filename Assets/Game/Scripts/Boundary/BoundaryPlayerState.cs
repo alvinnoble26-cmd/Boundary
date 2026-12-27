@@ -65,7 +65,8 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
 
     public bool IsCpu => movement != null && movement.IsCpuControlled;
     public BoundaryKnockoutState State => state.value;
-    public float EscapeWindowSeconds => state.value == BoundaryKnockoutState.OutOfBounds
+    private const float ColiseumEscapeSeconds = 4f;
+    public float EscapeWindowSeconds => BoundarySkyline.IsColiseum ? ColiseumEscapeSeconds : state.value == BoundaryKnockoutState.OutOfBounds
         ? outOfBoundsEscapeWindowSeconds
         : escapeWindowSeconds;
     public float EscapeProgress
@@ -73,7 +74,7 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
         get
         {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
-            if (BoundarySkyline.Enabled && state.value == BoundaryKnockoutState.OutOfBounds &&
+            if (BoundarySkyline.Enabled && (IsOutOfBounds || State == BoundaryKnockoutState.EventHorizon) &&
                 cityBoundsStarted.value >= 0d && BoundaryMatchController.Instance != null)
                 return Mathf.Clamp01((float)(BoundaryMatchController.Instance.NetworkTime - cityBoundsStarted.value) /
                     Mathf.Max(0.01f, EscapeWindowSeconds));
@@ -177,10 +178,23 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
             transform.position.y, match.ArenaFloorY,
             BoundarySkyline.Enabled ? match.ArenaFloorY - BoundarySkyline.HorizonY : voidKillDepthBelowArena);
 
-        // Playground runs on a local host. Resolve its real fall before either
-        // waiting-room recovery or the competitive health/death path consumes it.
-        if (belowVoid && isServer && movement != null && GameManager.I != null &&
-            GameManager.I.IsPlayground && GameManager.I.State == GameManager.GameState.Playing)
+        bool playground = GameManager.I && GameManager.I.IsPlayground &&
+                          GameManager.I.State == GameManager.GameState.Playing;
+        bool coliseum = BoundarySkyline.IsColiseum;
+        bool expired = false;
+        if (coliseum && isServer && match && movement && !movement.IsPracticeDummy &&
+            (playground || match.Phase != BoundaryPhase.Waiting) && health.value > 0f)
+        {
+            expired = TickColiseumEscape(match);
+            if (expired && !playground)
+            {
+                health.value = 0f;
+                ServerNotifyDeathIfNeeded(IsOutOfBounds ? "You went out of bounds." :
+                    "You fell into the black hole.", voidFall:true);
+                return;
+            }
+        }
+        if (isServer && movement && playground && (expired || (belowVoid && (!coliseum || movement.IsPracticeDummy))))
         {
             if (movement.IsPracticeDummy)
                 RecoverInitialSpawn(match);
@@ -208,6 +222,10 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
 
         if (match == null)
             return;
+
+        // The active arena has one authoritative timer for both hazards. The
+        // older radial and event-horizon checks below must not overwrite it.
+        if (coliseum && (playground || match.Phase != BoundaryPhase.Waiting)) return;
 
         if (belowVoid)
         {
@@ -489,20 +507,34 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
 
         float elapsed = Mathf.Min(0.25f, Mathf.Max(HealthTickSeconds, now - nextHealthTickAt + HealthTickSeconds));
         nextHealthTickAt = now + HealthTickSeconds;
-        if (BoundarySkyline.Enabled && transform.position.y <= BoundarySkyline.HorizonY &&
+        if (BoundarySkyline.Enabled && !BoundarySkyline.IsColiseum && transform.position.y <= BoundarySkyline.HorizonY &&
             BoundaryMatchController.Instance != null && BoundaryMatchController.Instance.Phase != BoundaryPhase.Waiting)
         {
             health.value = 0f;
             ServerNotifyDeathIfNeeded("You fell into the black hole.",voidFall:true);
             return;
         }
-        if (BoundarySkyline.Enabled && ServerCheckCityBounds(now)) return;
+        if (BoundarySkyline.Enabled && !BoundarySkyline.IsColiseum && ServerCheckCityBounds(now)) return;
         if (health.value <= 0f || IsServerInvulnerable)
             return;
 
         float contactDamage = BoundaryMath.BlackHoleDamage(elapsed);
         if (opponentMultiplier > 0f) ServerApplyAbilityDamage(contactDamage * opponentMultiplier, opponent);
         if (activeContactDamageMultiplier > 0f) ServerApplyAbilityDamage(contactDamage * activeContactDamageMultiplier, null);
+    }
+
+    private bool TickColiseumEscape(BoundaryMatchController match)
+    {
+        Vector3 point = transform.position;
+        float lower = StarMatchState.LowerLimitAt(point) - StarMatchState.FighterRecoveryDepth;
+        bool inVoid = point.y < lower + (State == BoundaryKnockoutState.EventHorizon ? 4f : 0f);
+        if (match.PhaseBreakFrozen || (!inVoid && IsWithinCityRadius(match, point)))
+        {
+            SetState(movement.IsStableGrounded ? BoundaryKnockoutState.Grounded : BoundaryKnockoutState.Airborne);
+            return false;
+        }
+        SetState(inVoid ? BoundaryKnockoutState.EventHorizon : BoundaryKnockoutState.OutOfBounds);
+        return EscapeProgress >= 1f;
     }
 
     private float outsideCitySince = -1f;
@@ -623,6 +655,7 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
         lastObservedHealth = current;
         if (drop <= 0f)
             return;
+        if (current <= 0f && isOwner && BoundarySkyline.IsColiseum) return;
 
         AbilityFeedback.ReportHealthDrop(isOwner, drop, transform.position);
         // White flash + flinch on the damaged body for everyone who can see it.
@@ -638,8 +671,12 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
         if (BoundarySkyline.Enabled)
         {
             if (!isServer) return;
-            cityBoundsStarted.value = next == BoundaryKnockoutState.OutOfBounds && BoundaryMatchController.Instance != null
-                ? BoundaryMatchController.Instance.NetworkTime : -1d;
+            // Crossing from the perimeter into the void must not buy another four seconds.
+            bool danger = next == BoundaryKnockoutState.OutOfBounds ||
+                          (BoundarySkyline.IsColiseum && next == BoundaryKnockoutState.EventHorizon);
+            if (!danger) cityBoundsStarted.value = -1d;
+            else if (cityBoundsStarted.value < 0 && BoundaryMatchController.Instance)
+                cityBoundsStarted.value = BoundaryMatchController.Instance.NetworkTime;
         }
 #endif
         state.value = next;

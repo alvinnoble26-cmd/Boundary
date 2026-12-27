@@ -103,7 +103,7 @@ public partial class PlayerMovement
             // should settle feet each tick, never accumulate free-fall speed into
             // a capsule held on a descending coach.
             if (restingOnCoach >= 0) rb.linearVelocity = Vector3.zero;
-            else if (car == ColiseumHoverBus.ExpressCar && step.y < 0 && velocity.y < 0)
+            else if (car >= ColiseumHoverBus.ExpressCar && step.y < 0 && velocity.y < 0)
                 rb.linearVelocity = new Vector3(velocity.x, 0, velocity.z);
             if (rising && occupiedTransitLine.value >= 0) jumpingFromCoach = occupiedTransitLine.value;
             if (car >= 0 || IsStunned || MovementSuppressed || (!rising && isGrounded))
