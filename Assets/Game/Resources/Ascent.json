@@ -1,4 +1,10 @@
 {
+ "bundles": [
+  {"id":"solar","name":"Solar","items":["sun_ducker","trail-2","emote-2","pose-2","banner-2"]},
+  {"id":"nova","name":"Nova","items":["rare-1","trail-1","emote-1","pose-1","banner-1"]},
+  {"id":"tidal","name":"Tidal","items":["rare-3","trail-3","emote-3","pose-3","banner-3"]},
+  {"id":"void","name":"Void","items":["icon-8","tint-5","emote-5","banner-5"]}
+ ],
  "road": [
   {"at":5,"name":"Shards","amount":50,"id":"road-5"},
   {"at":20,"name":"Signal icon","amount":1,"id":"road-20"},
@@ -8,14 +14,14 @@
   {"at":125,"name":"Shards","amount":150,"id":"road-125"},
   {"at":150,"name":"Wave emote","amount":1,"id":"road-150"},
   {"at":200,"name":"Skyline banner","amount":1,"id":"road-200"},
-  {"at":250,"name":"Lower City skin","amount":1,"id":"road-250"},
+  {"at":250,"name":"Lower City skin","amount":1,"id":"road-250","crest":"mastery-1"},
   {"at":300,"name":"Shards","amount":200,"id":"road-300"},
   {"at":400,"name":"Pulse knockout","amount":1,"id":"road-400"},
   {"at":450,"name":"Shards","amount":200,"id":"road-450"},
   {"at":500,"name":"Orbit victory pose","amount":1,"id":"road-500"},
   {"at":700,"name":"Shards","amount":300,"id":"road-700"},
   {"at":800,"name":"Prism frame","amount":1,"id":"road-800"},
-  {"capsule":true,"at":1000,"name":"Skybridge skin","amount":1,"id":"road-1000"},
+  {"capsule":true,"at":1000,"name":"Skybridge skin","amount":1,"id":"road-1000","crest":"mastery-2"},
   {"at":1250,"name":"Shards","amount":50,"id":"road-1250"},
   {"at":1750,"name":"Shards","amount":100,"id":"road-1750"},
   {"capsule":true,"at":2000,"name":"Sector 2 badge","amount":1,"id":"road-2000"},

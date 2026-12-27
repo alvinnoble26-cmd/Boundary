@@ -52,8 +52,15 @@ public class AscentPlayTests
     static string[] Labels(Component panel)=>panel.GetComponentsInChildren(GameText)
         .Select(x=>(string)GameText.GetProperty("text").GetValue(x)).ToArray();
 
+    static IEnumerator WaitForButton(Component view,string name)
+    {
+        float end=Time.realtimeSinceStartup+7;
+        while(Time.realtimeSinceStartup<end && !Labels(view).Contains(name)) yield return null;
+        CollectionAssert.Contains(Labels(view),name);
+    }
+
     // Dispatch Unity's actual EndDrag event in screen coordinates through the modal.
-    static void Swipe(Component panel,Vector2 delta)
+    internal static void Swipe(Component panel,Vector2 delta)
     {
         var stage=(RectTransform)panel.GetComponentsInChildren<Transform>().Single(x=>x.name=="EZ Capsule stage");
         var eventType=Type.GetType("UnityEngine.EventSystems.PointerEventData, UnityEngine.UI",true);
@@ -63,6 +70,164 @@ public class AscentPlayTests
         var trigger=stage.parent.GetComponent(Type.GetType("UnityEngine.EventSystems.EventTrigger, UnityEngine.UI",true));
         trigger.GetType().GetMethod("OnEndDrag").Invoke(trigger,new[]{data});
     }
+
+    [UnityTest]
+    public IEnumerator SummitUsesOneExistingDropAndReducedMotionKeepsTheSameReceipt()
+    {
+        var client=Game("AscentClient");
+        var exchange=client.GetProperty("EditorExchange",Static);
+        var owner=client.GetField("owner",Static);
+        var state=client.GetField("state",Static);
+        object oldOwner=owner.GetValue(null),oldState=state.GetValue(null),oldExchange=exchange.GetValue(null);
+        var type=Game("AscentPanel");
+        var host=new GameObject("Summit",typeof(RectTransform),typeof(Canvas));
+        host.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
+        string shots=Environment.GetEnvironmentVariable("ASCENT_SHOTS");
+        int motion=PlayerPrefs.GetInt("ascent.motion",-1);
+        int shake=PlayerPrefs.GetInt("settings.damageScreenShake",-1);
+        int opened=0;
+        Func<string,string> reply=json=>{
+            var cmd=JsonUtility.FromJson<Step>(json);
+            if(cmd.action!="read")
+            {
+                Assert.AreEqual("opened",cmd.action);
+                Assert.AreEqual("road-50000",cmd.id);
+                opened++;
+            }
+            string drop=opened>0?"":"{\"id\":\"road-50000\",\"tier\":4,\"shards\":500}";
+            return "{\"token\":\"test\",\"remaining\":[5,3,1,1],\"earned\":9550,\"trophies\":50000,\"manualRoad\":true,"+
+                "\"owned\":[\"solmolt\",\"road-50000\"],\"roadClaims\":[\"road-50000\"],\"roadReveals\":["+drop+"]}";
+        };
+        try
+        {
+            exchange.SetValue(null,reply);
+            type.GetMethod("Install").Invoke(null,new object[]{host.transform});
+            var view=host.GetComponentInChildren(type);
+            for(int pass=0;pass<2;pass++)
+            {
+                PlayerPrefs.SetInt("ascent.motion",1);
+                PlayerPrefs.SetInt("settings.damageScreenShake",pass);
+                type.GetMethod("Open").Invoke(view,null);
+                var road=(Array)type.GetField("list",Instance).GetValue(view);
+                type.GetMethod("Show",Instance).Invoke(view,new object[]{0,road.Length-1});
+                Tap(view,"RESUME OPENING");
+                yield return null;
+                var camera=Resources.FindObjectsOfTypeAll<Camera>().Single(x=>x && x.enabled && x.targetTexture && x.targetTexture.name=="Ascent reactor");
+                Vector3 position=camera.transform.position;
+                yield return new WaitForSecondsRealtime(.24f);
+                Assert.AreEqual(pass==0,position==camera.transform.position);
+                CollectionAssert.Contains(Labels(view),"SEALED CAPSULE");
+                foreach(Vector2 dir in new[]{Vector2.right,Vector2.up,Vector2.left,Vector2.down,Vector2.up})
+                {
+                    Swipe(view,dir*156);
+                    if(pass==1) yield return new WaitForSecondsRealtime(.23f);
+                }
+                CollectionAssert.Contains(Labels(view),"SINGULARITY");
+                if(pass==1 && !string.IsNullOrEmpty(shots))
+                {
+                    ScreenCapture.CaptureScreenshot(Path.Combine(shots,"Summit.png"));
+                    yield return null;
+                }
+                yield return WaitForButton(view,"CONTINUE");
+                CollectionAssert.Contains(Labels(view),"+500 SHARDS");
+                Tap(view,"CONTINUE");
+                CollectionAssert.Contains(Labels(view),"SOLMOLT");
+                if(pass==1 && !string.IsNullOrEmpty(shots))
+                {
+                    yield return new WaitForSecondsRealtime(1.05f);
+                    ScreenCapture.CaptureScreenshot(Path.Combine(shots,"Solmolt.png"));
+                    yield return null;
+                }
+                Tap(view,"CONTINUE");
+                Tap(view,"SUMMARY");
+                CollectionAssert.Contains(Labels(view),"9,550 SHARDS");
+                Assert.AreEqual(0,opened,"Preview pages cannot acknowledge the drop");
+                if(pass==1) Tap(view,"DONE");
+                type.GetMethod("Close",Instance).Invoke(view,null);
+                yield return null;
+            }
+            Assert.AreEqual(1,opened);
+        }
+        finally
+        {
+            if(motion<0) PlayerPrefs.DeleteKey("ascent.motion"); else PlayerPrefs.SetInt("ascent.motion",motion);
+            if(shake<0) PlayerPrefs.DeleteKey("settings.damageScreenShake"); else PlayerPrefs.SetInt("settings.damageScreenShake",shake);
+            host.SetActive(false);
+            UnityEngine.Object.Destroy(host);
+            exchange.SetValue(null,oldExchange);
+            owner.SetValue(null,oldOwner);
+            state.SetValue(null,oldState);
+        }
+    }
+
+
+    [UnityTest]
+    public IEnumerator LockerSectionsAndGoalCapsule()
+    {
+        var client=Game("AscentClient");
+        var exchange=client.GetProperty("EditorExchange",Static);
+        var owner=client.GetField("owner",Static);
+        var state=client.GetField("state",Static);
+        object oldOwner=owner.GetValue(null),oldState=state.GetValue(null),oldExchange=exchange.GetValue(null);
+        var type=Game("AscentPanel");
+        var host=new GameObject("Locker sections",typeof(RectTransform),typeof(Canvas));
+        host.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
+        int collected=0,opened=0;
+        Func<string,string> reply=json=>{
+            var cmd=JsonUtility.FromJson<Step>(json);
+            if(cmd.action=="collect") { Assert.AreEqual("mastery-1",cmd.id); collected++; }
+            if(cmd.action=="opened") { Assert.AreEqual("mastery-1",cmd.id); opened++; }
+            return "{\"token\":\"fixture\",\"remaining\":[5,3,1,1],\"manualRoad\":true,\"trophies\":50000,\"earned\":30000,"+
+                "\"choices\":2,\"boxes\":20,\"mastery\":{\"dyson\":3},\"goalClaims\":["+(collected>0?"\"mastery-1\"":"")+"],"+
+                "\"owned\":[\"road-50\",\"road-100\",\"road-150\",\"road-200\",\"road-400\",\"road-500\",\"mastery-2\",\"turtle\",\"sun_ducker\"],"+
+                "\"roadReveals\":["+(collected>opened?"{\"id\":\"mastery-1\",\"tier\":0,\"shards\":10,\"crest\":\"mastery-3\"}":"")+"]}";
+        };
+        try
+        {
+            exchange.SetValue(null,reply);
+            type.GetMethod("Install").Invoke(null,new object[]{host.transform});
+            var view=host.GetComponentInChildren(type);
+            type.GetMethod("Open").Invoke(view,null);
+            yield return null;
+            Tap(view,"LOCKER");
+            Tap(view,"SKINS");
+            var folder=Environment.GetEnvironmentVariable("ASCENT_SHOTS");
+            if(!string.IsNullOrEmpty(folder))
+            {
+                yield return new WaitForSecondsRealtime(.35f);
+                ScreenCapture.CaptureScreenshot(Path.Combine(folder,"Locker.png"));
+                yield return null;
+            }
+            foreach(var group in new[]{"TINTS","TRAILS","EMOTES","BANNERS","KNOCKOUTS","VICTORY POSES","CRESTS","ICONS","BADGES","FRAMES","INSIGNIAS","PENNANTS"})
+            {
+                Tap(view,group);
+                var items=(Array)type.GetField("list",Instance).GetValue(view);
+                Assert.AreEqual(Array.IndexOf(new[]{"ICONS","BADGES","FRAMES","INSIGNIAS","PENNANTS"},group)>=0?0:1,items.Length,group);
+            }
+            Tap(view,"FREE PICKS  /  2");
+            CollectionAssert.Contains(Labels(view),"SELECT REWARD");
+            Tap(view,"GOALS");
+            type.GetMethod("Select",Instance).Invoke(view,new object[]{0});
+            Tap(view,"COLLECT + OPEN");
+            Swipe(view,Vector2.right*160); Swipe(view,Vector2.up*160); Swipe(view,Vector2.left*160);
+            yield return WaitForButton(view,"CONTINUE");
+            Tap(view,"CONTINUE");
+            Assert.IsTrue(Labels(view).Any(x=>x.Contains("RETRIEVER CREST")));
+            Tap(view,"SUMMARY");
+            Tap(view,"DONE");
+            Assert.AreEqual(1,collected);
+            Assert.AreEqual(1,opened);
+        }
+        finally
+        {
+            host.SetActive(false);
+            UnityEngine.Object.Destroy(host);
+            exchange.SetValue(null,oldExchange);
+            owner.SetValue(null,oldOwner);
+            state.SetValue(null,oldState);
+        }
+    }
+
 
     [UnityTest]
     public IEnumerator MaxRoadClaimsOnlyChosenItemsAndResumesCapsule()
@@ -116,6 +281,7 @@ public class AscentPlayTests
             Tap(view,"NEXT REWARD");
             Tap(view,"COLLECT");
             Assert.IsTrue(Labels(view).Contains("VIEW IN LOCKER"));
+            Tap(view,"DONE");
             var road=((Array)type.GetField("list",Instance).GetValue(view)).Cast<object>().ToArray();
             void Inspect(int at)=>type.GetMethod("Show",Instance).Invoke(view,new object[]{0,
                 Array.FindIndex(road,x=>(int)x.GetType().GetField("at").GetValue(x)==at)});
@@ -128,6 +294,7 @@ public class AscentPlayTests
             Inspect(21000);
             Tap(view,"RESUME OPENING");
             Swipe(view,Vector2.right*160); Swipe(view,Vector2.up*160); Swipe(view,Vector2.left*160);
+            yield return WaitForButton(view,"DONE");
             Tap(view,"DONE");
             Inspect(21000);
             CollectionAssert.Contains(Labels(view),"COLLECTED");
@@ -307,7 +474,7 @@ public class AscentPlayTests
             Assert.IsTrue(Labels(view).Contains("TURTLE"));
             yield return Capture("ROAD-20000");
             type.GetMethod("Select",Instance).Invoke(view,new object[]{Index("name","Capsule")});
-            Assert.IsTrue(Labels(view).Any(x=>x.StartsWith("Bonus 1%")));
+            Assert.IsTrue(Labels(view).Any(x=>x.Contains("10% crest") && x.Contains("1% Sun Ducker")));
             yield return Capture("ROAD");
             var guides=new[]{Vector2.right,Vector2.up,Vector2.left,Vector2.down,Vector2.up};
             var tiers=new[]{"ION","PRISM","NOVA","ECLIPSE","SUPERNOVA"};
@@ -320,7 +487,8 @@ public class AscentPlayTests
                 var before=Labels(view);
                 Assert.IsFalse(before.Any(x=>x.Contains("MOTION ") || x.StartsWith("SOUND ") || x=="SKIP / BACK" || x=="PREVIEW OPENING"));
                 Assert.IsTrue(before.Contains("SWIPE RIGHT"));
-                Assert.IsTrue(before.Contains(tiers[n]+" CAPSULE"));
+                Assert.IsTrue(before.Contains("SEALED CAPSULE"));
+                Assert.IsFalse(before.Contains(tiers[n]+" CAPSULE"));
                 yield return Capture(n==4 ? "CAPSULE" : "CAPSULE-"+tiers[n]);
                 Swipe(view,Vector2.left*140);
                 Swipe(view,Vector2.right*20);
@@ -330,18 +498,28 @@ public class AscentPlayTests
                     Assert.AreEqual(n,acknowledged);
                     Assert.IsTrue(Labels(view).Contains(directions[i]));
                     Swipe(view,guides[i]*160);
+                    if(i>0 && i<2+n/2 && n>=2) yield return Capture("TRANSFORM-"+tiers[n]+"-"+i);
                 }
                 Swipe(view,Vector2.up*160);
-                Assert.AreEqual(n+1,acknowledged);
-                Assert.IsTrue(Labels(view).Contains("DONE"));
-                Assert.IsTrue(Labels(view).Any(x=>x.Contains("705 SHARDS")));
+                yield return WaitForButton(view,n==4?"CONTINUE":"DONE");
+                Assert.AreEqual(n,acknowledged);
                 if(n==4)
                 {
-                    Assert.IsTrue(Labels(view).Any(x=>x.Contains("STRIPES") && x.Contains("500 SHARDS")));
+                    Tap(view,"CONTINUE");
+                    yield return new WaitForSecondsRealtime(1.05f);
                     yield return Capture("CAPSULE-PRIZE");
+                    Tap(view,"SUMMARY");
+                }
+                Assert.IsTrue(Labels(view).Contains("DONE"));
+                Assert.IsTrue(Labels(view).Any(x=>x.Contains("SHARDS")));
+                if(n==4)
+                {
+                    Assert.IsTrue(Labels(view).Any(x=>x.ToUpperInvariant().Contains("STRIPES")));
+                    CollectionAssert.Contains(Labels(view),"+500 SHARDS");
                 }
                 yield return null;
                 Tap(view,"DONE");
+                Assert.AreEqual(n+1,acknowledged);
                 yield return null;
             }
             Assert.IsFalse(Labels(view).Any(x=>x.StartsWith("OPEN  ")));
@@ -471,6 +649,7 @@ public class AscentPlayTests
                 {
                     int tab=step.action=="buy"?1:step.action=="choose"?4:3;
                     if((int)type.GetField("tab",Instance).GetValue(view)!=tab) show.Invoke(view,new object[]{tab,0});
+                    if(tab==3 && (int)type.GetField("lockerGroup",Instance).GetValue(view)!=0) Tap(view,"ALL");
                     var items=((Array)list.GetValue(view)).Cast<object>().ToArray();
                     string selected=step.id.Length==0 ? (string)progress.GetField("equipped").GetValue(user.GetValue(view)) : step.id;
                     int n=Array.FindIndex(items,x=>(string)id.GetValue(x)==selected);
@@ -485,6 +664,11 @@ public class AscentPlayTests
                     }
                     else if(tab==4) { Tap(view,"SELECT REWARD"); selections++; }
                     else { Tap(view,step.action=="unequip"?"UNEQUIP":"EQUIP"); if(step.action=="equip") equips++; }
+                    if(tab==1 || tab==4)
+                    {
+                        Tap(view,"DONE");
+                        if(Labels(view).Contains("COLLECTION COMPLETE")) Tap(view,"DONE");
+                    }
                     Assert.NotNull(sent);
                     Assert.AreEqual(step.action,sent.action);
                     Assert.AreEqual(step.id,sent.id);
@@ -653,7 +837,7 @@ public class AscentPlayTests
             Tap(view,"ROAD");
             Assert.IsFalse(Labels(view).Any(x=>x.Contains("OPEN") || x.Contains("REPLAY")));
             Tap(view,"GOALS");
-            Assert.IsTrue(Labels(view).Contains("MASTERY REWARD"));
+            Assert.IsTrue(Labels(view).Contains("GOAL CAPSULE"));
             Tap(view,"LOCKER");
             var locker=((Array)type.GetField("list",Instance).GetValue(view)).Cast<object>().Select(Id);
             CollectionAssert.Contains(locker,"beard");

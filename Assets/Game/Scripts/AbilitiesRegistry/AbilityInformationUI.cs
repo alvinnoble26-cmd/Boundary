@@ -25,7 +25,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
 #else
         "<b>REPEL</b>  •  3s cooldown\nSurround yourself with a red repulsion field. It builds up for 0.5s, during which you are immune to all damage, then bursts, pushing players, hazards, and movable objects away from you; lighter and closer objects move the most.",
 #endif
-        "<b>GRAPPLE</b>  •  3s cooldown\nAim at a valid surface or movable target within 50m. Surfaces pull you in; movable targets are pulled toward you. Jump to release while keeping your momentum.",
+        $"<b>GRAPPLE</b>  •  3s cooldown\nAim at a valid surface or movable target within {GrappleAbility.MaximumRange}m. Pull yourself to a surface or pull a movable target toward you. Jump to release while keeping your momentum.",
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>HOLLOW</b>\nAim and release to charge the City Carver. The beam vaporizes a corridor, throws molten rim fragments into stasis and blacks out damaged sectors.",
 #else

@@ -1,7 +1,7 @@
 "use strict";
 
 const {randomInt, randomUUID, createHash} = require("node:crypto");
-const {road, shop, choices, skins, mastery} = require("./ascent.json");
+const {road, shop, choices, skins, mastery, bundles} = require("./ascent.json");
 const teams = require("./team-match");
 const packs = new Map([500,2600,5300].map(n => ["com.alvin.entropy.shards." + n,n]));
 const wallet = (db,uid) => db.collection("ascentPlayers").doc(uid);
@@ -82,7 +82,20 @@ function draw(p,random=randomInt,alreadyOwned=new Set(),id="",highTier=false) {
   // Existing balances survive upgrades. Never promise more choices than remain.
   if (++p.boxes % 10 === 0 && p.choices < choices.filter(x => !p.owned.includes(x.id)).length)
     p.choices++;
+  if (p.roadClaims && random(100)<10) {
+    const pool = mastery.filter(x=>!p.owned.includes(x.id));
+    if (pool.length) {
+      const crest = pool[random(pool.length)].id;
+      p.owned.push(crest);
+      return {id,tier,shards,skin,crest};
+    }
+  }
   return {id,tier,shards,skin};
+}
+
+function remember(p,ids) {
+  const cosmetics = ids.filter(id=>p.owned.includes(id));
+  if (cosmetics.length) p.recent = [...new Set([...cosmetics,...(p.recent || [])])].slice(0,18);
 }
 
 function crossed(from,to) {
@@ -111,6 +124,7 @@ function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned}
     const result = draw(p,random,alreadyOwned,slot+"-"+capsules.length,highTier);
     capsules.push(result);
     if (result.skin) grants.push(result.skin);
+    if (result.crest) grants.push(result.crest);
   }
   if (round === 3) capsule();
   for (const item of nodes) {
@@ -128,11 +142,12 @@ function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned}
   for (const key of contributions) {
     const reward = mastery.find(x => x.key === key);
     p.mastery[key] = Math.min(reward.amount,p.mastery[key]+1);
-    if (p.mastery[key] === reward.amount && !p.owned.includes(reward.id)) {
+    if (!p.roadClaims && p.mastery[key] === reward.amount && !p.owned.includes(reward.id)) {
       p.owned.push(reward.id);
       grants.push(reward.id);
     }
   }
+  remember(p,grants);
   const drops = capsules.map(x => x.shards);
   const shards = match + daily + milestones + drops.reduce((a,b) => a+b,0);
   p.trophies += trophies;
@@ -272,9 +287,11 @@ function allowed(p,amount,known=new Set(),now=Date.now()) {
 // One transaction owns the milestone, its optional capsule and all associated grants.
 // The server derives every amount and tier from the catalog. The receipt survives retries.
 function claimRoad(tx,db,ref,p,id,known) {
-  const node = road.find(x=>x.id===id);
-  check(node && p.roadClaims && p.trophies>=node.at);
-  if (p.roadClaims.includes(id)) return;
+  const goal = mastery.find(x=>x.id===id);
+  const node = goal || road.find(x=>x.id===id);
+  check(node && p.roadClaims && (goal ? p.mastery[goal.key]>=goal.amount : p.trophies>=node.at));
+  const claims = goal ? (p.goalClaims ??= []) : p.roadClaims;
+  if (claims.includes(id)) return;
   const before = p.choices;
   const time = Date.now();
   const grants = [];
@@ -284,11 +301,13 @@ function claimRoad(tx,db,ref,p,id,known) {
     grants.push(key);
     if (source) persistSkin(tx,db,ref.id,key,source,time);
   }
-  if (node.name !== "Shards" && node.name !== "Capsule") give(id);
+  if (!goal && node.name !== "Shards" && node.name !== "Capsule") give(id);
   give(node.skin,"road");
-  const drop = node.capsule ? draw(p,randomInt,known,id,node.at%10000===0) : null;
+  give(node.crest);
+  const drop = goal || node.capsule ? draw(p,randomInt,known,id,node.at%10000===0) : null;
   if (drop) {
     (p.roadReveals ??= []).push(drop);
+    if (drop.crest) grants.push(drop.crest);
     if (drop.skin) {
       persistSkin(tx,db,ref.id,drop.skin,"capsule",time);
       grants.push(drop.skin);
@@ -296,16 +315,22 @@ function claimRoad(tx,db,ref,p,id,known) {
   }
   const earned = (node.name==="Shards" ? node.amount : 0)+(drop?.shards || 0);
   p.earned += earned;
-  p.roadClaims.push(id);
-  tx.create(ref.collection("ledger").doc(id),{version:1,source:"road",id,time,earned,
+  claims.push(id);
+  remember(p,grants);
+  tx.create(ref.collection("ledger").doc(id),{version:1,source:goal ? "goal" : "road",id,time,earned,
     grants,drop,choiceCredits:p.choices-before});
 }
 
 async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
   const ref = wallet(db,uid);
-  const day = dayOf(Date.now());
+  // Pin the request to a server day, including transaction retries at midnight.
+  const now = Date.now();
+  const day = dayOf(now);
+  const giftId = "DailyCapsule"+day.replaceAll("-","")+"-0";
+  const giftRef = ref.collection("ledger").doc(giftId);
   return db.runTransaction(async tx => {
-    const [doc,daily] = await tx.getAll(ref,ref.collection("days").doc(day));
+    const [doc,daily,gift] = await tx.getAll(ref,ref.collection("days").doc(day),
+      ...(b.manualRoad===true ? [giftRef] : []));
     const {state:p,changed} = readWallet(doc);
     if (sandbox) sales = sales && p.sandboxTester===true && b.manualRoad===true;
     let receipt = p.last;
@@ -318,6 +343,8 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
     // directly from the result card. Never resurrect an acknowledged receipt.
     const recent = unopened.size>24 && receipt?.capsules?.length ?
       (await tx.getAll(...receipt.capsules.map(c=>inbox.doc(c.id)))).filter(d=>d.exists) : [];
+    // A full 24-card inbox must still provide direct access to today's opening.
+    const savedGift = gift?.exists && unopened.size>24 ? (await tx.get(inbox.doc(giftId))).data() : null;
     const upgrading = p.capsuleVersion !== 2;
     // Only earned ownership is persisted in the wallet. Apple-only rights come
     // from the separate inventory and must never be converted into free grants.
@@ -335,23 +362,40 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
     // No old client can mint a second copy by switching the flag off again.
     const adopt = b.manualRoad===true && !p.roadClaims;
     if (adopt) p.roadClaims = crossed(0,p.trophies).map(x=>x.id);
-    if (b.action === "collect") {
+    let dailyAmount = gift?.get("earned") || 0;
+    let currentGift = savedGift || pending.find(c=>c.id===giftId);
+    if (b.action === "collect" && b.id===giftId) {
+      check(b.manualRoad===true && b.version===1);
+      if (!gift.exists) {
+        dailyAmount = 10+randomInt(31);
+        currentGift = {id:giftId,tier:0,shards:dailyAmount,skin:""};
+        p.earned += dailyAmount;
+        tx.create(giftRef,{version:1,source:"daily",id:giftId,time:now,earned:dailyAmount});
+        enqueue(tx,ref,[currentGift],now);
+      }
+    } else if (b.action === "collect") {
       check(b.manualRoad===true);
       claimRoad(tx,db,ref,p,b.id,known);
-    } else if (b.action === "opened" && road.some(x=>x.capsule && x.id===b.id)) {
-      check(p.roadClaims?.includes(b.id));
+    } else if (b.action === "opened" && (road.some(x=>x.capsule && x.id===b.id) || mastery.some(x=>x.id===b.id))) {
+      check(p.roadClaims?.includes(b.id) || p.goalClaims?.includes(b.id));
       p.roadReveals = (p.roadReveals || []).filter(c=>c.id!==b.id);
       tx.set(ref,p);
     } else if (b.action === "opened") {
       check(typeof b.id === "string" && /^[A-Za-z0-9]{20}-[0-9]+$/.test(b.id));
       tx.delete(inbox.doc(b.id));
-    } else if (b.action === "buy" || b.action === "choose") {
+    } else if (b.action === "buy" || b.action === "choose" || b.action === "bundle") {
       const free = b.action === "choose";
-      const item = (free ? choices : priced).find(x => x.id === b.id);
-      check(item && b.version === 1 && b.price === item.amount);
-      if (!p.owned.includes(item.id) && !known.has(item.id)) {
+      const group = b.action === "bundle";
+      const keys = group ? bundles.find(x=>x.id===b.id)?.items : [b.id];
+      check(keys && b.version===1);
+      const items = keys.map(key=>(free ? choices : priced).find(x=>x.id===key));
+      check(items.every(Boolean));
+      const cart = items.filter(x=>!p.owned.includes(x.id) && !known.has(x.id));
+      const cost = cart.reduce((sum,x)=>sum+x.amount,0);
+      check(group ? !cart.length || cost===b.price : items[0].amount===b.price);
+      check(!cart.length || (free ? p.choices>0 : p.earned+p.paid>=cost));
+      for (const item of cart) {
         check(!item.at || p.trophies<item.at);
-        check(free ? p.choices > 0 : p.earned+p.paid >= item.amount);
         if (free) p.choices--;
         const earned = Math.min(p.earned,item.amount);
         const paid = item.amount-earned;
@@ -370,8 +414,9 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
         p.owned.push(item.id);
         if (originals.includes(item)) persistSkin(tx,db,uid,item.id,"shards",Date.now());
         tx.create(ref.collection("ledger").doc("item-"+item.id),
-          {version:1,source:b.action,id:item.id,earned:-earned,paid:-paid,lots,time:Date.now()});
+          {version:1,source:group?"buy":b.action,id:item.id,earned:-earned,paid:-paid,lots,time:Date.now()});
       }
+      remember(p,cart.map(x=>x.id));
     } else if (b.action === "equip" || b.action === "unequip") {
       const clear = b.action === "unequip" || b.id === "";
       const id = b.action === "equip" && b.id === "" ? p.equipped : b.id;
@@ -397,8 +442,13 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
     if (adopt || changed || upgrading || (b.action !== "read" && b.action !== "opened")) tx.set(ref,p);
     const {lots,intents,last,sandboxTester,...view} = p;
     view.owned = [...new Set([...p.owned,...known])];
+    if (gift) {
+      view.dailyGift = {id:giftId,amount:dailyAmount,secondsLeft:86400-Math.floor(now/1000)%86400};
+      if (currentGift && !pending.slice(0,24).some(c=>c.id===giftId))
+        pending.splice(23,0,currentGift);
+    }
     view.pending = pending.filter(c => b.action !== "opened" || c.id !== b.id).slice(0,24);
-    return {...view,manualRoad:!!p.roadClaims,sandboxStore:sandbox && sales,last:receipt || null,daily:daily.get("count") || 0,
+    return {...view,bundleVersion:1,manualRoad:!!p.roadClaims,sandboxStore:sandbox && sales,last:receipt || null,daily:daily.get("count") || 0,
       offers:sales && linked ? [...packs].filter(([,n]) => allowed(p,n,known)).map(([id]) => id) : []};
   });
 }

@@ -63,3 +63,32 @@
 "Assets/Game/Resources/CharacterSkins/burponaut.fbx" -filter -diff -merge -text
 "Assets/Game/Resources/CharacterSkins/flipshred.fbx" -filter -diff -merge -text
 "Assets/Game/Resources/CharacterSkins/solmolt.fbx" -filter -diff -merge -text
+
+# Small build 35 assets stored directly in Git
+"Assets/Game/Editor/Accounts/AccountGoogle.png" -filter -diff -merge -text
+"Assets/Game/Editor/Accounts/MenuSingularity.png" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentArrival.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentCharge.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentCollapse.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentConfirm.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentCrest.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentEclipse.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentFlourish.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentHum.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentIon.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentLock.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentMotor.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentNova.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentPrism.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentShards.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentSingularity.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentSplit.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentSupernova.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/AscentSwipe.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/DashRush.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/GlassTick.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SliceCut.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/SliceWave.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/StoneChip.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/StoneCrush.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/StoneThud.wav" -filter -diff -merge -text

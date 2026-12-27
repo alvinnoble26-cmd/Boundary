@@ -48,6 +48,255 @@ public sealed class AscentGalleryTests
     }
 
     [UnityTest]
+    public IEnumerator DailyRequiresServerOfferRefreshesOnRolloverAndAnimatesOneCredit()
+    {
+        var client=Runtime("AscentClient");
+        var exchange=client.GetProperty("EditorExchange",Hidden);
+        var owner=client.GetField("owner",Hidden);
+        var state=client.GetField("state",Hidden);
+        object oldExchange=exchange.GetValue(null),oldOwner=owner.GetValue(null),oldState=state.GetValue(null);
+        var panel=Runtime("AscentPanel");
+        var root=new GameObject("Daily wallet",typeof(RectTransform),typeof(Canvas));
+        if(!UnityEngine.Object.FindFirstObjectByType<AudioListener>()) root.AddComponent<AudioListener>();
+        root.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
+        int credits=0,done=0,day=0;
+        const string key="DailyCapsule20261227-0";
+        Func<string,string> reply=json=>{
+            if(json.Contains("\"action\":\"collect\""))
+            {
+                StringAssert.Contains(key,json);
+                credits++;
+            }
+            else if(json.Contains("\"action\":\"opened\"")) done++;
+            else StringAssert.Contains("\"action\":\"read\"",json);
+            string offer=day==0?"":day==1?
+                ",\"dailyGift\":{\"id\":\"DailyCapsule20261226-0\",\"amount\":10,\"secondsLeft\":0}":
+                ",\"dailyGift\":{\"id\":\""+key+"\",\"amount\":"+(credits*37)+",\"secondsLeft\":39595}";
+            return "{\"token\":\"daily\",\"remaining\":[5,3,1,1],\"earned\":"+(1000+credits*37)+",\"owned\":[]"+
+                offer+",\"pending\":["+(credits>0 && done==0?"{\"id\":\""+key+"\",\"shards\":37,\"tier\":0}":"")+"]}";
+        };
+        try
+        {
+            exchange.SetValue(null,reply);
+            panel.GetMethod("Install").Invoke(null,new object[]{root.transform});
+            var view=root.GetComponentInChildren(panel);
+            panel.GetMethod("Open").Invoke(view,null);
+            Tap(view,"SHOP");
+            Tap(view,"DAILY");
+            var deck=Named(view,"EZ Supply deck");
+            CollectionAssert.DoesNotContain(deck.GetComponentsInChildren(Label).Select(Text),"CLAIM FREE CAPSULE");
+            day=1;
+            Tap(deck,"REFRESH");
+            yield return null;
+            deck=Named(view,"EZ Supply deck");
+            day=2;
+            Tap(deck,"REFRESH DAILY");
+            yield return null;
+            deck=Named(view,"EZ Supply deck");
+            Assert.AreEqual(0,credits);
+            yield return Capture("Daily-Ready");
+            Tap(deck,"CLAIM FREE CAPSULE");
+            yield return null;
+            Assert.AreEqual(1,credits);
+            Assert.AreEqual(0,done);
+            var opening=Named(view,"EZ Capsule reveal");
+            yield return Capture("Daily-New");
+            foreach(var dir in new[]{Vector2.right,Vector2.up,Vector2.left})
+            {
+                AscentPlayTests.Swipe(view,dir*160);
+                yield return new WaitForSecondsRealtime(.22f);
+            }
+            float until=Time.realtimeSinceStartup+7;
+            while(Time.realtimeSinceStartup<until && !opening.GetComponentsInChildren(Label).Any(x=>Text(x)=="DONE")) yield return null;
+            CollectionAssert.Contains(opening.GetComponentsInChildren(Label).Select(Text),"+37 SHARDS");
+            yield return new WaitForSecondsRealtime(1.24f);
+            CollectionAssert.Contains(opening.GetComponentsInChildren(Label).Select(Text),"1,037 SHARDS");
+            Tap(opening,"DONE");
+            yield return null;
+            deck=Named(view,"EZ Supply deck");
+            CollectionAssert.Contains(deck.GetComponentsInChildren(Label).Select(Text),"CLAIMED");
+            CollectionAssert.DoesNotContain(deck.GetComponentsInChildren(Label).Select(Text),"CLAIM FREE CAPSULE");
+            Assert.AreEqual(1,credits);
+            Assert.AreEqual(1,done);
+            yield return Capture("Daily-Finished");
+        }
+        finally
+        {
+            root.SetActive(false);
+            UnityEngine.Object.Destroy(root);
+            exchange.SetValue(null,oldExchange);
+            owner.SetValue(null,oldOwner);
+            state.SetValue(null,oldState);
+        }
+    }
+
+
+    [UnityTest]
+    public IEnumerator DailyCapsuleResumesOnceWithPracticeAndReadOnlyHistory()
+    {
+        var client=Runtime("AscentClient");
+        var exchange=client.GetProperty("EditorExchange",Hidden);
+        var owner=client.GetField("owner",Hidden);
+        var state=client.GetField("state",Hidden);
+        var panel=Runtime("AscentPanel");
+        object oldExchange=exchange.GetValue(null),oldOwner=owner.GetValue(null),oldState=state.GetValue(null);
+        var root=new GameObject("Storefront fixture",typeof(RectTransform),typeof(Canvas));
+        if(!UnityEngine.Object.FindFirstObjectByType<AudioListener>()) root.AddComponent<AudioListener>();
+        root.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
+        int writes=0;
+        bool claimed=false,opened=false;
+        const string gift="DailyCapsule20261226-0";
+        Func<string,string> reply=request=>{
+            if(!request.Contains("\"action\":\"read\""))
+            {
+                writes++;
+                StringAssert.Contains(gift,request);
+                if(request.Contains("\"action\":\"collect\"")) claimed=true;
+                else if(request.Contains("\"action\":\"opened\"")) opened=true;
+                else Assert.Fail(request);
+            }
+            return "{\"token\":\"fixture\",\"remaining\":[5,3,1,1],\"earned\":"+(claimed?7028:7000)+
+                ",\"owned\":[\"trail-2\",\"road-400\"],\"recent\":[\"trail-2\",\"road-400\",\"turtle\"],"+
+                "\"dailyGift\":{\"id\":\""+gift+"\",\"amount\":"+(claimed?28:0)+",\"secondsLeft\":5332},"+
+                "\"pending\":["+(claimed&&!opened?"{\"id\":\""+gift+"\",\"tier\":0,\"shards\":28}":"")+"]}";
+        };
+        exchange.SetValue(null,reply);
+
+        try
+        {
+            panel.GetMethod("Install").Invoke(null,new object[]{root.transform});
+            var view=root.GetComponentInChildren(panel);
+            panel.GetMethod("Open").Invoke(view,null);
+            string[] Labels(Component c)=>c.GetComponentsInChildren(Label).Select(Text).ToArray();
+            Tap(view,"SHOP");
+            Tap(view,"TRY");
+            var arena=Named(view,"EZ Practice");
+            Assert.IsTrue(Named(arena,"EZ Training arena"));
+            Tap(arena,"REPLAY");
+            yield return new WaitForSecondsRealtime(.72f);
+            yield return Capture("Practice");
+            Tap(arena,"BACK");
+            Tap(view,"FEATURED");
+            var store=Named(view,"EZ Supply deck");
+            yield return new WaitForSecondsRealtime(.62f);
+            yield return Capture("Featured");
+            Assert.AreEqual(3,store.GetComponentsInChildren(Runtime("SkinPreview3D")).Length);
+            var swipe=store.GetComponentInChildren(Runtime("SkinCarouselSwipe"));
+            swipe.GetType().GetMethod("SwipeFromPreview").Invoke(swipe,new object[]{-112f});
+            yield return null;
+            yield return null;
+            CollectionAssert.DoesNotContain(Labels(store),"COLLECTIONS");
+            CollectionAssert.DoesNotContain(Labels(store),"TAP TO REVEAL");
+            CollectionAssert.Contains(Labels(store),"10–40 SHARDS");
+            Assert.IsTrue(Labels(store).Any(x=>x.StartsWith("Resets in ")));
+            yield return Capture("Free-Capsule");
+            var claim=store.GetComponentsInChildren(Label).Single(x=>Text(x)=="CLAIM FREE CAPSULE").GetComponentInParent(Button);
+            Tap(claim); Tap(claim);
+            Assert.AreEqual(1,writes);
+            CollectionAssert.Contains(Labels(view),"SWIPE RIGHT");
+            panel.GetMethod("Close",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(view,null);
+            yield return null;
+            panel.GetMethod("Open").Invoke(view,null);
+            Tap(view,"SHOP");
+            Tap(view,"DAILY");
+            store=Named(view,"EZ Supply deck");
+            CollectionAssert.DoesNotContain(Labels(store),"CLAIM FREE CAPSULE");
+            Tap(store,"RESUME OPENING");
+            yield return null;
+            Assert.AreEqual(1,writes);
+            yield return Capture("Daily-Seal");
+            foreach(var dir in new[]{Vector2.right,Vector2.up,Vector2.left})
+            {
+                AscentPlayTests.Swipe(view,dir*162);
+                yield return new WaitForSecondsRealtime(.22f);
+            }
+            CollectionAssert.Contains(Labels(view),"SHARD SURGE");
+            yield return Capture("Daily-Surge");
+            float timeout=Time.realtimeSinceStartup+6;
+            while(!Labels(view).Contains("DONE") && Time.realtimeSinceStartup<timeout) yield return null;
+            CollectionAssert.Contains(Labels(view),"+28 SHARDS");
+            CollectionAssert.Contains(Labels(view),"DAILY SHARDS");
+            CollectionAssert.Contains(Labels(view),"7,028 SHARDS");
+            Assert.IsTrue(Named(view,"EZ Daily crystals"));
+            Assert.AreEqual(1,writes);
+            yield return Capture("Daily-Reward");
+            Tap(view,"DONE");
+            yield return null;
+            store=Named(view,"EZ Supply deck");
+            CollectionAssert.Contains(Labels(store),"CLAIMED");
+            Assert.IsTrue(Labels(store).Any(x=>x.StartsWith("Next capsule in ")));
+            CollectionAssert.Contains(Labels(store),"+28 SHARDS");
+            CollectionAssert.DoesNotContain(Labels(store),"FREE");
+            CollectionAssert.DoesNotContain(Labels(store),"CLAIM FREE CAPSULE");
+            Assert.AreEqual(2,writes);
+            yield return Capture("Daily-Claimed");
+            Tap(Named(store,"EZ Departments"),"SUITS");
+            CollectionAssert.Contains(Labels(view),"Full character model. Replaces your current skin or tint.");
+            Tap(view,"TINTS");
+            CollectionAssert.Contains(Labels(view),"Recolors Beard only. Replaces your current skin or suit.");
+            yield return Capture("Beard-Tint");
+            CollectionAssert.DoesNotContain(Labels(view),"COLLECTIONS");
+
+            Tap(view,"LOCKER");
+            Tap(view,"HISTORY");
+            var archive=Named(view,"EZ History");
+            Assert.AreEqual(3,archive.GetComponentsInChildren(Button).Length,"Unowned entries must never replay");
+            yield return Capture("History");
+            var replay=archive.GetComponentsInChildren(Button)[1];
+            Tap(replay);
+            var slide=Named(view,"EZ Replay");
+            CollectionAssert.Contains(Labels(slide),"LOCKER REPLAY");
+            CollectionAssert.DoesNotContain(Labels(slide),"EQUIP NOW");
+            Tap(slide,"DONE");
+            Assert.AreEqual(2,writes);
+            Tap(archive,"BACK");
+            Tap(view,"KNOCKOUTS");
+            Tap(view,"TRY");
+            yield return new WaitForSecondsRealtime(.83f);
+            arena=Named(view,"EZ Practice");
+            Tap(arena,"REPLAY");
+            yield return null;
+            Assert.IsTrue(Named(arena,"EZ Reward model"));
+            yield return new WaitForSecondsRealtime(.69f);
+            Assert.IsTrue(Named(arena,"EZ Emblem"));
+            Assert.AreEqual(2,writes);
+        }
+        finally
+        {
+            root.SetActive(false);
+            UnityEngine.Object.Destroy(root);
+            exchange.SetValue(null,oldExchange);
+            owner.SetValue(null,oldOwner);
+            state.SetValue(null,oldState);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator AllAscentCuesLoadAndPlayAtIndependentPitch()
+    {
+        var root=new GameObject("Audio fixture",typeof(RectTransform));
+        if(!UnityEngine.Object.FindFirstObjectByType<AudioListener>()) root.AddComponent<AudioListener>();
+        var cue=Runtime("AscentPanel").GetMethod("Cue",Hidden);
+        try
+        {
+            foreach(string key in "Arrival Swipe Lock Motor Charge Split Collapse Shards Crest Flourish Hum Confirm Ion Prism Nova Eclipse Supernova Singularity".Split(' '))
+            {
+                var clip=Resources.Load<AudioClip>("Boundary/Ascent"+key);
+                Assert.IsTrue(clip,key);
+                Assert.That(clip.length,Is.InRange(.06f,2.5f),key);
+                cue.Invoke(null,new object[]{root.transform,key,.2f,1.07f});
+                var source=root.transform.Find("Ascent "+key).GetComponent<AudioSource>();
+                Assert.AreSame(clip,source.clip);
+                Assert.AreEqual(1.07f,source.pitch,.01f);
+                Assert.IsTrue(source.isPlaying,key);
+                source.Stop();
+                yield return null;
+            }
+        }
+        finally { UnityEngine.Object.Destroy(root); }
+    }
+
+    [UnityTest]
     public IEnumerator ShardWalletShowsEarningsChecksPriceAndSendsOnlyOneIntent()
     {
         var client=Runtime("AscentClient");
@@ -72,7 +321,7 @@ public sealed class AscentGalleryTests
                 Assert.IsTrue(request.Contains("\"action\":\"intent\"") && request.Contains("com.alvin.entropy.shards.500"));
             }
             string offers=enabled ? "[\"com.alvin.entropy.shards.500\",\"com.alvin.entropy.shards.2600\",\"com.alvin.entropy.shards.5300\"]" : "[]";
-            return "{\"token\":\"fixture\",\"remaining\":[5,3,1,1],\"owned\":[],\"earned\":830,\"offers\":"+offers+"}";
+            return "{\"sandboxStore\":"+ (enabled ? "true" : "false") +",\"token\":\"fixture\",\"remaining\":[5,3,1,1],\"owned\":[],\"earned\":830,\"offers\":"+offers+"}";
         };
         try
         {
@@ -96,9 +345,11 @@ public sealed class AscentGalleryTests
             yield return null;
             CollectionAssert.Contains(Labels(),"BUY   /   $4.99");
             CollectionAssert.Contains(Labels(),"BUY   /   $2.49");
+            CollectionAssert.Contains(Labels(),"BUY SHARDS    /    SANDBOX");
             yield return Capture("Wallet");
             Tap(view,"BUY   /   $0.49");
             Assert.IsTrue(Labels().Any(s=>s.Contains("1,330 Shards")));
+            Assert.IsTrue(Labels().Any(s=>s.Contains("No real charge")));
             yield return Capture("Wallet-Confirm");
             Tap(view,"CANCEL");
             Assert.AreEqual(0,writes);
@@ -249,6 +500,9 @@ public sealed class AscentGalleryTests
             Tap(confirm); // A queued duplicate click must not create another debit.
             Assert.AreEqual(1,writes,purchase);
             Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x)=="830  SHARDS"),purchase);
+            yield return new WaitForSecondsRealtime(.69f);
+            yield return Capture("Unlock");
+            Tap(view,"DONE");
             Tap(view,"REFRESH");
             Tap(view,"SUN DUCKER");
             Assert.IsNull(DetailButton(view,$"{5000:N0} SHARDS"));

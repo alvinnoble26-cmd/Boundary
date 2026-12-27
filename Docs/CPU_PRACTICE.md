@@ -6,12 +6,21 @@ Public 1v1 can reserve a dedicated CPU if a compatible human has not joined afte
 
 ## Requested behavior
 
-Select Dyson or Rift Rings, then Practice. In 1v1 you face one CPU. In 2v2
+Open Practice and select Dyson or Rift Rings. Practice starts with the highlighted
+Multiplayer mode. Changing it here leaves the online selection alone.
+In 1v1 you face one CPU. In 2v2
 you and one CPU play Cyan against two Orange CPUs. Playground stays available
 for local free play. Play Again retains the selected objective and team size.
 Practice uses a local host and no online queue, Firebase allocation or wait.
 The local host assigns all four seats before the first team round starts.
 The normal team objective, damage protection and opponent highlights apply.
+
+The shared city kit uses a 31.5-unit moving dash and a 9-unit stationary dash
+at 60 units per second before collisions or carried momentum. Grapple reaches
+75 units with the same pull strength at existing distances. Gravity Well fires
+on the second press using that press’s validated aim. Only the time between
+deployment and firing counts toward damage. These rules require matching
+client and server builds. The RPC signatures and replicated fields are unchanged.
 
 Spawn and respawn clear the previous wall lean. Respawn models and victory
 poses omit the root lean and temporary hit reaction from the copied meshes.

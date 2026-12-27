@@ -34,7 +34,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         public int data = -1;
     }
     RectTransform overlay, page, content, detail, safe, wallet;
-    TMP_Text entry, markers, message;
+    TMP_Text entry, markers, message, walletLabel;
     RectTransform insignia;
     ScrollRect scroll;
     Item[] list;
@@ -57,7 +57,7 @@ public sealed partial class AscentPanel : MonoBehaviour
     static readonly string[] Tabs = {"ROAD","SHOP","GOALS","LOCKER"};
     const int PickReward=4; // Only reachable from the locker with an earned selection.
     string GoalKey => AscentClient.Uid==null ? null : "ascent.goal."+Hash128.Compute(AscentClient.Uid);
-    Item SuggestedGoal => catalog.mastery.FirstOrDefault(x=>!user.Owns(x.id));
+    Item SuggestedGoal => catalog.mastery.FirstOrDefault(x=>!user.Claimed(x) || user.RoadDrop(x.id)!=null);
     Item TrackedGoal
     {
         get
@@ -132,7 +132,7 @@ public sealed partial class AscentPanel : MonoBehaviour
     {
         var face = Art(root,EZSprites.Rounded,primary ? Blue : Panel,x,y,w,h);
         Action(face,click);
-        if(PlayerPrefs.GetInt("ascent.motion",1)!=0)
+        if(GalleryMotion)
             face.gameObject.AddComponent<EZButtonFX>().Configure(primary,face,null,null,face.color,Color.Lerp(face.color,Snow,.18f),Blue);
         return Text(face.transform,label,23,primary ? Ink : Snow,0,0,w-22,h-4);
     }
@@ -186,9 +186,23 @@ public sealed partial class AscentPanel : MonoBehaviour
         Close();
     }
 
+    Item pendingAppleSkin;
+    string pendingAppleAccount;
     void StoreChanged()
     {
         if (!overlay || busy) return;
+        if(pendingAppleSkin!=null && SkinPurchaseManager.I && !SkinPurchaseManager.I.PurchaseBusy)
+        {
+            var purchase=pendingAppleSkin;
+            string product=SkinAssetCatalog.Skins[OriginalIndex(purchase)].product;
+            if(pendingAppleAccount==AscentClient.Uid && SkinPurchaseManager.I.StatusForProduct(product)=="OWNED" && OwnsOriginal(purchase))
+            {
+                pendingAppleSkin=null;
+                Show(tab,selected);
+                RewardShow(new[]{purchase});
+                return;
+            }
+        }
         if(wallet) { OpenWallet(); return; }
         if(tab!=1 && tab!=3) return;
         // Ownership can change during a restore. Keep the selected item even when the locker grows.
@@ -200,9 +214,18 @@ public sealed partial class AscentPanel : MonoBehaviour
 
     void OnAccountChanged()
     {
+        var before=user;
         offline=false;
         Home();
-        if(overlay && !busy) Show(tab,selected);
+        if(!overlay || busy) return;
+        Show(tab,selected);
+        if(before!=null && !string.IsNullOrEmpty(before.token) && observedUid==AscentClient.Uid &&
+           user.paid>before.paid && user.Balance>before.Balance)
+        {
+            var stage=wallet?wallet:page;
+            Cue(stage,"Shards");
+            StartCoroutine(WalletFlow(stage,walletLabel,new Vector2(330,30),new Vector2(457,375),before.Balance,user.Balance));
+        }
     }
 
     void Home()
@@ -229,8 +252,8 @@ public sealed partial class AscentPanel : MonoBehaviour
             if(ready>=0) markers.text="TROPHY ROAD    /    REWARD READY";
             else if(user.pending.Length>0) markers.text="CAPSULE READY IN LOCKER";
             else if(goal!=null)
-                markers.text=user.Owns(goal.id) ? goal.name+" unlocked" :
-                    $"{goal.name}    /    {user.mastery.Count(goal.id)} of {goal.amount}";
+                markers.text=user.RoadDrop(goal.id)!=null || user.Ready(goal) ? "GOAL CAPSULE READY" : user.Claimed(goal) ? "GOAL COMPLETE" :
+                    $"{goal.goal}    /    {user.mastery.Count(goal.id)} of {goal.amount}";
             markers.text+="\n"+(ready>=0 ? $"Collect at {catalog.road[ready].at:N0} trophies" : next==null ? "Road complete" :
                 $"{(!string.IsNullOrEmpty(next.skin) && user.Owns(next.skin) ? next.name : catalog.Character(next.skin)?.Label ?? next.name)} in {next.at-user.trophies:N0} T");
         }
@@ -268,6 +291,7 @@ public sealed partial class AscentPanel : MonoBehaviour
     {
         if (overlay) { overlay.gameObject.SetActive(false); Destroy(overlay.gameObject); }
         overlay = wallet = null;
+        pendingAppleSkin=null;
     }
 
     public void Open() => OpenAt(0);
@@ -328,6 +352,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             PickReward => Array.FindAll(catalog.choices,x=>!user.Owns(x.id)),
             _ => user.owned.Select(catalog.Find).Where(x=>x!=null).Concat(Originals.Where(OwnsOriginal)).ToArray()
         };
+        if(tab==3) LockerSections();
         int next=NextRoadReward();
         if(tab==2 && index<0) index=Array.IndexOf(list,TrackedGoal);
         selected=Mathf.Clamp(index<0 && tab==0 ? (next<0 ? list.Length-1 : next) : index,0,Math.Max(0,list.Length-1));
@@ -335,11 +360,11 @@ public sealed partial class AscentPanel : MonoBehaviour
         for(int i=0;i<Tabs.Length;i++)
         {
             int n=i;
-            ButtonAt(page,Tabs[i],-295+i*174,380,162,58,i==tab || (i==3 && tab==PickReward),()=>Show(n,-1));
+            ButtonAt(page,Tabs[i],-295+i*174,380,162,58,i==tab || (i==3 && tab==PickReward),()=>{ if(n==3) lockerGroup=0; Show(n,-1); });
         }
         var balance=Art(page,EZSprites.Rounded,Panel,475,380,252,58);
         Action(balance,OpenWallet);
-        Text(balance.transform,WalletReady ? $"{user.Balance:N0}  SHARDS" : "GET SHARDS",23,Gold,-18,0,202,48);
+        walletLabel=Text(balance.transform,WalletReady ? $"{user.Balance:N0}  SHARDS" : "GET SHARDS",23,Gold,-18,0,202,48);
         Text(balance.transform,"+",32,Blue,99,1,42,48);
         ButtonAt(page,"BACK",688,380,148,58,false,()=>{if(tab==PickReward) Show(3,0); else Close();});
         Art(page,null,Panel,0,325,1520,2);
@@ -352,6 +377,42 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(wallet) OpenWallet();
     }
 
+    static readonly string[] LockerGroups={"ALL","SKINS","TINTS","TRAILS","EMOTES","BANNERS","VICTORY POSES",
+        "KNOCKOUTS","CRESTS","ICONS","BADGES","FRAMES","INSIGNIAS","PENNANTS"};
+    int lockerGroup;
+    static int LockerGroup(Item item)
+    {
+        if(OriginalIndex(item)>=0 || item.Skin) return 1;
+        if(AscentStyle.Pose(item.id)>0) return 6;
+        if(item.id=="road-400") return 7;
+        if(item.id=="road-20") return 9;
+        if(item.id=="road-50") return 2;
+        if(item.id=="road-800") return 11;
+        return AscentStyle.Slot(item.id) switch {
+            1=>3, 2=>4, 3=>5,
+            _=>item.id.Split('-')[0] switch {
+                "mastery"=>8, "icon"=>9, "tint"=>2, "frame"=>11, "insignia"=>12, "pennant"=>13, _=>10
+            }
+        };
+    }
+
+    void LockerSections()
+    {
+        int[] counts=new int[LockerGroups.Length];
+        counts[0]=list.Length;
+        foreach(var item in list) counts[LockerGroup(item)]++;
+        for(int i=0;i<LockerGroups.Length;i++)
+        {
+            int group=i;
+            float y=292-i*47;
+            var face=Art(page,EZSprites.Rounded,i==lockerGroup ? Selected : Panel,-653,y,220,42);
+            Action(face,()=>{ lockerGroup=group; Show(3,0); });
+            Text(face.transform,LockerGroups[i],19,i==lockerGroup ? Snow : Mist,-12,0,172,38,TextAlignmentOptions.Left);
+            Text(face.transform,counts[i].ToString(),18,i==lockerGroup ? Gold : Blue,83,0,40,38);
+        }
+        if(lockerGroup!=0) list=Array.FindAll(list,x=>LockerGroup(x)==lockerGroup);
+    }
+
     void Track()
     {
         string title=tab switch {
@@ -360,15 +421,20 @@ public sealed partial class AscentPanel : MonoBehaviour
             PickReward => $"PICK A REWARD    /    {user.choices} LEFT",
             _ => $"COLLECTED    /    {list.Length}"
         };
-        Text(page,title,24,Mist,-545,278,416,50,TextAlignmentOptions.Left);
+        Text(page,title,24,Mist,tab==3?-395:-545,278,tab==3?263:416,50,TextAlignmentOptions.Left);
         // Daily and legacy receipts have already paid out. Never mix them with Road claims.
         if(tab==3 && user.pending.Length>0)
-            ButtonAt(page,"OPEN CAPSULE",0,-390,282,53,true,()=>{
+            ButtonAt(page,"OPEN CAPSULE",623,-390,266,53,true,()=>{
                 if(!busy && WalletReady && user.pending.Length>0) Reveal(safe,user.pending[0]);
             });
         if(tab==3 && user.choices>0 && Array.Exists(catalog.choices,x=>!user.Owns(x.id)))
-            ButtonAt(page,$"PICK REWARD  /  {user.choices}",-242,278,274,53,true,()=>Show(PickReward,0));
+            ButtonAt(page,$"FREE PICKS  /  {user.choices}",-119,278,258,53,true,()=>Show(PickReward,0));
         var viewport=Art(page,null,new Color(0,0,0,.01f),-433,-49,662,594);
+        if(tab==3)
+        {
+            viewport.rectTransform.anchoredPosition=new Vector2(-250,-49);
+            viewport.rectTransform.localScale=Vector3.one*.84f;
+        }
         viewport.raycastTarget=true;
         viewport.gameObject.AddComponent<RectMask2D>();
         scroll=viewport.gameObject.AddComponent<ScrollRect>();
@@ -412,11 +478,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         });
         message=Text(page,!WalletReady ? WalletStatus :
             "9 Shards for a win, 5 for a loss    /    20 games daily, 10 games per human opponent",20,Mist,34,-391,986,53);
-        if(tab==3 && user.pending.Length>0)
-        {
-            message.gameObject.SetActive(false);
-            return;
-        }
+        if(tab==3) message.rectTransform.sizeDelta=new Vector2(916,53);
         if(tab==1)
         {
             int collected=list.Count(x=>OriginalIndex(x)>=0 ? OwnsOriginal(x) : user.Owns(x.id));
@@ -429,10 +491,10 @@ public sealed partial class AscentPanel : MonoBehaviour
             Art(page,EZSprites.Rounded,Blue,-298+width*.5f,-407,width,9);
         }
         else if(tab==2) message.text="Ranked Find Match duels count against players and CPUs. Practice and team games give no progress.";
-        else if(tab==PickReward) message.text="Your pick unlocks a cosmetic in the Locker. Every 10 free capsules earns a pick.";
+        else if(tab==PickReward) message.text="Choose an item, then tap SELECT REWARD. Each pick costs 0 Shards.";
         else if(tab==3 && !offline && AscentClient.State!=null)
             message.text=Array.Exists(catalog.choices,x=>!user.Owns(x.id)) ?
-                $"Next free pick    /    {10-user.boxes%10} more capsules" : "All free picks collected";
+                user.choices>0 ? "Tap FREE PICKS to choose a cosmetic." : $"Next free pick    /    {10-user.boxes%10} more gameplay capsules" : "All free picks collected";
         if(tab==0) ButtonAt(page,"REFRESH",652,-390,210,56,false,()=>_=Refresh(true));
     }
 
@@ -456,18 +518,20 @@ public sealed partial class AscentPanel : MonoBehaviour
             if(n>=list.Length) continue;
             var item=list[n];
             int original=OriginalIndex(item);
-            bool owned=original>=0 ? OwnsOriginal(item) : tab==0 ? user.Claimed(item) : user.Owns(item.id);
+            bool owned=original>=0 ? OwnsOriginal(item) : (tab==0 || tab==2) ? user.Claimed(item) : user.Owns(item.id);
             r.root.anchoredPosition=new Vector2(0,-(n+.5f)*Pitch);
             r.face.color=n==selected ? Selected : Panel;
             r.track.color=owned ? Blue : Panel;
-            bool ready=tab==0 && user.Ready(item);
+            bool ready=(tab==0 || tab==2) && user.Ready(item);
             r.jewel.color=n==selected || ready ? Gold : owned ? Blue : Mist;
             r.status.color=ready ? Gold : Mist;
             r.title.text=catalog.Character(item.skin)?.Label ?? item.Label;
             if(tab==2)
             {
                 r.index.text=AscentClient.State==null ? "—" : $"{Math.Min(item.amount,user.mastery.Count(item.id))} / {item.amount}";
-                r.status.text=owned ? "UNLOCKED" : WalletReady && TrackedGoal==item ? "TRACKING ON HOME" : item.goal;
+                r.title.text=item.goal;
+                r.status.text=user.RoadDrop(item.id)!=null ? "RESUME OPENING" : owned ? "CAPSULE COLLECTED" :
+                    ready ? "COLLECT + OPEN" : WalletReady && TrackedGoal==item ? "TRACKING ON HOME" : "MYSTERY CAPSULE";
                 continue;
             }
             if(original>=0)
@@ -495,6 +559,7 @@ public sealed partial class AscentPanel : MonoBehaviour
                 r.status.text=(owned ? "UNLOCKED" : user.Owns(item.skin) ? "SKIN OWNED" : "FREE SKIN")+"   +   BADGE   +   CAPSULE";
             if(ready) r.status.text=item.capsule ? "READY   /   COLLECT + OPEN" : "READY TO COLLECT";
             else if(tab==0 && user.RoadDrop(item.id)!=null) r.status.text="RESUME OPENING";
+            if(tab==0 && !string.IsNullOrEmpty(item.crest)) r.status.text+="   +   CREST";
         }
     }
 
@@ -537,7 +602,8 @@ public sealed partial class AscentPanel : MonoBehaviour
 
     static void Emblem(RectTransform root,Item item)
     {
-        AscentMark.Draw(root,item);
+        var mark=AscentMark.Draw(root,item);
+        mark.rectTransform.localScale=Vector3.one*Mathf.Min(1,root.rect.width/240,root.rect.height/210);
         if(item.at>=2000)
             Text(root,(item.at/1000).ToString(),44,Snow,0,0,90,90);
     }
@@ -546,6 +612,11 @@ public sealed partial class AscentPanel : MonoBehaviour
     {
         Clear(detail);
         detail=DetailPanel();
+        if(tab==3)
+        {
+            detail.anchoredPosition=new Vector2(405,-20);
+            detail.localScale=Vector3.one*.86f;
+        }
         var item=list.Length>0 ? list[selected] : null;
         int zone=AscentCatalog.Chapter(tab==0 ? item.at : user.trophies);
         int original=OriginalIndex(item);
@@ -556,12 +627,21 @@ public sealed partial class AscentPanel : MonoBehaviour
         hero.gameObject.AddComponent<RectMask2D>();
         if(tab==1) Spotlight(hero,accent);
         else Skyline(hero,zone,accent);
+        bool canTry=(tab==1 || tab==3 || tab==PickReward) && item!=null && !confirming;
+        if(tab==3) ButtonAt(detail,"HISTORY",-311,284,168,51,false,History);
+        if(canTry) ButtonAt(detail,"TRY",tab==1?220:311,284,tab==1?123:168,51,true,()=>TryItem(item));
         Text(detail,tab==0 ? (item.HighTier ? "ECLIPSE  125 SHARDS  (80%)    /    SUPERNOVA  500  (20%)" :
              item.capsule ? "MYSTERY CAPSULE    /    10–500 SHARDS" :
              $"SECTOR  {(zone+1):00}     /     {AscentCatalog.Chapters[zone].ToUpperInvariant()}") :
              original>=0 ? "SKINS     /     DRAG TO ROTATE" :
-             tab==2 ? "MASTERY REWARD" : tab==PickReward ? "FREE LOCKER PICK" : tab==1 ? CategoryLabel(item) : "ENTROPY ZERO     /     COLLECTION",23,Color.Lerp(accent,Snow,.26f),0,284,tab==1?565:790,54);
-        if(item==null) { Text(detail,"Earn rewards in ranked duels",29,Snow,0,-190,760,56); return; }
+             tab==2 ? "GOAL CAPSULE" : tab==PickReward ? "FREE LOCKER PICK" : tab==1 ? CategoryLabel(item) : "ENTROPY ZERO     /     COLLECTION",23,Color.Lerp(accent,Snow,.26f),canTry && tab!=3 ? -72 : 0,284,tab==3?437:canTry?417:tab==1?565:790,54);
+        if(item==null)
+        {
+            Text(detail,"NO "+LockerGroups[lockerGroup]+" YET",34,Snow,0,-109,765,54);
+            ButtonAt(detail,"TROPHY ROAD",-162,-216,302,62,true,()=>Show(0,-1));
+            ButtonAt(detail,"SHOP",162,-216,302,62,false,()=>Show(1,-1));
+            return;
+        }
         var character=catalog.Character(item.skin);
         if(character!=null || item.Skin || AscentStyle.Pose(item.id)>0 || item.name.EndsWith("tint",StringComparison.OrdinalIgnoreCase))
         {
@@ -569,8 +649,9 @@ public sealed partial class AscentPanel : MonoBehaviour
             model.gameObject.AddComponent<RawImage>();
             var preview=model.gameObject.AddComponent<SkinPreview3D>();
             preview.Initialize(character?.id ?? item.id,true);
+            if(tab==1 && GalleryMotion && Application.isPlaying) preview.StartCoroutine(FocusPreview(model));
         }
-        else if(item.name=="Capsule") CapsuleArt(hero,accent,selected%5,0,34,.91f);
+        else if(tab==2 || item.name=="Capsule") CapsuleArt(hero,accent,selected%5,0,34,.91f);
         else if(item.name!="Shards")
             Emblem(Box(hero,"EZ Emblem",0,34,240,210),item);
         else
@@ -583,7 +664,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         }
         if(tab==0 && item.capsule && item.name!="Capsule")
             CapsuleArt(hero,item.HighTier ? Gold : CapsuleColor(selected),item.HighTier ? 4 : selected%5,222,35,.53f);
-        Text(detail,(character?.Label ?? item.Label).ToUpperInvariant(),40,Snow,0,tab==1 ? -99 : -109,tab==1?565:790,67);
+        Text(detail,tab==2 ? "MYSTERY CAPSULE" : (character?.Label ?? item.Label).ToUpperInvariant(),40,Snow,0,tab==1 ? -99 : -109,tab==1?565:790,67);
         if(original>=0)
         {
             OriginalDetail(item,original);
@@ -610,20 +691,23 @@ public sealed partial class AscentPanel : MonoBehaviour
                 string collectHint=character!=null ? character.name+"   +   "+item.name+"   +   capsule" :
                     item.capsule && item.name!="Capsule" ? item.name+"   +   capsule" :
                     item.capsule ? "10–500 Shards" : "Reward ready";
+                if(!string.IsNullOrEmpty(item.crest)) collectHint=(item.capsule ? "Capsule   +   " : "")+catalog.Find(item.crest).name;
                 Text(detail,collectHint,21,Gold,0,-206,770,33);
-                if(item.capsule && !OwnsOriginal(catalog.Character("sun_ducker")))
-                    Text(detail,"1% bonus chance of Sun Ducker",17,Mist,0,-311,770,28);
+                if(item.capsule)
+                    Text(detail,"Bonus when unowned    /    10% crest    /    1% Sun Ducker",17,Mist,0,-311,770,28);
                 return;
             }
-            Text(detail,reached ? "COLLECTED" : $"{item.at-user.trophies:N0} trophies to go",24,accent,0,-211,750,44);
+            string status=reached ? "COLLECTED" : $"{item.at-user.trophies:N0} trophies to go";
+            if(!string.IsNullOrEmpty(item.crest)) status+="    /    "+catalog.Find(item.crest).name;
+            Text(detail,status,24,accent,0,-211,750,44);
             if(item.name=="Capsule")
             {
                 for(int i=0;i<TierNames.Length;i++)
                     Text(detail,TierNames[i]+"\n"+TierOdds[i],18,TierColors[i],(i-2)*155,-254,153,51);
                 var sunDucker=catalog.Character("sun_ducker");
                 Text(detail,sunDucker!=null && OwnsOriginal(sunDucker) ?
-                    "Sun Ducker collected. Capsules still grant Shards." :
-                    "Bonus 1% chance of Sun Ducker until you own it. No other skins drop.",19,Mist,0,-300,789,36);
+                    "10% chance of a bonus crest until you own all three." :
+                    "Bonus when unowned    /    10% crest    /    1% Sun Ducker",19,Mist,0,-300,789,36);
             }
             else if(character!=null)
             {
@@ -642,7 +726,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(tab==2)
         {
             int count=Math.Min(item.amount,user.mastery.Count(item.id));
-            Text(detail,item.goal+"    /    Cosmetic crest",23,Snow,0,-149,785,39);
+            Text(detail,item.goal+"    /    10–500 Shards",23,Snow,0,-149,785,39);
             if(!WalletReady)
             {
                 Text(detail,GoalStatus,22,Mist,0,-211,764,54);
@@ -650,8 +734,15 @@ public sealed partial class AscentPanel : MonoBehaviour
                 return;
             }
             ProgressBar((float)count/item.amount,Gold);
-            if(user.Owns(item.id))
-                ButtonAt(detail,"VIEW IN LOCKER",0,-224,502,54,true,()=>ViewLocker(item));
+            var pending=user.RoadDrop(item.id);
+            if(pending!=null || user.Ready(item))
+                ButtonAt(detail,pending!=null ? "RESUME OPENING" : "COLLECT + OPEN",0,-224,502,54,true,()=>{
+                    if(busy) return;
+                    if(pending!=null) Reveal(safe,pending);
+                    else CollectRoad(item);
+                });
+            else if(user.Claimed(item))
+                Text(detail,"CAPSULE COLLECTED",24,Gold,0,-224,502,54);
             else
                 ButtonAt(detail,TrackedGoal==item ? $"TRACKING    /    {count} OF {item.amount}" : "TRACK ON HOME",0,-224,502,54,TrackedGoal!=item,()=>ChangeGoal(item.id));
             ButtonAt(detail,"HIDE ON HOME",-135,-289,254,48,false,()=>ChangeGoal("hidden"));
@@ -765,7 +856,13 @@ public sealed partial class AscentPanel : MonoBehaviour
                         if(!CurrentOffer() || !AppleEligible() || !store || store.AvailablePrice(skin.product)!=price)
                         { StoreChanged(); return; }
                         if(!confirming) { confirmApple=true; confirming=true; Detail(); return; }
-                        if(confirmApple) { confirming=false; store.PurchaseSkin(skin.product); }
+                        if(confirmApple)
+                        {
+                            confirming=false;
+                            pendingAppleSkin=item;
+                            pendingAppleAccount=account;
+                            store.PurchaseSkin(skin.product);
+                        }
                     });
             }
         }
@@ -791,7 +888,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         busy=false;
         if(!overlay || account!=AscentClient.Uid) return;
         Show(tab,selected);
-        if(ok) { SfxManager.PlayAscentEquip(); Celebrate(item); }
+        if(ok) { SfxManager.PlayAscentEquip(); Cue(page,"Confirm",.49f); Celebrate(item); }
         message.text=ok ? item.name+" equipped" : "Could not equip this skin. Refresh and try again.";
     }
 
@@ -803,6 +900,7 @@ public sealed partial class AscentPanel : MonoBehaviour
 
     void ViewLocker(Item reward)
     {
+        lockerGroup=LockerGroup(reward);
         Show(3,0);
         int target=Array.FindIndex(list,x=>x.id==reward.id);
         if(target>=0) { Select(target); Center(); }
@@ -810,6 +908,7 @@ public sealed partial class AscentPanel : MonoBehaviour
 
     static string Usage(Item item)
     {
+        if(item.Skin && OriginalIndex(item)<0) return "Full character model. Replaces your current skin or tint.";
         if(item.id.StartsWith("mastery-",StringComparison.Ordinal)) return "Equip this crest to show it beside The Ascent on Home";
         if(item.id=="road-150" || item.id.StartsWith("emote-",StringComparison.Ordinal))
             return "Auto-plays at entry and after a rival knockout";
@@ -817,7 +916,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(item.id=="road-400") return "Appears where you knock out an opponent";
         if(AscentStyle.Slot(item.id)==1) return "Leaves a ribbon as you move. Watch the screen edges.";
         if(AscentStyle.Slot(item.id)==3) return "Shown on Home and beside your name before duels";
-        if(item.id=="road-50" || item.id.StartsWith("tint-",StringComparison.Ordinal)) return "Recolors the default fighter, replacing a suit or skin";
+        if(item.id=="road-50" || item.id.StartsWith("tint-",StringComparison.Ordinal)) return "Recolors Beard only. Replaces your current skin or suit.";
         return null;
     }
 
@@ -858,7 +957,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         var source=wallet=Box(safe,"EZ Shard wallet",0,0,1540,850);
         Art(wallet,EZSprites.SoftGlow,new Color(.03f,.31f,.93f,.43f),-316,110,1880,1400);
         Text(wallet,"GET SHARDS",49,Snow,-540,366,432,76,TextAlignmentOptions.Left);
-        if(WalletReady) Text(wallet,$"{user.Balance:N0} SHARDS",25,Gold,352,366,410,62,TextAlignmentOptions.Right);
+        if(WalletReady) walletLabel=Text(wallet,$"{user.Balance:N0} SHARDS",25,Gold,352,366,410,62,TextAlignmentOptions.Right);
         ButtonAt(wallet,"BACK",670,366,155,61,false,CloseWallet);
 
         var earn=Art(wallet,EZSprites.Rounded,Panel,-382,-24,730,636).rectTransform;
@@ -871,14 +970,14 @@ public sealed partial class AscentPanel : MonoBehaviour
             Text(earn,amount,23,Gold,150,y+17,310,38,TextAlignmentOptions.Right);
             Text(earn,tip,19,Mist,0,y-17,608,34,TextAlignmentOptions.Left);
         }
-        Row(0,"RANKED 1V1","UP TO 9 SHARDS PER GAME","Win 9 Shards or get 5 for a loss. Daily bonuses are extra.");
-        Row(1,"BASE SHARDS","FIRST 20 GAMES DAILY","Only 10 games against the same person count. CPU games count too.");
+        Row(0,"DAILY CAPSULE","10–40 SHARDS","Shop / Daily. Open one free capsule each day, no match required.");
+        Row(1,"RANKED 1V1","UP TO 9 SHARDS PER GAME","9 for a win, 5 for a loss. First 20 daily, up to 10 per opponent.");
         Row(2,"DAILY BONUS","+20   /   +10   /   CAPSULE","Game 1 adds 20 Shards, game 2 adds 10, game 3 gives a capsule.");
         Row(3,"TROPHY ROAD","3,850 SHARDS","50 capsules, one per 1,000 trophies. Eclipse+ every 10,000.");
         var sunDucker=catalog.Character("sun_ducker");
-        Row(4,"FREE CAPSULES","10–500 SHARDS",sunDucker!=null && OwnsOriginal(sunDucker) ?
-            "You own Sun Ducker. Capsules still grant Shards." :
-            "Only Sun Ducker can drop. Each capsule has a 1% chance.");
+        Row(4,"GAMEPLAY CAPSULES","10–500 SHARDS",sunDucker!=null && OwnsOriginal(sunDucker) ?
+            "10% chance of a bonus crest until you own all three." :
+            "Bonus chances until owned    /    10% crest    /    1% Sun Ducker");
         ButtonAt(earn,"VIEW TROPHY ROAD",0,-257,660,62,true,()=>{
             Clear(wallet); wallet=null; Show(0,-1);
         });
@@ -895,8 +994,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             int amount=int.Parse(pack.Split('.').Last());
             int y=154-available++*121;
             Art(shop,EZSprites.Rounded,Ink,0,y,665,109);
-            for(int j=0;j<=i;j++)
-                AscentShopArt.Draw(shop,AscentShopArt.Design.Shard,j==i ? Blue : Gold,-276+(j-i)*17,y+(j%2)*7,49,56);
+            DrawPack(shop,i,y);
             Text(shop,$"{amount:N0} SHARDS",29,Snow,-104,y,242,60,TextAlignmentOptions.Left);
             ButtonAt(shop,"BUY   /   "+price,191,y,235,65,true,()=>{
                 if(source && wallet==source && PackPrice(pack)==price) ConfirmPack(pack,price);
@@ -952,7 +1050,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         int amount=int.Parse(pack.Split('.').Last());
         AscentShopArt.Draw(card,AscentShopArt.Design.Shard,Blue,0,212,90,108);
         Text(card,$"{amount:N0} SHARDS",45,Gold,0,112,740,75);
-        Text(card,$"One-time payment of {price}",28,Snow,0,40,750,62);
+        Text(card,user.sandboxStore ? $"Sandbox test    /    {price}    /    No real charge" : $"One-time payment of {price}",28,Snow,0,40,750,62);
         Text(card,$"Your balance     {user.Balance:N0}    →    {user.Balance+amount:N0} Shards",24,Mist,0,-25,750,58);
         ButtonAt(card,"CONTINUE TO APP STORE",0,-120,635,76,true,()=>{
             if(!source || wallet!=source || !source.gameObject.activeSelf) return;
@@ -972,13 +1070,14 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(busy || !WalletReady || !user.Ready(item)) return;
         string account=AscentClient.Uid;
         var current=overlay;
+        var before=user;
         busy=true;
-        message.text="Collecting "+item.Label+"...";
+        message.text=tab==2 ? "Collecting capsule..." : "Collecting "+item.Label+"...";
         bool ok=await AscentClient.Send("collect",item.id);
         if(!this) return;
         busy=false;
         if(!overlay || current!=overlay || account!=AscentClient.Uid) return;
-        bool same=tab==0 && list[selected]==item;
+        bool same=(tab==0 || tab==2) && list[selected]==item;
         Show(tab,selected);
         if(!same) return;
         if(!ok || !user.Claimed(item))
@@ -987,11 +1086,17 @@ public sealed partial class AscentPanel : MonoBehaviour
             return;
         }
         var drop=user.RoadDrop(item.id);
-        if(drop!=null) Reveal(safe,drop);
+        if(drop!=null) Reveal(safe,drop,prior:before);
+        else if(item.name=="Shards")
+        {
+            Cue(page,"Shards");
+            StartCoroutine(WalletFlow(page,walletLabel,new Vector2(341,40),new Vector2(457,380),before.Balance,user.Balance));
+            message.text=item.Label+" collected";
+        }
         else
         {
-            SfxManager.PlayAscentEquip();
-            Celebrate(item);
+            var rewards=new[]{item,Lookup(item.crest)}.Where(x=>x!=null && user.Owns(x.id) && !before.Owns(x.id)).ToArray();
+            if(rewards.Length>0) RewardShow(rewards);
             message.text=item.Label+" collected";
         }
         if((!string.IsNullOrEmpty(item.skin) || !string.IsNullOrEmpty(drop?.skin)) && FirebaseManager.I && FirebaseManager.I.IsReady &&
@@ -1004,10 +1109,11 @@ public sealed partial class AscentPanel : MonoBehaviour
 
     async void Commit(string action,Item item)
     {
-        if(busy || AscentClient.State==null || AscentClient.State!=user) return;
+        if(busy || AscentClient.State==null || AscentClient.State!=user || ((action=="buy" || action=="choose") && Have(item))) return;
         string account=AscentClient.Uid;
         busy=true;
         message.text="Saving...";
+        int before=user.Balance;
         bool ok=action=="clear" ? await AscentClient.Send("unequip",item.id) : await AscentClient.Send(action,item.id,item.amount);
         bool refreshFailed=false;
         if(ok && action=="buy" && OriginalIndex(item)>=0 && account==AscentClient.Uid &&
@@ -1022,11 +1128,14 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(!overlay) return;
         if(ok && action=="choose") ViewLocker(item);
         else Show(tab,selected);
-        if(ok && action!="clear" && list.Length>0) Celebrate(item);
+        if(ok && action=="equip" && list.Length>0) Celebrate(item);
         if(ok)
         {
-            if(action=="buy" || action=="choose") SfxManager.PlaySkinPurchase();
-            else SfxManager.PlayAscentEquip();
+            if(action=="buy" || action=="choose")
+            {
+                if(Have(item)) RewardShow(new[]{item},Math.Max(0,before-user.Balance));
+            }
+            else { SfxManager.PlayAscentEquip(); Cue(page,"Confirm",.49f); }
         }
         message.text=refreshFailed ? "Skin unlocked. Refresh before equipping." :
             ok ? item.name+(action=="clear"?" removed":action=="equip"?" equipped":" added to locker") : "Could not save. Refresh and try again.";

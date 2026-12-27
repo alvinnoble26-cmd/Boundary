@@ -3,7 +3,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 [RequireComponent(typeof(RawImage))]
-public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IDragHandler
+public sealed partial class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IDragHandler
 {
     private const int PreviewLayer = 30;
     private const float DragSpeed = 0.22f;
@@ -48,7 +48,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
         SetLayer(modelPivot);
 
         var reward = AscentCatalog.Load().Find(skinId);
-        reducedMotion = (inAscent || reward != null) && PlayerPrefs.GetInt("ascent.motion",1)==0;
+        reducedMotion = (inAscent || reward != null) && !AscentPanel.GalleryMotion;
         pose = AscentStyle.Pose(skinId);
         if (pose>0) BuildBeard();
         else if (reward?.Skin==true)
@@ -108,7 +108,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
 
     private void Update()
     {
-        if (modelPivot == null) return;
+        if (modelPivot == null || reactor) return;
         if (!dragging && !reducedMotion)
         {
             if (pose>0)
@@ -138,7 +138,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
     {
         // This rectangle is exclusively for rotating the displayed character.
         // Swipe between skins on the surrounding purple panel instead.
-        if (modelPivot == null) return;
+        if (modelPivot == null || reactor) return;
         yaw -= eventData.delta.x * DragSpeed;
         pitch = Mathf.Clamp(pitch - eventData.delta.y * DragSpeed * .45f, -22f, 22f);
         ApplyRotation();
@@ -324,6 +324,7 @@ public sealed class SkinPreview3D : MonoBehaviour, IPointerDownHandler, IPointer
     private void OnDestroy()
     {
         if (previewCamera != null) previewCamera.targetTexture = null;
+        if (rotorMeshes != null) foreach (var mesh in rotorMeshes) DestroyPreviewObject(mesh);
         if (texture != null)
         {
             texture.Release();

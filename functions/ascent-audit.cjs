@@ -1,7 +1,7 @@
 "use strict";
 // Offline only. One sanitized {snapshot,ledger} object per line, from a consistent export.
 // Include document IDs as eventId. Omit UID, account token and allocation secrets.
-const {shop,skins,road}=require("./ascent.json");
+const {shop,skins,road,mastery}=require("./ascent.json");
 const priced=[...shop,...skins.filter(x=>x.amount>0)];
 // Earlier builds could sell or award these four characters. Only the offline
 // auditor accepts the former prices. Current checkout always uses ascent.json.
@@ -48,10 +48,19 @@ function audit({snapshot,ledger}) {
       if(income>=2500) rare??=days.size;
       if(income>=5000) epic??=days.size;
       if(trophies>=1000) thousand??=days.size;
-    } else if(e.source==="road") {
-      const node=road.find(x=>x.id===e.eventId);
-      assert.ok(node && e.id===e.eventId && trophies>=node.at);
-      assert.equal(!!node.capsule,!!e.drop);
+    } else if(e.source==="daily") {
+      const date=new Date(e.time).toISOString().slice(0,10).replaceAll("-","");
+      assert.equal(e.eventId,"DailyCapsule"+date+"-0");
+      assert.equal(e.id,e.eventId);
+      assert.ok(Number.isInteger(e.earned) && e.earned>=10 && e.earned<=40);
+      earned+=e.earned;
+      income+=e.earned;
+    } else if(e.source==="road" || e.source==="goal") {
+      const goal=e.source==="goal";
+      const node=(goal?mastery:road).find(x=>x.id===e.eventId);
+      assert.ok(node && e.id===e.eventId && (goal?snapshot.mastery[node.key]>=node.amount:trophies>=node.at));
+      assert.equal(goal || !!node.capsule,!!e.drop);
+      if(e.drop?.crest) assert.ok(mastery.some(x=>x.id===e.drop.crest) && e.grants.includes(e.drop.crest));
       if(e.drop) {
         assert.equal(e.drop.id,e.id);
         assert.equal(e.drop.shards,[10,20,50,125,500][e.drop.tier]);
@@ -62,6 +71,14 @@ function audit({snapshot,ledger}) {
       earned+=e.earned;
       income+=e.earned;
       credits+=e.choiceCredits;
+    } else if(e.source==="ownerLockerReset") {
+      assert.ok(ownerGrant && e.eventId==="owner-locker-reset-v3");
+      assert.deepEqual([e.boxes,e.choiceCredits,e.earned],[-353,-10,15000]);
+      assert.deepEqual([boxes,credits-choices,earned,paid],[353,10,15000,0]);
+      boxes+=e.boxes;
+      credits+=e.choiceCredits;
+      earned+=e.earned;
+      items.clear();
     } else if(e.source==="ownerRoadReset") {
       assert.ok(ownerGrant && e.eventId==="owner-road-reset-v2");
       assert.equal(e.boxes,-353);

@@ -38,7 +38,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         internal Bounds localBounds;
         internal int palette;
         internal bool glassFloor;
-        internal bool IsGlass => palette == (int)ColiseumFinish.Glass || box.name == "Atrium glass cell" || box.name == "Solid Glass";
+        internal bool IsGlass;
         internal Vector3[] vertices;
         internal int[] triangles;
         internal List<Vector4> faceUV;
@@ -104,7 +104,6 @@ public sealed class CityFractureWorld : MonoBehaviour
         internal Renderer skin;
         internal MeshFilter mesh,trim;
         internal Renderer trimSkin;
-        internal AudioSource sound;
         internal bool glass;
         internal Collider support;
         internal TrailRenderer trail;
@@ -216,6 +215,9 @@ public sealed class CityFractureWorld : MonoBehaviour
         if (cluster.panels.Count==0) cluster.bounds=bounds; else cluster.bounds.Encapsulate(bounds);
         cluster.panels.Add(panels.Count);
         var surface=new Panel {id=panels.Count,tile=panel.GetComponent<ModularCityTile>(),sector=sector,box=panel,palette=palette,localBounds=localBounds,skin=skin,overlay=overlay,visibleAtRest=skin!=null && skin.enabled};
+        var finish = skin ? skin.sharedMaterial : null;
+        surface.IsGlass = palette == (int)ColiseumFinish.Glass || panel.name == "Atrium glass cell" ||
+            panel.name == "Solid Glass" || (finish && finish.HasProperty("_Glass") && finish.GetFloat("_Glass") > .5f);
         surface.glassFloor = palette == (int)ColiseumFinish.Glass &&
             bounds.size.y < Mathf.Max(bounds.size.x, bounds.size.z) * .25f;
         if (panel is MeshCollider mesh && mesh.sharedMesh && mesh.sharedMesh.isReadable)
@@ -476,7 +478,6 @@ public sealed class CityFractureWorld : MonoBehaviour
                 trail=visuals && fallingRubble ? ImpactJuice.AddTrail(go,new Color(.95f,.72f,.47f,.65f),new Color(.45f,.25f,.18f,.05f),.14f,.14f) : null};
             if (visuals && fallingRubble && !kineticShard)
             {
-                chunks[i].sound=CityFractureEffects.AddPieceVoice(go);
                 AddFacade(chunks[i]);
             }
             if (kineticShard)
@@ -672,7 +673,7 @@ public sealed class CityFractureWorld : MonoBehaviour
     {
         if ((uint)impact.ModuleID >= panels.Count) return;
         effects?.Burst(impact.ImpactPoint, impact.ForceVector, now,
-            CityFractureEffects.Cue.Shatter, impact.BurstRotation, glass: panels[impact.ModuleID].IsGlass);
+            impact.BurstRotation, glass: panels[impact.ModuleID].IsGlass);
     }
 #endif
 
@@ -719,9 +720,9 @@ public sealed class CityFractureWorld : MonoBehaviour
         bool flash=live && age<CityFractureRules.BurstEnd;
 #if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
         if (flash && state.broken && p.glassFloor) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),
-            state.impulse, now, CityFractureEffects.Cue.Shatter, glass: true);
+            state.impulse, now, glass: true);
 #else
-        if (flash && state.broken) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),state.impulse,now,CityFractureEffects.Cue.Shatter, glass: p.IsGlass);
+        if (flash && state.broken) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),state.impulse,now,glass: p.IsGlass);
 #endif
         if (p.skin==null) return;
         if (flash && fallingRubble && state.broken && p.tower!=null) pendingOffcuts.Add(p);
@@ -838,21 +839,10 @@ public sealed class CityFractureWorld : MonoBehaviour
     {
         if ((uint)slot>=chunks.Length) return;
         Chunk chunk=chunks[slot];
-        // An authoritative wall hit replaces a barrage with a stationary slab at the contact.
-        if (live && chunk.enabled && chunk.state.motion==CityChunkMotion.Barrage &&
-            state.motion==CityChunkMotion.Stasis && state.seed==chunk.state.seed && state.velocity==Vector3.zero)
-            effects?.Contact(state.origin,ChunkSpeed(chunk.state,state.startedAt+CityFractureRules.StasisEnd),now);
-        if (live && fallingRubble && chunk.enabled && chunk.state.seed==state.seed &&
-            chunk.state.motion==CityChunkMotion.Stasis && state.motion==CityChunkMotion.Stasis &&
-            chunk.state.velocity!=Vector3.zero && !match.isServer && now-state.startedAt<.35)
-        {
-            float age=(float)(state.startedAt-chunk.state.startedAt);
-            effects?.Contact(state.origin,(chunk.state.velocity+RubbleGravity*age).magnitude,now);
-        }
         bool newPiece=!chunk.enabled || chunk.state.seed!=state.seed;
-        float landingSpeed=!newPiece && chunk.state.velocity!=Vector3.zero && state.velocity==Vector3.zero ?
-            (chunk.state.velocity+RubbleGravity*(float)(state.startedAt-chunk.state.startedAt)).magnitude : 0f;
-        bool fresh=live && now-state.startedAt<CityFractureRules.BurstEnd;
+        if (newPiece) chunk.glass = false;
+        else if (live && !match.isServer && state.motion == CityChunkMotion.Stasis)
+            ReplayRubbleContact(chunk, state, now);
         if (newPiece || state.velocity!=Vector3.zero) chunk.support=null;
         if (newPiece && chunk.trimSkin) chunk.trimSkin.enabled=false;
         if (newPiece && chunk.collider is MeshCollider previousHull && slot<CityFractureRules.ChunkCap)
@@ -919,9 +909,6 @@ public sealed class CityFractureWorld : MonoBehaviour
             hull.excludeLayers=chunk.walkable ? 0 : ~0;
             chunk.body.mass=Mathf.Clamp(state.size.x*state.size.y*state.size.z*45f,1f,900f);
         }
-        bool wasResting=chunk.state.velocity==Vector3.zero;
-        bool releasedOrbit = live && !newPiece && chunk.state.motion == CityChunkMotion.Shield &&
-            state.motion == CityChunkMotion.Barrage;
         chunk.state=state;
         SampleChunk(state,now,out Vector3 p,out Quaternion rotation);
         chunk.previous=p;
@@ -931,24 +918,43 @@ public sealed class CityFractureWorld : MonoBehaviour
         chunk.body.rotation=rotation;
         chunk.root.transform.SetPositionAndRotation(p,rotation);
         chunk.root.SetActive(true);
-        if (fresh && chunk.sound && !IsWellChunk(state))
-        {
-            if (newPiece || state.motion==CityChunkMotion.Barrage || (landingSpeed==0 && state.velocity.sqrMagnitude>36f && wasResting))
-                effects.SoundPiece(chunk.sound,state,chunk.glass,state.velocity.magnitude,false);
-            else if (state.motion==CityChunkMotion.Stasis && state.velocity==Vector3.zero)
-                effects.SoundPiece(chunk.sound,state,chunk.glass,landingSpeed,true);
-        }
         if (fallingRubble && chunk.walkable) UpdateRiderContact(chunk);
         if (chunk.trail)
         {
             if (newPiece) chunk.trail.Clear();
             chunk.trail.emitting = state.velocity.sqrMagnitude > 200;
         }
-        if (live && !IsWellChunk(state) && now-state.startedAt<CityFractureRules.BurstEnd &&
-            (newPiece || state.motion!=CityChunkMotion.Stasis))
-            effects?.Burst(state.origin, state.velocity, now, releasedOrbit
-                ? CityFractureEffects.Cue.OrbitRelease : CityFractureEffects.Cue.Scatter,
-                sliced: CityFractureEffects.IsSlice(state));
+    }
+
+    private void RubbleContact(Chunk chunk, RaycastHit hit, Vector3 incoming, double now)
+    {
+        float speed = -Vector3.Dot(incoming, hit.normal);
+        if (speed < 3f || effects == null) return;
+        var finish = ColiseumFinish.Slate;
+        if (panelByCollider.TryGetValue(hit.collider, out int index))
+        {
+            var panel = panels[index];
+            finish = panel.IsGlass ? ColiseumFinish.Glass : (ColiseumFinish)panel.palette;
+        }
+        effects.Contact(hit.point, speed, now, chunk.state.size, chunk.glass, finish);
+    }
+
+    // Reconstruct only the last swept step of an observed bounce or wall stop.
+    // A new impulse, stale snapshot or pool reuse alone must never make a sound.
+    private void ReplayRubbleContact(Chunk chunk, CityChunkState state, double now)
+    {
+        var prior = chunk.state;
+        bool stop = prior.motion == CityChunkMotion.Barrage && state.velocity == Vector3.zero;
+        if ((!stop && (!fallingRubble || prior.motion != CityChunkMotion.Stasis)) ||
+            prior.velocity == Vector3.zero || IsWellChunk(prior)) return;
+        double at = state.startedAt + (stop ? CityFractureRules.StasisEnd : 0);
+        if (at <= prior.startedAt || now - at > .2) return;
+        SampleChunk(prior, System.Math.Max(prior.startedAt, at - Time.fixedDeltaTime), out var from, out _);
+        SampleChunk(prior, at, out var to, out _);
+        Vector3 step = to - from;
+        if (step.sqrMagnitude < .000001f || !gameObject.scene.GetPhysicsScene().Raycast(
+            from, step.normalized, out var hit, step.magnitude + .02f, 1 << 3, QueryTriggerInteraction.Ignore)) return;
+        RubbleContact(chunk, hit, step / Time.fixedDeltaTime, now);
     }
 
     private void StyleTowerPiece(Chunk chunk,Panel panel,CityChunkState state)
@@ -1675,7 +1681,8 @@ public sealed class CityFractureWorld : MonoBehaviour
                 match.CityChunks[i]=state;
                 continue;
             }
-            if (effects!=null && (!fallingRubble || state.motion!=CityChunkMotion.Stasis) &&
+            if (effects!=null && (!director.isServer || state.motion!=CityChunkMotion.Barrage) &&
+                (!fallingRubble || state.motion!=CityChunkMotion.Stasis) &&
                 state.motion!=CityChunkMotion.Shield && now-state.startedAt<CityFractureRules.StasisEnd)
             {
                 float speed=(p-c.previous).magnitude/Time.fixedDeltaTime;
@@ -1685,7 +1692,7 @@ public sealed class CityFractureWorld : MonoBehaviour
                 if (speed>=3f && Physics.Linecast(c.previous,p,out var contact,mask,QueryTriggerInteraction.Ignore) &&
                     contact.collider!=c.collider && (state.motion==CityChunkMotion.Stasis ||
                     contact.collider.GetComponentInParent<BoundaryPlayerState>()))
-                    effects.Contact(contact.point,speed,now);
+                    effects.Contact(contact.point,speed,now,state.size,c.glass, fighter: state.motion == CityChunkMotion.Barrage);
             }
             if (fallingRubble && director.isServer && state.motion==CityChunkMotion.Stasis && state.velocity!=Vector3.zero &&
                 gameObject.scene.GetPhysicsScene().Raycast(c.previous,(p-c.previous).normalized,out var landing,
@@ -1694,7 +1701,7 @@ public sealed class CityFractureWorld : MonoBehaviour
                 Vector3 incoming=state.velocity+RubbleGravity*(float)(now-state.startedAt);
                 if (Vector3.Dot(incoming,landing.normal)<0)
                 {
-                    effects?.Contact(landing.point,incoming.magnitude,now);
+                    RubbleContact(c, landing, incoming, now);
                     float bulk=Mathf.Clamp01(c.body.mass/300f);
                     Vector3 tangent=Vector3.ProjectOnPlane(incoming,landing.normal);
                     Vector3 rebound=tangent*Mathf.Lerp(.76f,.48f,bulk)-
@@ -1913,11 +1920,8 @@ public sealed class CityFractureWorld : MonoBehaviour
             rotation = Quaternion.AngleAxis(age * 440f, Vector3.up) * state.rotation;
             return;
         }
-        float charge = state.fighter && state.fighter.TryGetComponent<PlayerAbilities>(out var kit) &&
-            kit.TryGetGravityWell(out var well) ? PlayerAbilities.GravityWellChargeProgress(well, now) : 0f;
-        float orbitSize=Mathf.Lerp(2.5f,4.4f,CityFractureRules.Noise(state.seed,1));
-        float radius = Mathf.Lerp(orbitSize, .14f, Mathf.SmoothStep(0f, 1f, charge));
-        float angle = (state.seed % 1021) * 2.399963f + age * (4.5f + CityFractureRules.Noise(state.seed,2)*2f) + charge * 4f;
+        float radius = Mathf.Lerp(2.5f,4.4f,CityFractureRules.Noise(state.seed,1));
+        float angle = (state.seed % 1021) * 2.399963f + age * (4.5f + CityFractureRules.Noise(state.seed,2)*2f);
         Vector3 orbit = new Vector3(Mathf.Cos(angle), .45f * Mathf.Sin(2f * angle), Mathf.Sin(angle)) * radius;
         position = Vector3.Lerp(state.origin, state.velocity + orbit, Mathf.SmoothStep(0f, 1f, age * 2.8f));
         rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 14f);
@@ -1941,7 +1945,6 @@ public sealed class CityFractureWorld : MonoBehaviour
                     chunk.wellProp.position = hit ? Vector3.Lerp(position, chunk.previous, .25f) : position;
                     chunk.propVelocity = hit ? Vector3.zero : state.velocity * .06f;
                 }
-                if (hit) effects?.Contact(position, WellShardSpeed, now);
                 match.CityChunks.Remove(slot);
                 return;
             }
@@ -2011,6 +2014,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             if (victim)
             {
                 end = from + direction * reach;
+                effects?.Contact(end, WellShardSpeed, match.NetworkTime, state.size, fighter: true);
                 // Two opposing seats may intercept different shards. Each takes
                 // damage at most once per volley, even if multiple shards overlap.
                 int bit = 1 << Mathf.Abs(victim.Seat);
@@ -2026,6 +2030,12 @@ public sealed class CityFractureWorld : MonoBehaviour
             }
             if (wall && !volley.struckCover)
             {
+                if (cover.collider && panelByCollider.TryGetValue(cover.collider, out int index))
+                {
+                    var surface = panels[index];
+                    effects?.Contact(cover.point, WellShardSpeed, match.NetworkTime, state.size,
+                        surface.IsGlass, (ColiseumFinish)surface.palette);
+                }
                 volley.struckCover=true;
                 volley.coverPoint=from+direction*reach;
                 volley.coverNormal=-direction;
@@ -2075,7 +2085,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         }
         if (victim)
         {
-            effects?.Contact(previous + direction * reach, length / Time.fixedDeltaTime, now);
+            effects?.Contact(previous + direction * reach, length / Time.fixedDeltaTime, now, state.size, fighter: true);
             match.CityChunks.Remove(slot);
             if (ShieldBlocks(victim, previous) ||
                 (lastBarrageDamage.TryGetValue(fighter, out double last) && now - last < 0.3f)) return;
@@ -2084,6 +2094,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             return;
         }
         if (!blocked) return;
+        RubbleContact(chunks[slot], wall, path / Time.fixedDeltaTime, now);
         // A failed barrage still tears a chip from the hull it actually struck.
         Strike(match,CityImpactKind.Slam,wall.point,direction,Mathf.Min(48f,length/Time.fixedDeltaTime),fighter,0,
             secondaryImpact: true);

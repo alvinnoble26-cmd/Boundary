@@ -35,6 +35,7 @@ public class SfxManager : MonoBehaviour
     [SerializeField] private AudioClip baseCast;
     [SerializeField] private AudioClip baseDissolve;
 
+    private AudioClip dashRush;
     private AudioSource source;
     private AudioSource voidLoopSource;
 
@@ -218,7 +219,8 @@ public class SfxManager : MonoBehaviour
     public static void PlayDash(Vector3 position)
     {
         if (I == null) return;
-        I.PlayWorld(I.dash38, position, 0.8f, 0.18f, AbilitySoundMaxDistance);
+        if (!I.dashRush) I.dashRush = Resources.Load<AudioClip>("Boundary/DashRush");
+        I.PlayWorld(I.dashRush ? I.dashRush : I.dash38, position, .72f, -1f, AbilitySoundMaxDistance);
     }
 
     private void PlayShopClip(AudioClip clip, float gain=1f)

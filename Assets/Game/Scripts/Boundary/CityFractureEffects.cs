@@ -1,14 +1,10 @@
 using UnityEngine;
 
-// Five shared impact voices plus a spatial source carried by each pooled solid.
+// Short, spatial impacts share a bounded pool. Never schedule sounds on moving chunks.
 internal sealed class CityFractureEffects
 {
-    internal enum Cue { Shatter, Scatter, Impact, OrbitRelease }
-    private readonly ColiseumAudio audio = ColiseumAudio.Bank;
-    private AudioClip glassBreak, sliceBreak, clatter;
-    private AudioClip[] ruptures;
-    private int lastRupture=-1;
-    private readonly double[] nextSound = new double[5];
+    private AudioClip glassBreak, glassTick, chip, crush, thud;
+    private readonly double[] nextSound = new double[4];
     private double nextBurst, nextGlassBurst;
     private readonly System.Random random = new();
     private readonly AudioSource[] speakers=new AudioSource[5];
@@ -18,7 +14,8 @@ internal sealed class CityFractureEffects
     private readonly MaterialPropertyBlock shardProperties = new();
     private static readonly int StartTime = Shader.PropertyToID("_StartTime");
     private Material shardMaterial;
-    private Mesh shardMesh;
+    private Mesh shardMesh, glassMesh;
+    private readonly MeshFilter[] filters = new MeshFilter[8];
     private Material wellShardMaterial;
     private readonly float[] shardEndTimes = new float[8];
     private int nextEmitter;
@@ -29,36 +26,54 @@ internal sealed class CityFractureEffects
                 shardBursts[i].enabled = false;
     }
 
+    private static Mesh BuildFragments(bool glass)
+    {
+        int count = glass ? 112 : 80;
+        int stride = glass ? 3 : 4;
+        var positions = new Vector3[count * stride];
+        var velocities = new System.Collections.Generic.List<Vector3>(positions.Length);
+        var indices = new int[count * (glass ? 3 : 12)];
+        int at = 0;
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 side = Quaternion.Euler(0, i * 137.5f, 0) * Vector3.right;
+            Vector3 velocity = side * (2 + i % 5) + Vector3.up * (1 + i % 6);
+            int j = i * stride;
+            float width = glass ? .035f + .012f * (i % 5) : .105f;
+            positions[j] = -side * width;
+            positions[j+1] = side * width;
+            positions[j+2] = Vector3.up * (glass ? .19f + .06f * (i % 5) : .13f + .02f * (i % 4))
+                + side * width * ((i % 3) - 1);
+            for (int k = 0; k < stride; k++) velocities.Add(velocity);
+            indices[at++] = j; indices[at++] = j+1; indices[at++] = j+2;
+            if (glass) continue;
+            // A solid chipped face with depth, versus a thin, pointed sliver.
+            positions[j+3] = Vector3.Cross(side, Vector3.up) * .15f - Vector3.up * .05f;
+            for (int k = 0; k < 3; k++)
+            {
+                indices[at++] = j + (k+1)%3;
+                indices[at++] = j + k;
+                indices[at++] = j+3;
+            }
+        }
+        var mesh = new Mesh { name = glass ? "Glass slivers" : "Masonry chips", vertices = positions, triangles = indices };
+        mesh.SetUVs(0, velocities);
+        mesh.RecalculateNormals();
+        mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 52);
+        return mesh;
+    }
+
     private void BuildShardPool(Transform parent)
     {
-        glassBreak = Resources.Load<AudioClip>("Boundary/GlassBreak");
-        clatter = Resources.Load<AudioClip>("Boundary/RubbleClatter");
-        ruptures = new[] { Resources.Load<AudioClip>("Boundary/HullRuptureA"),
-            Resources.Load<AudioClip>("Boundary/HullRuptureB"), Resources.Load<AudioClip>("Boundary/HullRuptureC") };
-        sliceBreak = Resources.Load<AudioClip>("Boundary/SliceBreak");
         shardMaterial = new Material(Resources.Load<Shader>("Boundary/CityShardBurst"));
-        const int count = 38;
-        var positions = new Vector3[count*3];
-        var velocities = new System.Collections.Generic.List<Vector3>(count*3);
-        var indices = new int[count*3];
-        for (int i=0; i<count; i++)
-        {
-            Vector3 side = Quaternion.Euler(0, i*137.5f, 0) * Vector3.right;
-            Vector3 velocity = side*(2+i%5) + Vector3.up*(1+i%6);
-            int j = i*3;
-            positions[j] = -side*.08f;
-            positions[j+1] = side*.08f;
-            positions[j+2] = Vector3.up*(.10f+.025f*(i%4));
-            for (int k=0; k<3; k++) { velocities.Add(velocity); indices[j+k]=j+k; }
-        }
-        shardMesh = new Mesh { name="City GPU shards", vertices=positions, triangles=indices };
-        shardMesh.SetUVs(0, velocities);
-        shardMesh.bounds = new Bounds(Vector3.zero, Vector3.one*52);
+        shardMesh = BuildFragments(false);
+        glassMesh = BuildFragments(true);
         for (int i=0; i<shardBursts.Length; i++)
         {
             var node = new GameObject("City shard burst", typeof(MeshFilter), typeof(MeshRenderer));
             node.transform.SetParent(parent,false);
-            node.GetComponent<MeshFilter>().sharedMesh = shardMesh;
+            filters[i] = node.GetComponent<MeshFilter>();
+            filters[i].sharedMesh = shardMesh;
             var render = node.GetComponent<MeshRenderer>();
             render.sharedMaterial = shardMaterial;
             render.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -71,6 +86,11 @@ internal sealed class CityFractureEffects
     internal CityFractureEffects(Transform parent)
     {
         if (!parent) return;
+        glassBreak = Resources.Load<AudioClip>("Boundary/GlassBreak");
+        glassTick = Resources.Load<AudioClip>("Boundary/GlassTick");
+        chip = Resources.Load<AudioClip>("Boundary/StoneChip");
+        crush = Resources.Load<AudioClip>("Boundary/StoneCrush");
+        thud = Resources.Load<AudioClip>("Boundary/StoneThud");
         var root=new GameObject("Fracture audio");
         root.transform.SetParent(parent,false);
         if (ColiseumMap.Selected)
@@ -84,58 +104,15 @@ internal sealed class CityFractureEffects
             emitter.transform.SetParent(root.transform,false);
             var source=emitter.AddComponent<AudioSource>();
             source.playOnAwake=false;
-            source.spatialBlend=.83f;
-            source.minDistance=22;
-            source.maxDistance=155;
+            source.spatialBlend=1f;
+            source.minDistance=13;
+            source.maxDistance=105;
             source.dopplerLevel=0;
             source.priority=85;
             source.outputAudioMixerGroup=AudioSettingsInitializer.Master;
             source.rolloffMode=AudioRolloffMode.Linear;
             speakers[i]=source;
         }
-    }
-
-    internal static AudioSource AddPieceVoice(GameObject go)
-    {
-        var source=go.AddComponent<AudioSource>();
-        source.playOnAwake=false;
-        source.outputAudioMixerGroup=AudioSettingsInitializer.Master;
-        source.spatialBlend=.9f;
-        source.rolloffMode=AudioRolloffMode.Linear;
-        source.minDistance=12;
-        source.maxDistance=105;
-        source.dopplerLevel=0;
-        source.priority=145;
-        return source;
-    }
-
-    internal void SoundPiece(AudioSource source,CityChunkState state,bool glass,float speed,bool landing)
-    {
-        if (!source || !audio || !Application.isPlaying || (landing && speed<1.5f)) return;
-        float bulk=Mathf.Clamp01(state.size.x*state.size.y*state.size.z/16f);
-        int lane=landing ? 73 : 70;
-        float variant=CityFractureRules.Noise(state.seed,lane);
-        AudioClip clip=glass ? glassBreak :
-            landing ? (bulk>.35f || speed>18 ? audio.debrisImpact : clatter) :
-            IsSlice(state) ? sliceBreak :
-            variant<.33f ? clatter : variant<.67f ? audio.debrisScatter : audio.structureShatter;
-        if (!clip) return;
-        // Stagger the transients and give the bigger plates a deeper resonance.
-        // The main crack has its own reserved voice even in a full-pool collapse.
-        source.clip=clip;
-        source.pitch=Mathf.Lerp(1.18f,.78f,bulk)+.24f*(CityFractureRules.Noise(state.seed,lane+1)-.5f);
-        float gain=landing ? Mathf.Lerp(.09f,.34f,Mathf.InverseLerp(1.5f,26f,speed)) : .115f;
-        source.volume=gain;
-        source.PlayDelayed(landing ? 0 : .16f*CityFractureRules.Noise(state.seed,lane+2));
-    }
-
-    internal static bool IsSlice(CityChunkState state)
-    {
-#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
-        return state.impact==CityImpactKind.Slice;
-#else
-        return false;
-#endif
     }
 
     internal Renderer AddChunk(GameObject go)
@@ -156,14 +133,16 @@ internal sealed class CityFractureEffects
         skin.enabled = true;
     }
 
-    internal void Burst(Vector3 position, Vector3 direction,double now,Cue cue, Quaternion? rotation = null, bool glass = false, bool sliced = false)
+    internal void Burst(Vector3 position, Vector3 direction,double now, Quaternion? rotation = null, bool glass = false)
     {
         if (!Application.isPlaying || !speakers[0]) return;
-        Play(cue,position,direction.magnitude,now,glass ? glassBreak : sliced ? sliceBreak : null);
-        if (cue != Cue.Shatter || now < (glass ? nextGlassBurst : nextBurst) || !ColiseumMap.Selected) return;
+        AudioClip fracture = glass ? glassBreak : direction.sqrMagnitude > 1600f && random.NextDouble() < .5 ? thud : crush;
+        Play(fracture, position, now, glass ? 3 : 0, .75f, .96f);
+        if (now < (glass ? nextGlassBurst : nextBurst) || !ColiseumMap.Selected) return;
         if (glass) nextGlassBurst = now + .06;
         else nextBurst = now + .12;
         var burst = shardBursts[nextEmitter];
+        filters[nextEmitter].sharedMesh = glass ? glassMesh : shardMesh;
         shardEndTimes[nextEmitter] = Time.time+.75f;
         nextEmitter = (nextEmitter+1)%shardBursts.Length;
         if (!burst) return;
@@ -176,36 +155,32 @@ internal sealed class CityFractureEffects
         burst.enabled = true;
     }
 
-    internal void Contact(Vector3 point,float speed,double now)
+    internal void Contact(Vector3 point, float speed, double now, Vector3 size, bool glass = false,
+        ColiseumFinish surface = ColiseumFinish.Slate, bool fighter = false)
     {
-        if (speed >= 3f) Play(speed >= 20f ? Cue.Impact : Cue.Scatter,point,speed,now);
+        if (!speakers[0] || speed < 3f) return;
+        float bulk = Mathf.Clamp01(size.x * size.y * size.z / 16f);
+        float strength = Mathf.InverseLerp(3f, 32f, speed);
+        bool brittle = glass || surface == ColiseumFinish.Glass;
+        bool heavy = bulk + strength > .85f;
+        // Surface hardness shapes the transient. Soft contacts give a muted thump.
+        float hardness = surface == ColiseumFinish.Obsidian || surface == ColiseumFinish.Metal ? .85f : .45f;
+        bool sharp = random.NextDouble() < hardness;
+        AudioClip clip = fighter ? thud : brittle ? glassTick : heavy ? (sharp ? crush : thud) : (sharp ? chip : crush);
+        float pitch = fighter ? .8f : Mathf.Lerp(1.18f, .85f, bulk) - strength * .12f;
+        float gain = Mathf.Lerp(.095f, .51f, strength) * (fighter ? .65f : 1f);
+        Play(clip, point, now, heavy ? 2 : 1, gain, pitch);
     }
 
-    private void Play(Cue cue,Vector3 point,float speed,double now, AudioClip replacement = null)
+    private void Play(AudioClip clip, Vector3 point, double now, int channel, float gain, float pitch)
     {
-        if (!speakers[0] || !audio) return;
-        int channel = replacement && replacement == glassBreak ? 4 : cue == Cue.OrbitRelease ? (int)Cue.Scatter : (int)cue;
-        if (now < nextSound[channel]) return;
-        if (!replacement && ruptures!=null && cue==Cue.Shatter)
-        {
-            lastRupture=(lastRupture+1+random.Next(0,ruptures.Length-1))%ruptures.Length;
-            replacement=ruptures[lastRupture];
-        }
-        if (!replacement && clatter && cue==Cue.Impact && speed<32f) replacement=clatter;
-        AudioClip clip = replacement ? replacement : cue == Cue.Shatter ? audio.structureShatter :
-            cue == Cue.Impact ? audio.debrisImpact :
-            cue == Cue.OrbitRelease && audio.gravityWellRelease ? audio.gravityWellRelease : audio.debrisScatter;
-        if (!clip) return;
-        // Reserve one voice per cue so a burst of rubble cannot mask the first heavy hit.
-        int voice = channel != 4 && speakers[channel].isPlaying ? 3 : channel;
-        if (channel == 4) speakers[voice].Stop();
+        if (!clip || now < nextSound[channel]) return;
+        int voice = speakers[channel].isPlaying ? 4 : channel;
         AudioSource source = speakers[voice];
         if (source.isPlaying) return;
-        nextSound[channel] = now + 0.16;
+        nextSound[channel] = now + .065 + random.NextDouble() * .055;
         source.transform.position = point;
-        source.pitch = 0.88f + (float)random.NextDouble() * 0.24f;
-        float gain = cue==Cue.Shatter ? Mathf.Lerp(.52f,.86f,Mathf.InverseLerp(18f,76f,speed)) :
-            Mathf.Lerp(0.28f,0.61f,Mathf.InverseLerp(3f,60f,speed));
+        source.pitch = pitch * (.91f + (float)random.NextDouble() * .18f);
         voiceGain[voice] = gain;
         float total=gain;
         for (int i=0;i<speakers.Length;i++)
@@ -498,6 +473,7 @@ internal sealed class CityFractureEffects
     internal void Dispose()
     {
         if (shardMesh) Release(shardMesh);
+        if (glassMesh) Release(glassMesh);
         if (wellShardMaterial) Release(wellShardMaterial);
         if (shardMaterial) Release(shardMaterial);
         foreach (var mesh in shapes.Values) Release(mesh);

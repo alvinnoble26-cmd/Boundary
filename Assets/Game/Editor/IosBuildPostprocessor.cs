@@ -7,7 +7,7 @@ using UnityEngine;
 public static class IosBuildPostprocessor
 {
     private const string MarketingVersion = "1.17";
-    private const string BuildNumber = "33";
+    private const string BuildNumber = "35";
 
     [PostProcessBuild(999)]
     private static void ConfigureIosVersion(BuildTarget target, string buildPath)
@@ -50,6 +50,12 @@ public static class IosBuildPostprocessor
         const string source = "PlayerAccount.swift";
         File.Copy("Assets/Game/Editor/Accounts/PlayerAccount.swift.txt", Path.Combine(buildPath, source), true);
         project.AddFileToBuild(framework, project.AddFile(source, source, PBXSourceTree.Source));
+        // Native account artwork must be available in the app bundle before the menu loads.
+        foreach (string artwork in new[] { "MenuSingularity.png", "AccountGoogle.png" })
+        {
+            File.Copy("Assets/Game/Editor/Accounts/" + artwork, Path.Combine(buildPath, artwork), true);
+            project.AddFileToBuild(mainTargetGuid, project.AddFile(artwork, artwork, PBXSourceTree.Source));
+        }
         project.SetBuildProperty(framework, "SWIFT_VERSION", "5.0");
         project.SetBuildProperty(mainTargetGuid, "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES", "YES");
 

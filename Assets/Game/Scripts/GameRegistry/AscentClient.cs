@@ -11,13 +11,19 @@ public class AscentCatalog
     [Serializable] public class Item
     {
         public int at, amount;
-        public string name, id, skin, goal;
+        public string name, id, skin, goal, crest;
         public bool capsule;
         public bool HighTier => capsule && at%10000==0;
         public string Label => name == "Shards" ? amount + " Shards" :
             name == "Capsule" ? "Mystery capsule" : name;
         public bool Skin => name.EndsWith(" skin",StringComparison.Ordinal) || SkinAssetCatalog.Normalize(id)==id;
     }
+    [Serializable] public class Bundle
+    {
+        public string id,name;
+        public string[] items;
+    }
+    public Bundle[] bundles;
     public Item[] road, shop, choices, skins, mastery;
     static AscentCatalog current;
     public static AscentCatalog Load() => current ??= JsonUtility.FromJson<AscentCatalog>(Resources.Load<TextAsset>("Ascent").text);
@@ -35,8 +41,9 @@ internal class AscentProgress
 {
     [Serializable] public class Capsule
     {
-        public string id, skin;
+        public string id, skin, crest;
         public int tier, shards;
+        public bool ShopDaily => id!=null && id.StartsWith("DailyCapsule",StringComparison.Ordinal);
         public int Swipes => 3+Mathf.Clamp(tier/2,0,2);
     }
     [Serializable] public class Mastery
@@ -46,16 +53,31 @@ internal class AscentProgress
             "mastery-1" => dyson, "mastery-2" => rift, "mastery-3" => recovery, _ => 0
         };
     }
+    [Serializable] public class DailyGift
+    {
+        public string id;
+        public int amount,secondsLeft;
+        [NonSerialized] internal double expires;
+        public int SecondsRemaining => Math.Max(0,(int)Math.Ceiling(expires-Time.realtimeSinceStartupAsDouble));
+    }
+    public DailyGift dailyGift;
+    public Capsule ShopDrop => string.IsNullOrEmpty(dailyGift?.id) ? null :
+        Array.Find(pending,c=>c.id==dailyGift.id);
     public Mastery mastery = new();
     public Capsule[] pending = Array.Empty<Capsule>();
     public bool manualRoad, sandboxStore;
+    public int bundleVersion;
+    public string[] recent=Array.Empty<string>();
+    public string[] goalClaims = Array.Empty<string>();
     public string[] roadClaims = Array.Empty<string>();
     public Capsule[] roadReveals = Array.Empty<Capsule>();
     public Capsule RoadDrop(string id) => roadReveals?.FirstOrDefault(x=>x.id==id);
     public bool Pending(string id) => RoadDrop(id)!=null || (pending!=null && Array.Exists(pending,x=>x.id==id));
-    public bool Claimed(AscentCatalog.Item item) => manualRoad ?
+    public bool Claimed(AscentCatalog.Item item) => !string.IsNullOrEmpty(item.goal) ?
+        (goalClaims!=null && Array.IndexOf(goalClaims,item.id)>=0) : manualRoad ?
         roadClaims!=null && Array.IndexOf(roadClaims,item.id)>=0 : item.at<=trophies;
-    public bool Ready(AscentCatalog.Item item) => manualRoad && item.at<=trophies && !Claimed(item);
+    public bool Ready(AscentCatalog.Item item) => manualRoad && !Claimed(item) &&
+        (string.IsNullOrEmpty(item.goal) ? item.at<=trophies : mastery.Count(item.id)>=item.amount);
     [Serializable] public class Receipt
     {
         public string slot, reason;
@@ -211,6 +233,8 @@ internal static class AscentClient
         if (uid!=Uid || updated?.remaining?.Length!=4 || updated.owned==null || string.IsNullOrEmpty(updated.token)) return false;
         updated.mastery ??= new AscentProgress.Mastery();
         updated.pending ??= Array.Empty<AscentProgress.Capsule>();
+        if(updated.dailyGift!=null)
+            updated.dailyGift.expires=Time.realtimeSinceStartupAsDouble+updated.dailyGift.secondsLeft;
         owner = uid;
         state = updated;
         errorOwner = readError = null;

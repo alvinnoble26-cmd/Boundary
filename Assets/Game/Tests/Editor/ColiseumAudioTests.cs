@@ -31,6 +31,17 @@ public sealed class ColiseumAudioTests
         Assert.That(clip.channels, Is.EqualTo(1));
     }
 
+    [TestCase("DashRush")]
+    [TestCase("SliceCut")]
+    [TestCase("SliceWave")]
+    public void MovementAndSwordCuesAreShortSpatialClips(string name)
+    {
+        var clip = Resources.Load<AudioClip>("Boundary/" + name);
+        Assert.IsNotNull(clip);
+        Assert.AreEqual(1, clip.channels);
+        Assert.That(clip.length, Is.InRange(.2f, .6f));
+    }
+
     [Test]
     public void JetChargeClipLastsThroughTheFuse()
     {

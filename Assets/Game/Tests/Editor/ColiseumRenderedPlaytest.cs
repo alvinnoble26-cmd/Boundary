@@ -57,15 +57,16 @@ public static partial class ColiseumPlayScenarios
         Assert.AreEqual(60f,still,.001f);
         var duration = typeof(DashAbility).GetProperty("BurstDuration",BindingFlags.Instance|BindingFlags.NonPublic);
         var endTime = typeof(DashAbility).GetField("endTime",PrivateInstance);
-        Assert.AreEqual(.1f,(float)endTime.GetValue(dash) - Time.time,.0001f);
-        Assert.AreEqual(.35f,(float)duration.GetValue(dash),.0001f);
+        Assert.AreEqual(.15f,(float)endTime.GetValue(dash) - Time.time,.0001f);
+        Assert.AreEqual(.525f,(float)duration.GetValue(dash),.0001f);
+        Assert.AreEqual(31.5f,dash.TravelDistance,.001f);
         Assert.AreEqual(2.5f,dash.CooldownDuration);
         Server(dash,"ResetColiseumDash");
         rider.moveInput = Vector2.up;
         rider.rb.linearVelocity = Vector3.zero;
         Assert.IsTrue(dash.StartDash(Vector3.up));
         Assert.AreEqual(60f,rider.rb.linearVelocity.y,.001f);
-        Assert.AreEqual(.35f,(float)endTime.GetValue(dash) - Time.time,.0001f);
+        Assert.AreEqual(.525f,(float)endTime.GetValue(dash) - Time.time,.0001f);
     }
 
     public static IEnumerator StationRampAndWallContacts()
@@ -1158,7 +1159,11 @@ public static partial class ColiseumPlayScenarios
             (new(11.3f,32.5f,-75), new(30,34,-69)),
             (new(71,32,-84), new(77,33.3f,-101.5f)),
             (new(14.5f,32,-134), new(31,34,-144)),
-            (new(42,33,-151), new(32,34,-147))
+            (new(42,33,-151), new(32,34,-147)),
+            (new(-8,34,-86), new(-9,34,-101)),
+            (new(51.5f,31.5f,-69), new(54,23.3f,-48.7f)),
+            (new(64,33.5f,-118), new(70,34,-107)),
+            (new(52.5f,35,-145), new(34,34,-145))
         };
         var failures = new List<string>();
         foreach (var (roof,deck) in jumps)

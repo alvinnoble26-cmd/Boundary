@@ -11,9 +11,9 @@ public sealed class CosmicFieldVisual : MonoBehaviour
     private Material material;
     private AudioSource jetHum;
     private bool jetStarted, fieldActiveSound, poleCharged;
-    private AudioSource wellCharge;
+    private AudioSource wellEmitter;
     private AudioClip wellRelease;
-    private bool wellCharging, wellFired, wellArrived;
+    private bool wellFired, wellArrived;
     private int wellSerial = -1;
     private LineRenderer[] stormBands;
     private static readonly Vector2[] circle = MakeCircle();
@@ -71,7 +71,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         }
         if (field.ability == AbilityId.AttractThrow)
         {
-            visual.wellCharge = ColiseumAudio.PrepareGravityWellCharge(go);
+            visual.wellEmitter = ColiseumAudio.PrepareGravityWellEmitter(go);
             var audio = ColiseumAudio.Bank;
             visual.wellRelease = Resources.Load<AudioClip>("Boundary/WellImplosion");
             if (!visual.wellRelease && audio) visual.wellRelease = audio.gravityWellRelease;
@@ -117,23 +117,23 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         if (wellSerial != well.serial)
         {
             wellSerial = well.serial;
-            wellCharging = wellFired = wellArrived = false;
-            if (wellCharge) wellCharge.Stop();
+            wellFired = wellArrived = false;
+            if (wellEmitter) wellEmitter.Stop();
             line.enabled = false;
             core.gameObject.SetActive(true);
             ring.enabled = secondRing.enabled = true;
         }
         if (well.launched)
         {
-            float burstAge = (float)(now - well.launchTime - PlayerAbilities.GravityWellChargeSeconds);
+            float burstAge = (float)(now - well.launchTime);
             if (!wellFired)
             {
                 wellFired = true;
-                if (wellCharge) wellCharge.Stop();
+                if (wellEmitter) wellEmitter.Stop();
                 core.gameObject.SetActive(false);
                 if (burstAge < .35f)
                 {
-                    AbilityFeedback.GravityWellDetonation(wellCharge, wellRelease, well.first.point, 1f);
+                    AbilityFeedback.GravityWellDetonation(wellEmitter, wellRelease, well.first.point, 1f);
                     ImpactJuice.Burst(well.first.point, Orchid, 15f, .5f, 23f);
                     ImpactJuice.Sparks(well.first.point, well.velocity, Ice, Orchid, 48, 12f, 38f, .17f, .55f);
                 }
@@ -148,8 +148,6 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 if (burstAge < travel.magnitude/105f + .2f)
                 {
                     ImpactJuice.Burst(head,new Color(1.55f,.38f,2f),14f,.48f,22f);
-                    var audio = ColiseumAudio.Bank;
-                    if (audio) ColiseumAudio.Play(audio.debrisImpact,head,.8f,transform);
                 }
             }
             core.gameObject.SetActive(inFlight);
@@ -178,34 +176,29 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         }
 
         Vector3 center = PlayerAbilities.GravityWellPosition(well, now);
-        float charge = PlayerAbilities.GravityWellChargeProgress(well, now);
-        float phase = Mathf.Repeat((float)(now - well.started) * (well.paired ? 2.7f : 1.1f), 1f);
-        Color glow = Color.Lerp(new Color(.59f,.19f,1f), new Color(1.9f,1.25f,2.4f), charge);
+        float phase = Mathf.Repeat((float)(now - well.started) * 1.1f, 1f);
+        Color glow = new Color(.59f,.19f,1f);
         material.color = Color.white;
         ribbons.gameObject.SetActive(true);
         transform.position = center;
-        ribbons.SetPositionAndRotation(center,Quaternion.Euler(24f,(float)(now-well.started)*(95+charge*130),18f));
+        ribbons.SetPositionAndRotation(center,Quaternion.Euler(24f,(float)(now-well.started)*95f,18f));
         float age=(float)(now-well.started);
         float bloom=Mathf.SmoothStep(.12f,1f,Mathf.Clamp01(age*2.5f));
-        float collapse=Mathf.SmoothStep(1f,.22f,charge*charge);
-        float disc=bloom*collapse;
-        ribbons.localScale = new Vector3(1f,.21f,1f)*(5.6f*disc);
-        // Two inclined streams on each side wind into the core. The final
-        // charge tightens their pitch and collapses the outer edge first.
+        float disc=bloom;
         for (int j=0;j<stormBands.Length;j++)
         {
             var band=stormBands[j];
             band.enabled=true;
             float sign=j<2 ? 1f : -1f;
             var plane=Quaternion.Euler(j<2 ? 24f : -38f,0f,j<2 ? 18f : -12f);
-            float sweep=age*sign*2.5f+sign*charge*charge*5f+j*Mathf.PI;
-            band.widthMultiplier=(.11f+.14f*charge)*bloom;
-            band.startColor=Color.Lerp(j<2 ? Ice : Orchid,Color.white,.5f+charge*.5f);
+            float sweep=age*sign*2.5f+j*Mathf.PI;
+            band.widthMultiplier=.11f*bloom;
+            band.startColor=Color.Lerp(j<2 ? Ice : Orchid,Color.white,.5f);
             band.endColor=new Color(.43f,.17f,1f,0);
             for (int k=0;k<circle.Length;k++)
             {
                 float u=k/(float)(circle.Length-1);
-                float theta=sweep+sign*(4.8f+charge*2f)*u;
+                float theta=sweep+sign*4.8f*u;
                 float r=(1.1f+u*u*(j<2 ? 10f : 7.8f))*disc;
                 band.SetPosition(k,center+plane*new Vector3(r*Mathf.Cos(theta),0,r*Mathf.Sin(theta)));
             }
@@ -213,26 +206,20 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         core.rotation = Quaternion.Euler(15,(float)(now-well.started)*95,20);
         ring.startColor = Ember; ring.endColor = glow;
         secondRing.startColor = Ice; secondRing.endColor = Orchid;
-        ring.widthMultiplier = Mathf.Lerp(.08f, .19f, charge);
+        ring.widthMultiplier = .08f;
         core.position = center;
-        core.localScale = Vector3.one * Mathf.Lerp(2.38f, 1.18f, charge)*bloom;
+        core.localScale = Vector3.one * 2.38f*bloom;
         Circle(ring, center, Vector3.right, Vector3.forward, Mathf.Lerp(6.4f, .8f, phase)*disc);
         // Forked arcs collapse into the original Attract core from opposite poles.
         secondRing.loop = false;
-        secondRing.widthMultiplier = .13f + .17f*charge;
+        secondRing.widthMultiplier = .13f;
         for (int i=0;i<secondRing.positionCount;i++)
         {
             float u = i/(float)(secondRing.positionCount-1)*2f-1f;
             float jitter = Mathf.Sin(i*13.1f+Mathf.Floor((float)now*15f));
-            secondRing.SetPosition(i,center+Vector3.up*(u*(4.2f+charge)*disc)+
+            secondRing.SetPosition(i,center+Vector3.up*(u*4.2f*disc)+
                 new Vector3(jitter*.48f,0,Mathf.Sin(i*7.8f+phase*6f)*.34f)*Mathf.Abs(u));
         }
-        if (!wellCharge || !well.paired || now < well.launchTime) return;
-        wellCharge.pitch = Mathf.Lerp(.58f, 1.54f, charge);
-        wellCharge.volume = Mathf.Lerp(.18f, .52f, charge);
-        if (wellCharging) return;
-        wellCharging = true;
-        wellCharge.Play();
     }
 
     internal void Draw(CosmicFieldState f, Vector3 point, Vector3 second, double now,

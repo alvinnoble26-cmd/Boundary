@@ -1,7 +1,7 @@
 # Rift Rings
 
 Choose Rift Rings in Multiplayer, then find or host a 1v1 or 2v2 match.
-Joining a room by code adopts its mode. Practice → CPU uses the selected mode.
+Joining a room by code adopts its mode. In Practice, select Dyson or Rift Rings directly, then choose 1v1 or 2v2 vs CPU.
 Playground and the Star Ball tutorial keep their existing rules.
 
 ## How to win

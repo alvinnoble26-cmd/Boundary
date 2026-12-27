@@ -284,6 +284,26 @@ public class AscentTests
     }
 
     [Test]
+    public void CollectionsOnlyContainPricedStockAndDeductEveryOwnedSubset()
+    {
+        var catalog=AscentCatalog.Load();
+        var stock=catalog.skins.Concat(catalog.shop).Where(x=>x.amount>0).ToDictionary(x=>x.id);
+        var totals=new Dictionary<string,int>{{"solar",8000},{"nova",5500},{"tidal",5500},{"void",1100}};
+        CollectionAssert.AreEquivalent(totals.Keys,catalog.bundles.Select(x=>x.id));
+        foreach(var set in catalog.bundles)
+        {
+            Assert.AreEqual(set.items.Length,set.items.Distinct().Count());
+            var prices=set.items.Select(id=>stock[id].amount).ToArray();
+            for(int mask=0;mask<(1<<prices.Length);mask++)
+            {
+                int owned=prices.Where((price,i)=>(mask & (1<<i))!=0).Sum();
+                int missing=prices.Where((price,i)=>(mask & (1<<i))==0).Sum();
+                Assert.AreEqual(totals[set.id]-owned,missing);
+            }
+        }
+    }
+
+    [Test]
     public void CapsuleGesturesRequireDistanceAndDirection()
     {
         var method=typeof(AscentPanel).GetMethod("ValidSwipe",BindingFlags.NonPublic|BindingFlags.Static);

@@ -5,8 +5,8 @@ public class DashAbility : MonoBehaviour, IAbility
     public AbilityId Id => AbilityId.Dash;
     private bool coliseum;
     private float BurstSpeed => coliseum ? 60f : dashSpeed * 0.9925f * 0.9925f;
-    private float BurstDuration => coliseum ? .35f : duration * .75f * .9925f;
-    private float StationaryDuration => coliseum ? .1f : BurstDuration * .25f;
+    private float BurstDuration => 1.5f * (coliseum ? .35f : duration * .75f * .9925f);
+    private float StationaryDuration => coliseum ? .15f : BurstDuration * .25f;
     private float activeSpeed;
     private bool StandingStill => pm && pm.moveInput.sqrMagnitude < .0001f &&
         Vector3.ProjectOnPlane(pm.WorldVelocity, Vector3.up).sqrMagnitude < .25f;

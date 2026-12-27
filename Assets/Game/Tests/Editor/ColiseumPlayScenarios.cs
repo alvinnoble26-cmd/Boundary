@@ -509,8 +509,14 @@ public static partial class ColiseumPlayScenarios
                 if (child.name == "MainMenu" || child.name == "StartMenu") child.gameObject.SetActive(false);
             menu.gameObject.SetActive(true);
             EZLayouts.Apply(menu);
-            menu.Find(rift ? "Grab" : "Dyson").GetComponent<Button>().onClick.Invoke();
+            menu.Find(rift ? "Dyson" : "Grab").GetComponent<Button>().onClick.Invoke();
             menu.Find("PracticeButton").GetComponent<Button>().onClick.Invoke();
+            var practice = GameObject.Find("Practice Mode").transform;
+            Assert.IsNotNull(practice.Find("Playground"));
+            Assert.IsNull(practice.Find("Random Match"));
+            Assert.IsNull(practice.Find("Host 1v1"));
+            Assert.IsNull(practice.Find("JOIN"));
+            practice.Find(rift ? "Grab" : "Dyson").GetComponent<Button>().onClick.Invoke();
             if (teams)
             {
                 Assert.IsTrue(GameObject.Find("Practice Mode/CPU").GetComponent<Button>().interactable);
@@ -528,6 +534,7 @@ public static partial class ColiseumPlayScenarios
                 {
                     settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
                     settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                    if (!device.enabled) InputSystem.EnableDevice(device);
                     yield return TapMenu(device,"Practice Mode/CPU 2v2");
                 }
                 finally

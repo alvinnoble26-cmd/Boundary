@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 public sealed class ColiseumDeviceTests
 {
     [Test]
-    public void InfillAddsFiftyDistinctBuildingsWithInwardTiltAndMatchingHulls()
+    public void InfillBuildingsHaveDistinctFootprintsAndMatchingHulls()
     {
         var root = new GameObject("Building test");
         try
@@ -20,7 +20,19 @@ public sealed class ColiseumDeviceTests
             var heights = new System.Collections.Generic.HashSet<int>();
             var sites = ((float angle, float radius, float y, float tilt)[])typeof(ColiseumUndercity)
                 .GetField("Infill", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
-            Assert.AreEqual(50, sites.Length);
+            Assert.AreEqual(64, sites.Length);
+            for (int i = 50; i < sites.Length; i++)
+            {
+                var site = sites[i];
+                if (i < 54)
+                {
+                    var roof = ColiseumGeometry.Polar(site.angle, site.radius, ColiseumLandmarks.Station.y);
+                    Assert.That(Vector3.Distance(roof, ColiseumLandmarks.Station), Is.InRange(33f, 68f));
+                }
+                else if (i < 58) Assert.That(site.radius, Is.InRange(70f, 89f));
+                else if (i < 61) Assert.That(site.radius, Is.InRange(155f, 178f));
+                else Assert.That(site.radius, Is.InRange(220f, 245f));
+            }
             int tilted = 0;
             foreach (var shell in root.GetComponentsInChildren<BoxCollider>())
             {
@@ -36,9 +48,9 @@ public sealed class ColiseumDeviceTests
                 Assert.Less(Vector3.Dot(Vector3.ProjectOnPlane(basePoint, Vector3.up), t.up), 0);
                 heights.Add(Mathf.RoundToInt(basePoint.y));
             }
-            Assert.AreEqual(50, footprints.Count);
-            Assert.AreEqual(14, tilted);
-            Assert.AreEqual(14, heights.Count);
+            Assert.AreEqual(sites.Length, footprints.Count);
+            Assert.AreEqual(18, tilted);
+            Assert.AreEqual(tilted, heights.Count);
         }
         finally { Object.DestroyImmediate(root); }
     }

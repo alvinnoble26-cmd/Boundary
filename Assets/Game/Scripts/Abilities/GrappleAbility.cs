@@ -6,7 +6,8 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     public float CooldownDuration => 3f;
     public bool IsActive => active;
     public const float CooldownSeconds = 3f;
-    public const float MaximumRange = 50f;
+    private const float FullTensionDistance = 50f;
+    public const float MaximumRange = FullTensionDistance * 1.5f;
     public const float MaximumActiveDuration = 4f;
     public const float MaximumServerFacingAngle = 60f;
     public const float MaximumTraversalSpeed = 70f;
@@ -230,7 +231,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
         float distance=anchorOffset.magnitude;
         if(distance<.001f || deltaTime<=0) return currentVelocity;
         Vector3 inward=anchorOffset/distance;
-        float tension=Mathf.SmoothStep(0,1,Mathf.InverseLerp(ReleaseDistance,MaximumRange,distance));
+        float tension=Mathf.SmoothStep(0,1,Mathf.InverseLerp(ReleaseDistance,FullTensionDistance,distance));
         float inwardSpeed=Vector3.Dot(currentVelocity,inward);
         Vector3 lateral=currentVelocity-inward*inwardSpeed;
         if(catchTick)

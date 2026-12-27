@@ -104,7 +104,13 @@ public static class ColiseumUndercity
         (188.5f, 201, -14, 0), (176.3f, 197, -16, 0),
         // Jumpable roofs flanking the west, north, east and south station approaches.
         (193.8775f, 87.5557f, -18, 0), (168.5412f, 75.5050f, -16, 0),
-        (138.7153f, 109.1238f, -24, 0), (173.1909f, 134.9518f, -21, 0), (164.4563f, 156.7323f, -17, 0)
+        (138.7153f, 109.1238f, -24, 0), (173.1909f, 134.9518f, -21, 0), (164.4563f, 156.7323f, -17, 0),
+        (186.0441f, 85.4751f, -18, 0), (141.5463f, 86.8332f, -16, 0),
+        (151.3558f, 135.5950f, -22, 0), (159.5740f, 154.7288f, -20, 0),
+        // Inward-leaning stacks between the spokes, then the middle and outer rings.
+        (8.5f, 82, -22, 14), (98, 81, -15, 16), (307, 76, -13, 15), (325, 72, -11, 18),
+        (25.5f, 164, -26, 0), (107, 164, -24, 0), (254, 164, -30, 0),
+        (47, 230, -27, 0), (126, 230, -23, 0), (305, 230, -29, 0)
     };
 
     internal static void BuildInfill(ColiseumGeometry g)
@@ -119,7 +125,25 @@ public static class ColiseumUndercity
             float width = (inner ? 6.4f : 9.6f) + (i * 13 % 31) * .145f;
             float depth = (inner ? 5.2f : 7.4f) + (i * 7 % 17) * .22f;
             float height = inner ? 28 + (i * 11 % 21) : 52 + (i * 17 % 38) + (site.radius > 216 ? 23 : 0);
-            if (i>=45)
+            if (i>=54)
+            {
+                // The inner roofs lean over the gap. Keep the middle crowns
+                // beneath the express loop and the outer silhouettes taller.
+                (width, depth, height) = i switch
+                {
+                    54 => (6.3f, 5.7f, 36f),
+                    55 => (6.5f, 5.4f, 38f),
+                    56 => (6.6f, 6.1f, 34f),
+                    57 => (6.1f, 5.2f, 32f),
+                    58 => (11.4f, 9.3f, 65f),
+                    59 => (10.8f, 8.7f, 56f),
+                    60 => (12.5f, 9.7f, 76f),
+                    61 => (14.5f, 11.6f, 89f),
+                    62 => (12.4f, 10.4f, 77f),
+                    _  => (15.2f, 12.2f, 97f)
+                };
+            }
+            else if (i>=45)
             {
                 // Keep the top within a normal jump of the adjacent station deck.
                 (width, depth, height) = i switch
@@ -128,7 +152,11 @@ public static class ColiseumUndercity
                     46 => (12.8f, 7.9f, 48.5f),
                     47 => (8.1f, 9.2f, 56f),
                     48 => (10.2f, 6.8f, 53f),
-                    _  => (9.4f, 11.7f, 50f)
+                    49 => (9.4f, 11.7f, 50f),
+                    50 => (8.2f, 7.4f, 52f),
+                    51 => (9.3f, 6.6f, 47.5f),
+                    52 => (8.6f, 7.6f, 55.5f),
+                    _  => (8.4f, 7.8f, 55f)
                 };
             }
             else if (i>=40)

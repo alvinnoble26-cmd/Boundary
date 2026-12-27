@@ -126,6 +126,7 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator UnderstructureRespawnsOnAReachableDeck() => Run("UnderstructureRespawnsOnAReachableDeck");
     [UnityTest] public IEnumerator SliceLaunchesRubbleAndCutsPanels() => Run("SliceLaunchesRubbleAndCutsPanels");
     [UnityTest] public IEnumerator FullPoolKeepsFloorIntact() => Run("FullPoolKeepsFloorIntact");
+    [UnityTest] public IEnumerator RubbleSoundsOnlyAtContact() => Run("RubbleSoundsOnlyAtContact");
     [UnityTest] public IEnumerator ForceScaledDebris() => Run("ForceScaledDebris");
     [UnityTest] public IEnumerator GravityWellShredsExposedWallsButStopsAtCover() => Run("GravityWellShredsExposedWallsButStopsAtCover");
     [UnityTest] public IEnumerator BuildingCladdingMatchesHeadlessPanelIdsAndMovesWithTheCut() => Run("BuildingCladdingMatchesHeadlessPanelIdsAndMovesWithTheCut");

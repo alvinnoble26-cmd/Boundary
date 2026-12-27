@@ -381,11 +381,21 @@ private struct IdentityButton: UIViewRepresentable {
     let action: () -> Void
     func makeUIView(context:Context) -> UIControl {
         let button: UIControl
-        if apple { button = ASAuthorizationAppleIDButton(type:.continue,style:.white) }
+        if apple { button = ASAuthorizationAppleIDButton(type:.continue,style:.black) }
         else {
-            let google = GIDSignInButton()
-            google.style = .wide
-            button = google
+            // Google's pre-approved iOS dark rectangle, including the logo, label and border.
+            if let path = Bundle.main.path(forResource:"AccountGoogle",ofType:"png"),
+               let artwork = UIImage(contentsOfFile:path)?.cgImage {
+                let google = UIButton(type:.custom)
+                let image = UIImage(cgImage:artwork,scale:4,orientation:.up)
+                google.setBackgroundImage(image.withRenderingMode(.alwaysOriginal),for:.normal)
+                google.accessibilityLabel = "Sign in with Google"
+                button = google
+            } else {
+                let google = GIDSignInButton()
+                google.style = .wide
+                button = google
+            }
         }
         button.addAction(UIAction { _ in action() }, for:.touchUpInside)
         return button
@@ -394,6 +404,9 @@ private struct IdentityButton: UIViewRepresentable {
 }
 
 private struct AccountView: View {
+    // Transparent render of EZBackdrop's layered EZSprites singularity.
+    private static let singularity = Bundle.main.path(forResource:"MenuSingularity",ofType:"png")
+        .flatMap { UIImage(contentsOfFile:$0) }
     @ObservedObject var model: AccountSession
     private let ice = Color(red:0.41,green:0.94,blue:1)
     private let ink = Color(red:0.025,green:0.036,blue:0.092)
@@ -414,13 +427,12 @@ private struct AccountView: View {
                 HStack(spacing:0) {
                     if geo.size.width > 610 {
                         VStack(spacing:10) {
-                            ZStack {
-                                Circle().stroke(.purple.opacity(0.5),lineWidth:18).blur(radius:16)
-                                Circle().fill(ink).overlay(Circle().stroke(ice,lineWidth:2))
-                                    .shadow(color:ice,radius:9)
-                                Ellipse().stroke(.white.opacity(0.9),lineWidth:2).frame(height:26)
-                                    .scaleEffect(x:1.42,y:1).rotationEffect(.degrees(-23))
-                            }.frame(width:min(geo.size.height*0.34,168),height:min(geo.size.height*0.34,168))
+                            if let image = Self.singularity {
+                                let width = min(geo.size.width*0.41,geo.size.height*0.92,480)
+                                Image(uiImage:image).renderingMode(.original)
+                                    .resizable().scaledToFit().frame(width:width)
+                                    .padding(.vertical,-width*0.045).accessibilityHidden(true)
+                            }
                             Text("ENTROPY").font(.system(size:27,weight:.black,design:.rounded)).tracking(3)
                             Text("ZERO").font(.headline).tracking(9).foregroundColor(ice)
                         }.frame(maxWidth:.infinity).accessibilityElement(children:.combine)
@@ -566,11 +578,11 @@ private struct AccountView: View {
         ForEach(["apple.com","google.com"],id:\.self) { method in
             IdentityButton(apple:method == "apple.com") {
                 model.run { try await model.authenticate(method,creating:create) }
-            }.frame(height:48).id(method + model.screen.rawValue)
+            }.frame(width:205,height:48).id(method + model.screen.rawValue)
         }
         primary("Continue with email") {
             model.go(create ? .newEmail : .returningEmail)
-        }
+        }.frame(maxWidth:205)
         link("Back") { model.go(.welcome) }
     }
     @ViewBuilder var credentials:some View {

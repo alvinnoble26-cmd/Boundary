@@ -24,7 +24,7 @@ internal sealed class AscentMark : MaskableGraphic
         var mark=go.AddComponent<AscentMark>();
         mark.rectTransform.sizeDelta=new Vector2(240,210);
         mark.raycastTarget=false;
-        mark.motion=EZTheme.MotionEnabled && PlayerPrefs.GetInt("ascent.motion",1)!=0;
+        mark.motion=AscentPanel.GalleryMotion;
         mark.paint=AscentStyle.Tint(item.id);
         mark.shade=Color.Lerp(Ink,mark.paint,.27f);
         string category=item.id.Split('-')[0];

@@ -6,6 +6,8 @@ public sealed class EntropyMusic : MonoBehaviour
     private static EntropyMusic active;
     private AudioSource source;
     private float musicLevel;
+    private static float duckUntil;
+    internal static void DuckForReveal(float duration) => duckUntil = Mathf.Max(duckUntil,Time.unscaledTime+duration);
 
     internal static void SetVolumePercent(float percent)
     {
@@ -48,7 +50,7 @@ public sealed class EntropyMusic : MonoBehaviour
     private void Update()
     {
         if (source == null) return;
-        float target = VictoryCinematic.DuckMusic ? 0f : musicLevel;
+        float target = VictoryCinematic.DuckMusic ? 0f : Time.unscaledTime<duckUntil ? musicLevel*.17f : musicLevel;
         if (source.volume != target)
             source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * 3f);
     }

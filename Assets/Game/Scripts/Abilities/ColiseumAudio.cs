@@ -21,12 +21,8 @@ public sealed class ColiseumAudio : ScriptableObject
         return source;
     }
 
-    internal static AudioSource PrepareGravityWellCharge(GameObject emitter)
+    internal static AudioSource PrepareGravityWellEmitter(GameObject emitter)
     {
-        var audio = Bank;
-        if (!audio) return null;
-        AudioClip clip = audio.jetCharge ? audio.jetCharge : audio.gravityWellRelease;
-        if (!clip) return null;
         var source = emitter.AddComponent<AudioSource>();
         source.playOnAwake = false;
         source.spatialBlend = 1f;
@@ -34,8 +30,7 @@ public sealed class ColiseumAudio : ScriptableObject
         source.rolloffMode = AudioRolloffMode.Linear;
         source.minDistance = 4f;
         source.maxDistance = 65f;
-        source.clip = clip;
-        source.loop = true;
+        source.outputAudioMixerGroup = AudioSettingsInitializer.Master;
         return source;
     }
 

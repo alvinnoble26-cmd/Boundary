@@ -341,7 +341,7 @@ public partial class PlayerAbilities
     {
         if (Application.isBatchMode) return;
         AbilityFeedback.NoteCast(AbilityId.Slice,isOwner,origin);
-        AbilitySfx.PlayWorldAccent(AbilityId.Slice,false,origin,0.8f);
+        SfxManager.PlayWorldClip(Resources.Load<AudioClip>("Boundary/SliceWave"), origin, .94f);
         StartCoroutine(ShowCityWave(origin,direction));
     }
 
@@ -367,13 +367,29 @@ public partial class PlayerAbilities
         arc.positionCount=17;
         arc.sharedMaterial=ImpactJuice.GlowLineMaterial();
         arc.startColor=new Color(1.8f,0.12f,4f); arc.endColor=new Color(0.22f,2f,4f);
-        arc.widthMultiplier=0.19f;
+        arc.widthMultiplier=.38f;
+        arc.widthCurve = new AnimationCurve(new Keyframe(0, .04f), new Keyframe(.5f, 1), new Keyframe(1, .04f));
         if (EquippedSkinId == "flipshred") SkinCombatEffects.InkWave(arc, origin);
+        var edge = new GameObject("White hot edge").AddComponent<LineRenderer>();
+        edge.transform.SetParent(wave.transform, false);
+        edge.sharedMaterial = ImpactJuice.GlowLineMaterial();
+        edge.useWorldSpace = false;
+        edge.positionCount = arc.positionCount;
+        edge.startColor = edge.endColor = new Color(2f, 2.5f, 3f);
+        edge.widthCurve = arc.widthCurve;
+        edge.widthMultiplier = .13f;
         for(int i=0;i<arc.positionCount;i++)
         {
             float t=i/8f-1f;
-            arc.SetPosition(i,new Vector3(t*CityCombatKit.WaveHalfWidth, t*0.55f, 1.5f*(1-t*t)));
+            var vertex = new Vector3(t*CityCombatKit.WaveHalfWidth, t*.55f, 1.5f*(1-t*t));
+            arc.SetPosition(i,vertex);
+            edge.SetPosition(i,vertex + Vector3.forward*.12f);
+            if (i != 0 && i != arc.positionCount-1) continue;
+            var tint = i == 0 ? arc.startColor : arc.endColor;
+            var trail = ImpactJuice.AddTrail(wave, tint, new Color(.4f,.1f,1f,0f), .17f, .085f);
+            if (trail) trail.transform.localPosition = vertex;
         }
+        ImpactJuice.Sparks(origin + direction, direction, arc.startColor, arc.endColor, 24, 18f, 48f, .1f, .24f);
         float elapsed = 0f;
         float previousTravel = 0f;
         bool sparked = false;
@@ -399,15 +415,16 @@ public partial class PlayerAbilities
 #endif
             Vector3 point = origin + direction * (CityCombatKit.WaveSpeed * elapsed);
             bool blocked = Physics.Linecast(ColiseumMap.Selected ? origin + direction * previousTravel : origin, point, out var obstacle, 1 << 3, QueryTriggerInteraction.Ignore);
-            arc.enabled = !blocked;
+            arc.enabled = edge.enabled = !blocked;
             if (blocked && !sparked)
             {
                 sparked = true;
                 ImpactJuice.Sparks(obstacle.point, obstacle.normal, new Color(0.15f, 1.4f, 2f),
-                    Color.white, 9, 4f, 32f);
+                    Color.white, 22, 9f, 45f);
             }
             previousTravel = CityCombatKit.WaveSpeed * elapsed;
             wave.transform.position = point;
+            if (blocked) break;
             yield return null;
         }
         localWaves.Remove(wave);

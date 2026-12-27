@@ -200,50 +200,41 @@ public static partial class ColiseumPlayScenarios
             Assert.Greater(Vector3.Dot(chunks[i].velocity,i==0 ? Vector3.left : Vector3.right),0f);
         }
 
-        var bank=ColiseumAudio.Bank;
-        var sources=city.GetComponentsInChildren<AudioSource>();
-        AudioSource Playing(AudioClip clip) => sources.FirstOrDefault(s => s.isPlaying && s.clip==clip);
-        Assert.IsTrue(sources.Any(s=>s.isPlaying && s.clip && s.clip.name.StartsWith("HullRupture")),"Structure break should sound at fracture time");
-        Assert.NotNull(Playing(bank.debrisScatter),"Parry should scatter rubble audibly");
+        Object.Destroy(stop);
+        Object.Destroy(panel);
+    }
 
-        var slabTarget=GameObject.CreatePrimitive(PrimitiveType.Cube);
+    public static IEnumerator RubbleSoundsOnlyAtContact()
+    {
+        yield return StartHost(liveCombat:true);
+        var city = CityFractureWorld.InScene(rider.gameObject.scene);
+        var director = BoundaryMatchController.Instance;
+        var chunks = (SyncDictionary<int,CityChunkState>)typeof(BoundaryMatchController)
+            .GetField("CityChunks",PrivateInstance).GetValue(director);
+        var voices = city.transform.Find("Fracture audio").GetComponentsInChildren<AudioSource>();
+        var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
         try
         {
-            var start=origin+Vector3.up*100f;
-            slabTarget.layer=3;
-            slabTarget.transform.position=start+Vector3.right*5f;
-            slabTarget.transform.localScale=new Vector3(1,6,6);
+            floor.layer = 3;
+            floor.transform.position = rider.transform.position + Vector3.up * 100f;
+            floor.transform.localScale = new Vector3(10, 1, 10);
             Physics.SyncTransforms();
-            void Throw(float speed,CityChunkMotion motion) =>
-                chunks[0]=new CityChunkState {origin=start,velocity=Vector3.right*speed,
-                    rotation=Quaternion.identity,size=Vector3.one,startedAt=director.NetworkTime,
-                    seed=123,motion=motion};
-            chunks.Clear();
-            foreach (var source in sources) source.Stop();
-            yield return new WaitForSeconds(.2f);
-            Throw(60,CityChunkMotion.Barrage);
-            yield return Until(()=>chunks[0].motion==CityChunkMotion.Stasis && Playing(Resources.Load<AudioClip>("Boundary/RubbleClatter"))!=null,
-                "Fast slab hit did not play the heavy smash",2);
-            Assert.AreEqual(CityChunkMotion.Stasis,chunks[0].motion);
-            // Isolate the medium contact from the earlier repulsion and the launch burst.
-            foreach (var source in sources) source.Stop();
-            yield return new WaitForSeconds(0.2f);
-            slabTarget.transform.position=start+Vector3.right*3.2f;
-            Physics.SyncTransforms();
-            Throw(12,CityChunkMotion.Stasis);
-            foreach (var source in sources) source.Stop();
-            yield return Until(()=>Playing(bank.debrisScatter)!=null,"Medium-speed rubble contact did not clatter",2);
-            Assert.LessOrEqual(sources.Length,4);
-            foreach (var source in sources.Where(s=>s.clip))
-            {
-                Assert.AreEqual(1f,source.spatialBlend);
-                Assert.That(source.pitch,Is.InRange(.88f,1.12f));
-                Assert.That(source.volume,Is.InRange(0f,.61f));
-                Assert.AreEqual(13,source.minDistance);
-                Assert.AreEqual(130,source.maxDistance);
-            }
+            var box = floor.GetComponent<BoxCollider>();
+            Server(city, "RegisterSurface", 0, box, floor.GetComponent<Renderer>(),
+                new Bounds(box.center, box.size), (int)ColiseumFinish.Glass, null);
+            var tick = Resources.Load<AudioClip>("Boundary/GlassTick");
+            chunks[0] = new CityChunkState { origin = floor.transform.position + Vector3.up * 4,
+                velocity = Vector3.down * 10, rotation = Quaternion.identity, size = Vector3.one * 2,
+                startedAt = director.NetworkTime, seed = 3 };
+            Assert.IsFalse(voices.Any(v => v.isPlaying), "Spawning debris must be silent");
+            yield return Until(() => voices.Any(v => v.clip == tick && v.isPlaying), "Missing glass contact", 2);
+            Assert.AreEqual(1, voices.Count(v => v.isPlaying), "Landing doubled the impact");
+            yield return Until(() => chunks[0].velocity == Vector3.zero, "Block never settled", 2);
+            yield return new WaitForSeconds(.4f);
+            Assert.IsFalse(voices.Any(v => v.isPlaying), "Settled rubble must be silent");
+            Assert.IsEmpty(city.transform.Find("Stasis debris pool").GetComponentsInChildren<AudioSource>(true));
         }
-        finally { Object.Destroy(slabTarget); Object.Destroy(stop); Object.Destroy(panel); }
+        finally { Object.Destroy(floor); }
     }
 
     public static IEnumerator AbilityAudioVoidAndMusic()
@@ -475,10 +466,14 @@ public static partial class ColiseumPlayScenarios
             Server(kit, "ServerGrapple", offsetEye, hit.point, null, -1);
             Assert.IsFalse(grapple.IsActive, "A falling cast attached behind the fighter");
 
-            wall.transform.position = eye + new Vector3(0f, -10f, 10f);
+            wall.transform.position = eye + Vector3.forward * 77f;
+            Physics.SyncTransforms();
+            Server(kit, "ServerGrapple", eye, eye + Vector3.forward * 76.5f, null, -1);
+            Assert.IsFalse(grapple.IsActive, "The server accepted a target beyond 75 units");
+            wall.transform.position = eye + new Vector3(0f, -10f, 65f);
             Physics.SyncTransforms();
             aim = (wall.transform.position - eye).normalized;
-            Assert.IsTrue(wall.GetComponent<Collider>().Raycast(new Ray(eye, aim), out hit, 50f));
+            Assert.IsTrue(wall.GetComponent<Collider>().Raycast(new Ray(eye, aim), out hit, GrappleAbility.MaximumRange));
             var camera = rider.GetComponentInChildren<Cam>(true).GameplayCamera;
             Assert.IsTrue(camera.isActiveAndEnabled);
             Vector3 previousPosition = camera.transform.position;
@@ -1028,7 +1023,7 @@ public static partial class ColiseumPlayScenarios
             .GetField("panelByCollider",PrivateInstance).GetValue(city);
         var sites=((float angle,float radius,float y,float tilt)[])typeof(ColiseumUndercity)
             .GetField("Infill",BindingFlags.NonPublic|BindingFlags.Static).GetValue(null);
-        Assert.AreEqual(50,sites.Length);
+        Assert.AreEqual(64,sites.Length);
         foreach (var module in city.GetComponentsInChildren<ModularCityTile>())
         {
             var material=module.GetComponent<Renderer>().sharedMaterial;
@@ -1215,32 +1210,22 @@ public static partial class ColiseumPlayScenarios
         Assert.Greater(((Vector3)velocityField.GetValue(director)).z, 1f, "Pull should preserve tangential momentum");
         Assert.AreEqual(0, director.Stars.carrier);
 
-        // Supply the aim stream directly so the fixture can simulate changing the crosshair
-        // while the real first-person camera continues its normal LateUpdate.
-        typeof(PlayerAbilities).GetField("nextLocalWellAim", PrivateInstance).SetValue(kit, double.PositiveInfinity);
-        Vector3 initialTarget = anchor + Vector3.right * 30f;
-        Assert.IsTrue((bool)Server(kit, "ServerGravityWell", 0, initialTarget, true));
-        well = fields[8];
-        Assert.IsTrue(well.paired);
-        double chargeStarted = well.launchTime;
         float before = victim.CurrentHealth;
-        yield return Until(() => director.NetworkTime - chargeStarted >= .55, "Charge clock did not advance", 2f);
-        Assert.IsFalse(fields[8].launched, "A second press cannot launch before one second");
-        Assert.IsTrue(chunks.TryGetValue(looseSlot, out var held) && held.motion == CityChunkMotion.Shield,
-            "The captured chunk must survive its original pool-return deadline during charge");
-        var enemyCollider = enemy.GetComponent<CapsuleCollider>();
-        Vector3 target = enemyCollider.bounds.center;
-        Assert.IsTrue((bool)Server(kit, "ServerGravityWell", ~0, target, true));
-        yield return Until(() => fields.TryGetValue(8, out var active) && active.launched,
-            "Charge completion must launch a volley", 2f);
-        Assert.That(director.NetworkTime - chargeStarted, Is.InRange(1d, 1.16d));
+        Vector3 target = enemy.GetComponent<CapsuleCollider>().bounds.center;
+        double pressed = director.NetworkTime;
+        Assert.IsFalse((bool)Server(kit, "ServerGravityWell", 0, anchor + Vector3.up * 500f, true));
+        Assert.IsTrue((bool)Server(kit, "ServerGravityWell", 0, target, true));
         well = fields[8];
+        Assert.IsTrue(well.launched, "The second press must launch before another simulation tick");
+        Assert.That(well.launchTime, Is.EqualTo(pressed).Within(.01));
+        Assert.IsFalse((bool)Server(kit, "ServerGravityWell", 0, target, true), "No duplicate volley");
+        Assert.IsFalse((bool)Server(kit, "ServerGravityWell", ~0, target, true), "No mid-flight retargeting");
         Assert.That(Vector3.Dot(well.velocity, (target - anchor).normalized), Is.GreaterThan(.99f));
         Assert.AreEqual(4, chunks.Count(entry => entry.Value.motion == CityChunkMotion.Barrage &&
             entry.Value.aim == Vector3.zero), "Pooled kinetic shards must fill the volley to four");
         yield return Until(() => victim.CurrentHealth < before, "The swept barrage should hit the enemy", 1.5f);
         yield return Until(() => !fields.ContainsKey(8), "The volley and orb must expire", 2f);
-        float hold = Mathf.Clamp01((float)(chargeStarted - well.started) / 5f);
+        float hold = Mathf.Clamp01((float)(well.launchTime - well.started) / 5f);
         float expected = Mathf.Lerp(18f, 54f, (Mathf.Exp(3.25f * hold) - 1f) / (Mathf.Exp(3.25f) - 1f));
         Assert.That(before - victim.CurrentHealth, Is.EqualTo(expected).Within(.02f),
             "Multiple chunks in a volley must award a single duration-based hit");

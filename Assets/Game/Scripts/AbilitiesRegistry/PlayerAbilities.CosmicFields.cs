@@ -62,16 +62,14 @@ public partial class PlayerAbilities
     private bool awaitingOrbitPulse;
     private Vector3 queuedOrbitRelease;
     // Reserved entry in the existing synchronized field dictionary. For this field, started
-    // is deployment time, paired is charging, launchTime is the charge start and launched is fire.
+    // is deployment time and launchTime is the instant the server accepts the shot.
     private const int GravityWellSlot = 8;
     private const float GravityWellAimRange = 120f;
-    private const float GravityWellAimInterval = .05f;
     private const float GravityWellAnchorRange = 24f;
     private const float GravityWellOrbSpeed = 64f;
     private const float GravityWellMaxHold = 5f;
-    internal const float GravityWellChargeSeconds = 1f;
     private Vector3 gravityWellTarget;
-    private double nextWellAim, nextLocalWellAim, nextWellCapture;
+    private double nextWellCapture;
     private int gravityWellEquippedSlot = -1;
     private bool suppressWellRelease;
     private CosmicFieldVisual gravityWellVisual;
@@ -109,8 +107,7 @@ public partial class PlayerAbilities
 
     private bool ServerGravityWell(int slot, Vector3 input, bool press)
     {
-        bool aimUpdate = slot < 0;
-        if (aimUpdate) slot = ~slot;
+        if (slot < 0) return false; // Discard obsolete charge-time aim updates.
         if (!isServer || !isSpawned || !ColiseumMap.Selected || CityCastLocked ||
             !ValidCombatSlot(slot, AbilityId.AttractThrow) || !IsFiniteVector(input) || !ResolveFighters())
             return false;
@@ -120,17 +117,14 @@ public partial class PlayerAbilities
         double now = FieldTime;
         if (cosmicFields.TryGetValue(GravityWellSlot, out var well))
         {
-            if (well.launched || slot != gravityWellEquippedSlot ||
-                (aimUpdate ? !well.paired || now < nextWellAim : !press || well.paired)) return false;
-            if (!ValidateGravityWellTarget(input, well.direction, out gravityWellTarget)) return false;
-
-            nextWellAim = now + GravityWellAimInterval * .8;
-            if (!aimUpdate) BeginGravityWellCharge(well, now);
+            if (!press || well.launched || slot != gravityWellEquippedSlot ||
+                !ValidateGravityWellTarget(input, well.direction, out gravityWellTarget)) return false;
+            LaunchGravityWell(well, now);
             return true;
         }
 
         float lengthSquared = input.sqrMagnitude;
-        if (press || aimUpdate || lengthSquared < .01f || lengthSquared > 1.01f ||
+        if (press || lengthSquared < .01f || lengthSquared > 1.01f ||
             !TryConsumeServerAbilityCooldown(AbilityId.AttractThrow)) return false;
         Vector3 aim = input.normalized;
         Vector3 eye = GravityWellEye(aim);
@@ -168,19 +162,24 @@ public partial class PlayerAbilities
         return true;
     }
 
-    private void BeginGravityWellCharge(CosmicFieldState well, double now)
+    private void LaunchGravityWell(CosmicFieldState well, double now)
     {
-        well.paired = true;
+        // Rapid double taps fire from the travelling orb, before it reaches its anchor.
+        Vector3 center = GravityWellPosition(well, now);
+        Vector3 direction = gravityWellTarget - center;
+        well.first = new CosmicAttachment { point = center };
+        well.second = new CosmicAttachment { point = gravityWellTarget };
+        well.velocity = direction.sqrMagnitude < .01f ? well.direction : direction.normalized;
         well.launchTime = now;
+        well.launched = true;
         cosmicFields[GravityWellSlot] = well;
+        CityFractureWorld.InScene(gameObject.scene)?.FireGravityWell(fieldCaster, well, gravityWellTarget,
+            GravityWellDamage((float)(now - well.started)), now);
     }
 
     internal static Vector3 GravityWellPosition(CosmicFieldState well, double now) =>
         Vector3.MoveTowards(well.second.point, well.first.point,
             Mathf.Max(0f, (float)(now - well.started)) * GravityWellOrbSpeed);
-
-    internal static float GravityWellChargeProgress(CosmicFieldState well, double now) =>
-        well.paired ? Mathf.Clamp01((float)(now - well.launchTime) / GravityWellChargeSeconds) : 0f;
 
     // Only a single accepted direct hit from each volley is applied per opponent.
     internal static float GravityWellDamage(float holdSeconds)
@@ -202,7 +201,7 @@ public partial class PlayerAbilities
         }
         if (well.launched)
         {
-            if (now >= well.launchTime + GravityWellChargeSeconds + CityFractureWorld.GravityWellFlightSeconds)
+            if (now >= well.launchTime + CityFractureWorld.GravityWellFlightSeconds)
                 cosmicFields.Remove(GravityWellSlot);
             return;
         }
@@ -210,28 +209,16 @@ public partial class PlayerAbilities
         var city = CityFractureWorld.InScene(gameObject.scene);
         Vector3 center = well.first.point;
         float hold = (float)(now - well.started);
-        if (!well.paired && (hold >= GravityWellMaxHold || (fieldCaster.IsCpu && hold >= 2.5f)))
+        if (hold >= GravityWellMaxHold || (fieldCaster.IsCpu && hold >= 2.5f))
         {
-            BeginGravityWellCharge(well, now);
-            well = cosmicFields[GravityWellSlot];
-        }
-        if (well.paired && now >= well.launchTime + GravityWellChargeSeconds)
-        {
-            Vector3 direction = gravityWellTarget - center;
-            if (direction.sqrMagnitude < .01f) direction = well.direction;
-            well.launched = true;
-            well.velocity = direction.normalized;
-            well.second = new CosmicAttachment { point = gravityWellTarget };
-            cosmicFields[GravityWellSlot] = well;
-            city?.FireGravityWell(fieldCaster, well, gravityWellTarget,
-                GravityWellDamage((float)(well.launchTime - well.started)), now);
+            LaunchGravityWell(well, now);
             return;
         }
         if (fieldCaster.IsCpu && fieldOpponent)
             gravityWellTarget = fieldOpponent.transform.position + Vector3.up * .5f;
         if (GravityWellPosition(well, now) != center) return;
         BoundaryMatchController.Instance?.PullFreeStarIntoWell(fieldCaster, center, Time.fixedDeltaTime);
-        if (city && now >= nextWellCapture && (!well.paired || nextWellCapture == well.started))
+        if (city && now >= nextWellCapture)
         {
             bool firstPulse = nextWellCapture == well.started;
             nextWellCapture = now + .10;
@@ -241,20 +228,6 @@ public partial class PlayerAbilities
                 city.ImplodeStructure(center, well.direction);
                 city.CaptureGravityWell(fieldCaster, center, now);
             }
-        }
-    }
-
-    private void TrackGravityWellAim(double now)
-    {
-        if (!isOwner || VoidShotActive || fieldCaster.IsCpu || now < nextLocalWellAim ||
-            !cosmicFields.TryGetValue(GravityWellSlot, out var well) || !well.paired || well.launched)
-            return;
-        for (int slot = 0; slot < slots.Length; slot++)
-        {
-            if (slots[slot] != AbilityId.AttractThrow) continue;
-            nextLocalWellAim = now + GravityWellAimInterval;
-            RequestCosmicCast(AbilityId.AttractThrow, ~slot, LocalWellAimTarget(), true);
-            break;
         }
     }
 
@@ -585,7 +558,6 @@ public partial class PlayerAbilities
     private void LateUpdate()
     {
         if (!ColiseumMap.Selected || !isSpawned || !ResolveFighters()) return;
-        TrackGravityWellAim(FieldTime);
         if (Application.isBatchMode) return;
         UpdateGravityWellVisual();
         var foe = fieldOpponent != null ? fieldOpponent.transform : null;
@@ -654,7 +626,7 @@ public partial class PlayerAbilities
             string name = choice.Value switch
             {
                 AbilityId.AttractThrow => TryGetGravityWell(out var well) && !well.launched
-                    ? (well.paired ? "Charging" : "Press to fire") : "Well", AbilityId.RepelThrow => "Parry",
+                    ? "Press to fire" : "Well", AbilityId.RepelThrow => "Parry",
                 AbilityId.Hollow => "Flare", AbilityId.BlackThrow => "Orb",
                 AbilityId.Base => "Platform", AbilityId.Teleport => "Wormhole",
                 AbilityId.Void => "Void", AbilityId.WhiteDwarf => "Dwarf",

@@ -323,8 +323,35 @@ public static class EZLayouts
         var menu = p.GetComponent<ColiseumMatchSearch>() ?? p.gameObject.AddComponent<ColiseumMatchSearch>();
         menu.Build(host, code, offline);
 
-        // Mode and action are independent. Keep both queue sizes and both
-        // private sizes visible, with the shared code entry below them.
+        var (right, rightWidth, top, height, gap) = MatchModes(p, menu.Dyson, menu.Grab);
+        float find = (height - 3 * gap) * .281f;
+        float other = (height - 3 * gap) / 2 - find;
+
+        MatchAction(p, menu.FindDuel, right, top - find / 2, rightWidth, find, 48, rightWidth * .145f);
+        MatchAction(p, menu.FindTeams, right, top - find * 1.5f - gap, rightWidth, find, 48, rightWidth * .145f);
+        float hostY = top - 2 * (find + gap) - other / 2;
+        float dx = (rightWidth + gap) / 4;
+        MatchAction(p, menu.HostDuel, right - dx, hostY, (rightWidth - gap) / 2, other, 42);
+        MatchAction(p, menu.HostTeams, right + dx, hostY, (rightWidth - gap) / 2, other, 42);
+        code.transform.Find("StyleCaption")?.gameObject.SetActive(false);
+        code.transform.Find("Text (TMP)").GetComponent<TMP_Text>().text = "Join with code";
+        MatchAction(p, code, right, hostY - other - gap, rightWidth, other, 40);
+        MatchAction(p, offline, p.rect.width / 2 - 212, p.rect.height / 2 - 90, 312, 84, 34);
+    }
+
+    static void MatchAction(RectTransform p, Button button, float x, float y, float w, float h, float size, float inset = 0f)
+    {
+        Place(p, button, x, y, w, h);
+        var text = button.GetComponentInChildren<TMP_Text>();
+        EZ.Stretch(text.rectTransform, 20 + inset, 8, 20 + inset, 8);
+        FitLabel(text, 21, size, TextAlignmentOptions.Center);
+        text.fontStyle = FontStyles.Bold;
+        text.textWrappingMode = TextWrappingModes.NoWrap;
+    }
+
+    static (float right, float rightWidth, float top, float height, float gap) MatchModes(
+        RectTransform p, Button dyson, Button rift)
+    {
         float width = Mathf.Min(1610f, p.rect.width - 160f);
         float height = Mathf.Min(580f, p.rect.height - 290f);
         float gap = Mathf.Min(24f, height * .04f);
@@ -334,19 +361,6 @@ public static class EZLayouts
         float right = (width - rightWidth) / 2;
         float top = height / 2 - 55f;
         float tile = (height - gap) / 2;
-        float find = (height - 3 * gap) * .281f;
-        float other = (height - 3 * gap) / 2 - find;
-
-        void Action(Button button, float x, float y, float w, float h, float size, float inset = 0f)
-        {
-            Place(p, button, x, y, w, h);
-            var text = button.GetComponentInChildren<TMP_Text>();
-            EZ.Stretch(text.rectTransform, 20 + inset, 8, 20 + inset, 8);
-            FitLabel(text, 21, size, TextAlignmentOptions.Center);
-            text.fontStyle = FontStyles.Bold;
-            text.textWrappingMode = TextWrappingModes.NoWrap;
-        }
-
         void Mode(Button button, float y)
         {
             Place(p, button, left, y, leftWidth, tile);
@@ -357,18 +371,27 @@ public static class EZLayouts
             title.characterSpacing = 5;
         }
 
-        Mode(menu.Dyson, top - tile / 2);
-        Mode(menu.Grab, top - tile * 1.5f - gap);
-        Action(menu.FindDuel, right, top - find / 2, rightWidth, find, 48, rightWidth * .145f);
-        Action(menu.FindTeams, right, top - find * 1.5f - gap, rightWidth, find, 48, rightWidth * .145f);
-        float hostY = top - 2 * (find + gap) - other / 2;
-        float dx = (rightWidth + gap) / 4;
-        Action(menu.HostDuel, right - dx, hostY, (rightWidth - gap) / 2, other, 42);
-        Action(menu.HostTeams, right + dx, hostY, (rightWidth - gap) / 2, other, 42);
-        code.transform.Find("StyleCaption")?.gameObject.SetActive(false);
-        code.transform.Find("Text (TMP)").GetComponent<TMP_Text>().text = "Join with code";
-        Action(code, right, hostY - other - gap, rightWidth, other, 40);
-        Action(offline, p.rect.width / 2 - 212, p.rect.height / 2 - 90, 312, 84, 34);
+        Mode(dyson, top - tile / 2);
+        Mode(rift, top - tile * 1.5f - gap);
+        return (right, rightWidth, top, height, gap);
+    }
+
+    internal static void Practice(RectTransform panel, Button dyson, Button rift, Button duel,
+        Button teams, Button playground, Button tutorial)
+    {
+        Header(panel);
+        var (x, width, top, height, gap) = MatchModes(panel, dyson, rift);
+        int rows = tutorial ? 4 : 3;
+        float row = (height - (rows - 1) * gap) / rows;
+        float y = top - row / 2;
+        if (tutorial)
+        {
+            MatchAction(panel, tutorial, x, y, width, row, 38);
+            y -= row + gap;
+        }
+        MatchAction(panel, duel, x, y, width, row, 48, width * .145f);
+        MatchAction(panel, teams, x, y - row - gap, width, row, 48, width * .145f);
+        MatchAction(panel, playground, x, y - 2 * (row + gap), width, row, 40);
     }
 
     static void Options(RectTransform p)

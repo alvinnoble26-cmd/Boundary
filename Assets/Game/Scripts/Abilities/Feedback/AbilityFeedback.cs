@@ -94,8 +94,6 @@ public static class AbilityFeedback
         emitter.pitch = 1f;
         emitter.volume = volume;
         emitter.PlayOneShot(release, .92f);
-        var bank = ColiseumAudio.Bank;
-        if (bank && bank.debrisScatter) emitter.PlayOneShot(bank.debrisScatter,.45f);
     }
 
     private static bool HasAuthoredImpactAudio(AbilityId id) => id == AbilityId.Void;
@@ -139,7 +137,8 @@ public static class AbilityFeedback
         if (byLocalPlayer)
         {
             Cam.FindLocalOwner()?.CastRecoil(heading,.065f*weight);
-            AbilitySfx.PlayWorldAccent(id,false,position,.16f*weight,.92f);
+            if (id != AbilityId.Slice && id != AbilityId.Dash)
+                AbilitySfx.PlayWorldAccent(id,false,position,.16f*weight,.92f);
         }
     }
 

@@ -7,6 +7,8 @@ public sealed class PracticeModePanel : MonoBehaviour
 {
     private bool selectionInProgress;
     private GameObject sourcePanel;
+    private bool riftSelected;
+    private Button dyson, rift, duel, teams, playground, tutorial;
     internal RectTransform TutorialButton { get; private set; }
     internal bool StartingMatch => selectionInProgress;
 
@@ -29,6 +31,7 @@ public sealed class PracticeModePanel : MonoBehaviour
         root.AddComponent<SafeAreaFitter>();
         PracticeModePanel panel = root.GetComponent<PracticeModePanel>();
         panel.sourcePanel = sourcePanel;
+        Canvas.ForceUpdateCanvases();
         panel.Build();
         StarTutorialWalkthrough.TrackPractice(panel);
         Canvas.ForceUpdateCanvases();
@@ -48,47 +51,76 @@ public sealed class PracticeModePanel : MonoBehaviour
         backdrop.rectTransform.anchorMin = Vector2.zero;
         backdrop.rectTransform.anchorMax = Vector2.one;
         backdrop.rectTransform.offsetMin = backdrop.rectTransform.offsetMax = Vector2.zero;
-        UITheme theme = UITheme.Current;
         backdrop.color = new Color(0.005f, 0.012f, 0.035f, 0.64f);
-        string mode = ColiseumMatchSearch.RiftSelected ? "RIFT RINGS" : "DYSON";
-        AddText(transform, "PRACTICE", theme != null ? Mathf.RoundToInt(theme.headerSize) : 42, new Vector2(0f, 267f));
-        AddText(transform, mode, 21, new Vector2(0f, 216f));
-        bool tutorial = ColiseumMap.Selected && StarTutorialWalkthrough.StartedFromHome;
-        if (tutorial) AddButton("Tutorial", "Learn the Star Ball controls", 142f, true, tutorial: true);
-        float top = tutorial ? 40f : 120f;
-        AddButton("CPU", "You vs. one CPU", top, true);
-        if (ColiseumMap.Selected)
-            AddButton("CPU 2v2", "You and a CPU vs. two CPUs", top - 102f, true, teams: true);
-        AddButton("Playground", "Free play in the arena", top - (ColiseumMap.Selected ? 204f : 102f), false);
-        Button back = MakeButton("Back", tutorial ? -268f : -210f);
-        back.onClick.AddListener(CloseAndRestoreSource);
+        AddText(transform, "PRACTICE", 60, new Vector2(0f, 267f));
+        if (!ColiseumMap.Selected)
+        {
+            AddButton("CPU", "You vs. one CPU", 100f, true);
+            AddButton("Playground", "Free play in the arena", -2f, false);
+            MakeButton("Back", -210f).onClick.AddListener(CloseAndRestoreSource);
+            return;
+        }
+
+        backdrop.color = new Color(.018f, .034f, .087f, .83f);
+        Button Add(string name, string label, UnityEngine.Events.UnityAction click, bool primary = false) =>
+            EZRestyle.MakeButton(transform, name, label, Vector2.zero,
+                primary ? EZRestyle.Variant.Primary : EZRestyle.Variant.Secondary, click);
+
+        Add("Back", "BACK", CloseAndRestoreSource);
+        dyson = Add("Dyson", "DYSON", () => SelectMode(false));
+        rift = Add("Grab", "RIFT RINGS", () => SelectMode(true));
+        duel = Add("CPU", "1v1 vs CPU", () => StartPractice(true), true);
+        teams = Add("CPU 2v2", "2v2 vs CPU", () => StartPractice(true, teams: true), true);
+        MatchMenuGlyph.SetQueue(duel, false);
+        MatchMenuGlyph.SetQueue(teams, true);
+        if (StarTutorialWalkthrough.StartedFromHome)
+        {
+            tutorial = Add("Tutorial", "Tutorial", () => StartPractice(false, tutorial: true));
+            TutorialButton = (RectTransform)tutorial.transform;
+        }
+        playground = Add("Playground", "Playground", () => StartPractice(false));
+        SelectMode(ColiseumMatchSearch.RiftSelected);
+        OnRectTransformDimensionsChange();
     }
 
-    private void AddButton(string title, string subtitle, float y, bool cpu, bool tutorial = false, bool teams = false)
+    private void OnRectTransformDimensionsChange()
+    {
+        if (playground)
+            EZLayouts.Practice((RectTransform)transform, dyson, rift, duel, teams, playground, tutorial);
+    }
+
+    private void SelectMode(bool rings)
+    {
+        riftSelected = rings;
+        EZRestyle.SetSelected(dyson, !rings);
+        EZRestyle.SetSelected(rift, rings);
+        MatchMenuGlyph.SetMode(dyson, false, !rings);
+        MatchMenuGlyph.SetMode(rift, true, rings);
+    }
+
+    private void AddButton(string title, string subtitle, float y, bool cpu)
     {
         Button button = MakeButton(title, y);
-        if (tutorial) TutorialButton = (RectTransform)button.transform;
         AddText(button.transform, subtitle, 19, new Vector2(0f, -22f));
-        button.onClick.AddListener(() =>
-        {
-            if (selectionInProgress || GameManager.I == null)
-                return;
+        button.onClick.AddListener(() => StartPractice(cpu));
+    }
 
-            selectionInProgress = true;
-            SetButtonsInteractable(false);
-
-            if (tutorial)
-                GameManager.I.PlayStarTutorial(extended: true);
-            else if (cpu)
-                GameManager.I.PlayCpuMatch(ColiseumMatchSearch.RiftSelected,teams);
-            else
-                GameManager.I.PlayPractice();
-
-            // Keep this full-screen panel visible while the local host starts.
-            // Loading Game destroys it with the Menu scene; a failed startup
-            // returns to Menu and closes it from this coroutine.
-            StartCoroutine(CloseIfPracticeStartupFails());
-        });
+    private void StartPractice(bool cpu, bool tutorial = false, bool teams = false)
+    {
+        if (selectionInProgress || GameManager.I == null)
+            return;
+        selectionInProgress = true;
+        SetButtonsInteractable(false);
+        if (tutorial)
+            GameManager.I.PlayStarTutorial(extended: true);
+        else if (cpu)
+            GameManager.I.PlayCpuMatch(riftSelected, teams);
+        else
+            GameManager.I.PlayPractice();
+        // Keep this full-screen panel visible while the local host starts.
+        // Loading Game destroys it with the Menu scene; a failed startup
+        // returns to Menu and closes it from this coroutine.
+        StartCoroutine(CloseIfPracticeStartupFails());
     }
 
     private System.Collections.IEnumerator CloseIfPracticeStartupFails()

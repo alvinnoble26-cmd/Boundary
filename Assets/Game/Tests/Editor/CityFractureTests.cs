@@ -120,14 +120,31 @@ public sealed class CityFractureTests
         }
     }
 
+    [TestCase(false, 80, 4, 12)]
+    [TestCase(true, 112, 3, 3)]
+    public void FragmentsUseSolidChipsOrThinSlivers(bool glass, int count, int vertices, int indices)
+    {
+        var build = typeof(CityFractureWorld).Assembly.GetType("CityFractureEffects")
+            .GetMethod("BuildFragments", BindingFlags.Static | BindingFlags.NonPublic);
+        var mesh = (Mesh)build.Invoke(null, new object[] { glass });
+        try
+        {
+            Assert.AreEqual(count * vertices, mesh.vertexCount);
+            Assert.AreEqual(count * indices, mesh.triangles.Length);
+            Assert.AreEqual(mesh.vertexCount, mesh.normals.Length);
+        }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
     [Test]
     public void FractureAudioAndBurstShaderArePackaged()
     {
-        foreach (string clip in new[] {"HullRuptureA","HullRuptureB","HullRuptureC","RubbleClatter","WellImplosion"})
+        foreach (string clip in new[] {"StoneChip", "StoneCrush", "StoneThud", "GlassTick", "GlassBreak", "WellImplosion"})
         {
             var sound=Resources.Load<AudioClip>("Boundary/"+clip);
             Assert.IsNotNull(sound,clip);
-            Assert.Greater(sound.length,.5f);
+            Assert.Greater(sound.samples,0);
+            if (clip != "GlassBreak" && clip != "WellImplosion") Assert.Less(sound.length,.25f);
             Assert.AreEqual(1,sound.channels);
         }
         var shader=Resources.Load<Shader>("Boundary/CityShardBurst");

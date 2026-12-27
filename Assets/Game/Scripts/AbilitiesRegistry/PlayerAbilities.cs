@@ -581,8 +581,8 @@ private void EnsureSliceAbility()
     if (sliceAbility == null) sliceAbility = gameObject.AddComponent<SliceAbility>();
     if (slicePresentation == null) slicePresentation = GetComponent<SlicePresentation>();
     if (slicePresentation == null) slicePresentation = gameObject.AddComponent<SlicePresentation>();
-    var bank = ColiseumMap.Selected ? ColiseumAudio.Bank : null;
-    var swing = bank && bank.sliceSwing ? bank.sliceSwing : sliceSwingClip;
+    var swing = Resources.Load<AudioClip>("Boundary/SliceCut");
+    if (!swing) swing = sliceSwingClip;
     slicePresentation.Configure(sliceSlashPrefab, sliceMagicCirclePrefab, sliceDistortionMaterial,
         sliceEnergyTexture, swing, sliceHitClip);
     SliceSwordFlames.ConfigureVisualAssets(sliceEnergyTexture);

@@ -2,6 +2,12 @@
 
 The mix uses world-positioned cues for actions with spatial gameplay meaning. The timing column identifies the existing or intended trigger. Leave the duration cell empty to let ElevenLabs choose the duration.
 
+The current city mix uses short mono WAVs in `Assets/Game/Resources/Boundary`.
+`DashRush` plays on dash. `SliceCut` plays on a tap and `SliceWave` on crescent
+release. `StoneChip`, `StoneCrush` and `StoneThud` cover masonry sounds.
+`GlassBreak` plays on fracture and `GlassTick` on glass contact. Piece spawns
+are silent. The original bank entries below remain available for legacy uses.
+
 | Path | Timing | Integration | Duration (seconds) | Prompt |
 |---|---|---|---|---|
 | Assets/SFX/sfx_tile_fracture_impact.mp3 | Confirmed tile fracture | CityFractureEffects.cs, structureShatter | 1.2 | A heavy paving tile snaps with a sharp concrete crack and a low structural thump. |

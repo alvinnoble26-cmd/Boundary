@@ -649,3 +649,160 @@ integration("QA reset preserves previous purchases, full trophies and wallet acc
   assert(after.roadReveals.every(x=>!x.skin));
   audit({snapshot:after,ledger:past.concat(receipts.docs.map(x=>({eventId:x.id,...x.data()})))});
 });
+
+test("two Road crests and a duplicate-protected 10% bonus pool independent of Shards",()=>{
+  assert.deepEqual(catalog.road.filter(x=>x.crest).map(x=>x.crest),["mastery-1","mastery-2"]);
+  const p={...a.fresh(),roadClaims:[]};
+  assert.equal(a.draw(p,()=>10).crest,undefined);
+  for (const crest of catalog.mastery) {
+    const seq=[10,50,9,0];
+    const drop=a.draw(p,()=>seq.shift());
+    assert.equal(drop.crest,crest.id);
+    assert.equal(drop.shards,10);
+  }
+  assert.equal(a.draw(p,()=>5).crest,undefined);
+  assert.equal(p.owned.length,3);
+});
+
+integration("goals track independently from crest ownership and award one recoverable capsule each",async()=>{
+  const uid=id(),ref=wallet(uid);
+  const req=(action="read",id="")=>a.account(db,uid,{manualRoad:true,action,id});
+  await ref.set({...a.fresh(),trophies:1000,roadClaims:[]});
+  const initial=await req("collect","road-250");
+  assert(initial.owned.includes("mastery-1"));
+  await assert.rejects(req("collect","mastery-1"));
+  const p={...a.fresh(),roadClaims:[]};
+  for(let i=0;i<8;i++) a.award(p,true,i+1,()=>50,{mode:i<5?"dyson":"rift",recovery:true});
+  assert.deepEqual(p.mastery,{dyson:3,rift:3,recovery:5});
+  assert(!p.owned.some(x=>x.startsWith("mastery-")));
+  await ref.update({mastery:p.mastery});
+  for(const goal of catalog.mastery) {
+    await Promise.all([req("collect",goal.id),req("collect",goal.id)]);
+    const v=await req();
+    assert.deepEqual(v.roadReveals.map(d=>d.id),[goal.id]);
+    await req("opened",goal.id);
+    assert.deepEqual((await req("collect",goal.id)).roadReveals,[]);
+  }
+  const end=await req();
+  assert.equal(end.boxes,3);
+  assert.deepEqual(end.roadClaims,["road-250"]);
+  assert.deepEqual(end.goalClaims,catalog.mastery.map(x=>x.id));
+});
+
+integration("sets reprice against Apple rights, preserve lots and commit once on concurrent taps",async()=>{
+  const uid=id(),ref=wallet(uid),set=catalog.bundles.find(x=>x.id==="solar");
+  const buy=price=>a.account(db,uid,{action:"bundle",version:1,id:set.id,price});
+  await ref.set({...a.fresh(),earned:1800,paid:1100,lots:[{id:"a",left:800},{id:"b",left:300}]});
+  await db.collection("players").doc(uid).collection("skins").doc("sun_ducker").set({owned:true});
+  await assert.rejects(buy(8000));
+  await assert.rejects(buy(3000));
+  await assert.rejects(a.account(db,uid,{action:"bundle",version:1,id:"made-up",price:0}));
+  assert.equal((await ref.collection("ledger").get()).size,0);
+  await ref.update({earned:2000});
+  await Promise.all([buy(3000),buy(3000)]);
+  const state=(await ref.get()).data();
+  assert.deepEqual([state.earned,state.paid,state.lots],[0,100,[{id:"b",left:100}]]);
+  assert.deepEqual(state.recent,set.items.slice(1));
+  assert.deepEqual(state.owned,state.recent);
+  const receipts=await ref.collection("ledger").get();
+  assert.equal(receipts.size,4);
+  assert.equal(receipts.docs.reduce((n,d)=>n-d.get("paid")-d.get("earned"),0),3000);
+  assert.equal((await read(id())).recent,undefined);
+  assert.equal((await read(uid)).bundleVersion,1);
+});
+
+integration("all collections cost exactly their missing items, bounded history, no free rewards sold",async()=>{
+  const uid=id(),ref=wallet(uid),items=new Set();
+  let balance=90000;
+  await ref.set({...a.fresh(),earned:balance});
+  for(const b of catalog.bundles){
+    assert.equal(new Set(b.items).size,b.items.length);
+    const price=b.items.filter(x=>!items.has(x)).reduce((sum,k)=>{
+      const item=[...catalog.shop,...catalog.skins].find(x=>x.id===k);
+      assert(item && item.amount>0 && !item.at);
+      items.add(k);
+      return sum+item.amount;
+    },0);
+    const result=await a.account(db,uid,{action:"bundle",id:b.id,version:1,price});
+    balance-=price;
+    assert.equal(result.earned,balance);
+    assert.equal(result.choices,0);
+    assert.equal(result.boxes,0);
+    assert.equal(result.recent.length,Math.min(items.size,18));
+    assert.equal(new Set(result.recent).size,result.recent.length);
+  }
+});
+
+integration("daily shop capsule credits earned Shards once and resumes without affecting picks or paid lots",async()=>{
+  const uid=id(),ref=wallet(uid);
+  const req=(action="read",key="",params={})=>a.account(db,uid,{action,version:1,manualRoad:true,id:key,...params});
+  const state=await req();
+  const key=state.dailyGift.id;
+  assert.match(key,/^DailyCapsule[0-9]{8}-0$/);
+  assert.equal(state.dailyGift.amount,0);
+  assert.ok(state.dailyGift.secondsLeft>0 && state.dailyGift.secondsLeft<=86400);
+  await assert.rejects(req("collect",key,{manualRoad:false}));
+  await assert.rejects(req("collect",key,{version:0}));
+  await assert.rejects(req("collect","DailyCapsule20990419-0"));
+  const [one,two]=await Promise.all([req("collect",key,{amount:10000,tier:4,shards:9999}),req("collect",key)]);
+  const n=one.dailyGift.amount;
+  assert.ok(Number.isInteger(n) && n>=10 && n<=40);
+  for(const p of [one,two,await req()]){
+    assert.equal(p.pending.length,1);
+    assert.deepEqual([p.pending[0].id,p.pending[0].shards,p.pending[0].tier],[key,n,0]);
+    assert.deepEqual([p.earned,p.paid,p.trophies,p.choices,p.boxes,p.daily,p.owned.length],[n,0,0,0,0,0,0]);
+  }
+  const other=await a.account(db,id(),{action:"read",manualRoad:true});
+  assert.equal(other.dailyGift.amount,0);
+  assert.deepEqual(other.pending,[]);
+  const done=await req("opened",key);
+  assert.equal(done.dailyGift.amount,n);
+  assert.equal(done.pending.length,0);
+  await req("opened",key);
+  const duplicate=await req("collect",key);
+  assert.equal(duplicate.earned,n);
+  assert.equal(duplicate.pending.length,0);
+  const ledger=(await ref.collection("ledger").get()).docs.map(d=>({...d.data(),eventId:d.id}));
+  assert.equal(ledger.length,1);
+  const audit=require("./ascent-audit.cjs");
+  assert.equal(audit({snapshot:duplicate,ledger}).balance,n);
+  assert.throws(()=>audit({snapshot:duplicate,ledger:[{...ledger[0],earned:41}]}));
+  assert.equal((await read(uid)).dailyGift,undefined);
+});
+
+integration("daily shop rollover is server timed, preserves prior receipts and works with a full inbox",async()=>{
+  const uid=id(),ref=wallet(uid);
+  await ref.set({...a.fresh(),earned:300,paid:500,lots:[{id:"paid",left:500}],boxes:9});
+  const batch=db.batch();
+  for(let i=0;i<26;i++){
+    const key=id()+"-0";
+    batch.create(ref.collection("capsules").doc(key),{id:key,tier:0,shards:10,ended:i});
+  }
+  await batch.commit();
+  // The request pins its server timestamp before starting the asynchronous transaction.
+  function at(utc,action,key) {
+    const original=Date.now;
+    Date.now=()=>Date.parse(utc);
+    try { return a.account(db,uid,{action,id:key,version:1,manualRoad:true}); }
+    finally { Date.now=original; }
+  }
+  const first="2026-12-31T23:59:59.000Z",second="2027-01-01T00:00:00.000Z";
+  const yesterday="DailyCapsule20261231-0",today="DailyCapsule20270101-0";
+  const p=await at(first,"collect",yesterday);
+  assert.equal(p.dailyGift.secondsLeft,1);
+  assert.equal(p.pending.length,24);
+  assert.ok(p.pending.some(c=>c.id===yesterday));
+  assert.ok((await at(first,"read")).pending.some(c=>c.id===yesterday));
+  await assert.rejects(at(second,"collect",yesterday));
+  const next=await at(second,"read");
+  assert.deepEqual(next.dailyGift,{id:today,amount:0,secondsLeft:86400});
+  const q=await at(second,"collect",today);
+  assert.ok(q.pending.some(c=>c.id===today));
+  assert.equal(q.earned,300+p.dailyGift.amount+q.dailyGift.amount);
+  assert.deepEqual([q.paid,q.boxes,q.choices,q.daily],[500,9,0,0]);
+  assert.deepEqual((await ref.get()).data().lots,[{id:"paid",left:500}]);
+  assert.equal((await ref.collection("capsules").get()).size,28);
+  assert.equal((await ref.collection("ledger").get()).size,2);
+  assert.ok(!(await at(second,"opened",today)).pending.some(c=>c.id===today));
+  assert.ok((await ref.collection("capsules").doc(yesterday).get()).exists);
+});

@@ -1,0 +1,174 @@
+using System;
+using System.Collections;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.UI;
+using Item=AscentCatalog.Item;
+using Design=AscentShopArt.Design;
+
+public sealed partial class AscentPanel
+{
+    void TryItem(Item item)
+    {
+        if(!overlay || !safe || item==null) return;
+        var modal=Curtain(safe,"EZ Practice",220);
+        var root=Box(modal.transform,"EZ Practice stage",0,0,1500,812);
+        Color paint=CardColor(item);
+        Art(root,EZSprites.SoftGlow,Color.Lerp(NightBlue,paint,.55f),0,60,1910,1210);
+        var arena=Box(root,"EZ Training arena",0,10,1440,532);
+        arena.gameObject.AddComponent<RectMask2D>();
+        for(int i=0;i<4;i++)
+            Art(arena,EZSprites.RingThin,EZTheme.WithAlpha(paint,.25f+i*.09f),0,-127,1530-i*174,470-i*47);
+        for(int i=-9;i<=9;i++)
+        {
+            var mark=Art(arena,null,EZTheme.WithAlpha(IceBlue,.17f),i*88,-147,2,310);
+            mark.rectTransform.localRotation=Quaternion.Euler(0,0,i*4.7f);
+        }
+        for(int i=0;i<7;i++) Art(arena,null,EZTheme.WithAlpha(IceBlue,.17f),0,-32-6*i*i,1480,2);
+        Text(root,"PRACTICE    /    "+LockerGroups[LockerGroup(item)],32,IceBlue,-273,358,908,61,TMPro.TextAlignmentOptions.Left);
+        ButtonAt(root,"BACK",628,355,189,60,false,()=>Clear(modal.rectTransform));
+        var name=Text(root,item.Label.ToUpperInvariant(),47,Snow,0,-293,1070,75);
+        Text(root,"Drag to move    /    Arrow keys    /    Preview only",23,Mist,0,-358,1100,51);
+        Demonstrate(arena,item,name,true);
+        Cue(root,"Motor",.52f);
+    }
+
+    void RewardShow(Item[] items,int spent=0,bool complete=false)
+    {
+        if(!overlay || items.Length==0) return;
+        var curtain=Curtain(safe,"EZ Unlock");
+        var set=catalog.bundles?.FirstOrDefault(x=>items.Any(item=>x.items.Contains(item.id)) && Complete(x));
+        if(spent>0) Cue(curtain,"Confirm",.78f);
+        ShowPrizes(safe,curtain,items,0,0,false,()=>{
+            if(set!=null && overlay && Complete(set)) SetFinale(set);
+        },spent,complete || set!=null);
+    }
+
+    void SetFinale(AscentCatalog.Bundle set)
+    {
+        var modal=Curtain(safe,"EZ Set complete");
+        var stage=Box(modal.transform,"EZ Collection podium",0,0,1500,806);
+        var color=CardColor(Lookup(set.items[0]));
+        Art(stage,EZSprites.SoftGlow,Color.Lerp(Panel,color,.6f),0,0,1740,1200);
+        Text(stage,"COLLECTION COMPLETE",33,IceBlue,0,352,920,57);
+        Text(stage,set.name.ToUpperInvariant(),64,Gold,0,272,1120,95);
+        for(int i=0;i<set.items.Length;i++)
+        {
+            var item=Lookup(set.items[i]);
+            var card=Art(stage,EZSprites.Rounded,Panel,(i-(set.items.Length-1)*.5f)*259,-11,240,383);
+            if(UsesModel(item)) MerchantModel(card.transform,item,173);
+            else Emblem(Box(card.transform,"EZ Insignia",0,23,198,210),item);
+            Text(card.transform,item.Label,24,Snow,0,-139,225,50);
+            if(GalleryMotion) card.StartCoroutine(Rise(card.rectTransform,i));
+        }
+        Cue(modal,"Flourish",.71f);
+        modal.StartCoroutine(Scatter(stage,Gold,693,43));
+        ButtonAt(stage,"DONE",0,-319,334,73,true,()=>Clear(modal.rectTransform));
+        static IEnumerator Rise(RectTransform card,int index)
+        {
+            var point=card.anchoredPosition;
+            for(float t=-.08f*index;t<1;t+=Time.unscaledDeltaTime*2)
+            {
+                float q=1-Mathf.Pow(1-Mathf.Max(0,t),3);
+                card.anchoredPosition=Vector2.Lerp(Vector2.down*188,point,q);
+                card.localScale=Vector3.one*(q+.11f*Mathf.Sin(Mathf.PI*q));
+                yield return null;
+            }
+            card.localScale=Vector3.one;
+            card.anchoredPosition=point;
+        }
+    }
+
+    void History()
+    {
+        if(!overlay) return;
+        var all=(user.recent??Array.Empty<string>()).Select(Lookup).Where(x=>x!=null && Have(x)).Distinct().ToArray();
+        bool fallback=all.Length==0;
+        if(fallback) all=user.owned.Select(Lookup).Where(x=>x!=null && Have(x)).Concat(Originals.Where(OwnsOriginal)).Distinct().Take(18).ToArray();
+        var modal=Curtain(safe,"EZ History");
+        var root=Box(modal.transform,"EZ Locker archive",0,0,1480,820);
+        var owner=AscentClient.Uid;
+        Text(root,fallback?"OWNED COSMETICS":"RECENT UNLOCKS",44,Snow,-340,358,755,64,TMPro.TextAlignmentOptions.Left);
+        ButtonAt(root,"BACK",618,355,185,57,false,()=>Clear(modal.rectTransform));
+        Text(root,"Tap an item to replay its entrance",24,IceBlue,202,357,602,48);
+        for(int i=0;i<all.Length;i++)
+        {
+            var item=all[i];
+            var card=Art(root,EZSprites.Rounded,Color.Lerp(Panel,CardColor(item),.27f),((i%6)-2.5f)*237,200-(i/6)*219,222,203);
+            if(UsesModel(item)) card.StartCoroutine(ArchivePortrait(card,item));
+            else Emblem(Box(card.transform,"EZ Item",0,21,138,132),item);
+            Text(card.transform,item.Label,21,Snow,0,-74,206,40);
+            Action(card,()=>{
+                if(!modal || owner!=AscentClient.Uid || !Have(item)) return;
+                ShowPrizes(safe,Curtain(safe,"EZ Replay",220),new[]{item},0,0,true,null);
+            });
+        }
+    }
+
+    static IEnumerator ArchivePortrait(Image card,Item item)
+    {
+        // The history grid can contain 18 entries. Cache one camera render per card.
+        var model=Model(card.transform,item,0,21,106,141,true);
+        yield return null;
+        if(model && model.isActiveAndEnabled) model.FreezePortrait();
+    }
+
+    static void Atmosphere(Transform card,Item item,float width,float size)
+    {
+        var tone=CardColor(item);
+        bool star=item.id=="sun_ducker" || item.id=="solmolt";
+        if(star)
+        {
+            Art(card,EZSprites.Disc,item.id=="solmolt"?Ink:Gold,0,14,105*size,105*size);
+            Art(card,EZSprites.RingThin,Snow,0,14,117*size,117*size);
+        }
+        for(int i=0;i<6;i++)
+        {
+            var sprite=item.id=="turtle"?EZSprites.RingThin:
+                item.id=="stripes" || item.id=="flipshred"?EZSprites.Slash:star?EZSprites.Flare:EZSprites.Dot;
+            var dim=(i%3*5+7)*size;
+            var fleck=Art(card,sprite,Color.Lerp(tone,Snow,.6f),width*(.24f+i%3*.07f)*(i%2==0?1:-1),(i*22-49)*size,
+                dim,item.id=="stripes"?dim*2.2f:dim);
+            if(GalleryMotion) fleck.StartCoroutine(Bob(fleck.rectTransform,i*1.7f,9*size));
+        }
+    }
+
+    static void DrawPack(RectTransform shop,int tier,int y)
+    {
+        var root=Box(shop,"EZ Pack "+tier,-278,y,100,101);
+        Art(root,EZSprites.SoftGlow,Blue,0,1,117,113);
+        if(tier>0)
+        {
+            Art(root,EZSprites.Rounded,tier==2?Gold:IceBlue,0,-8,93,70);
+            Art(root,EZSprites.Rounded,NightBlue,0,-8,85,61);
+        }
+        int count=3+2*tier;
+        for(int i=0;i<count;i++)
+        {
+            float p=i-(count-1)*.5f;
+            var chip=AscentShopArt.Draw(root,Design.Shard,i%2==0?IceBlue:Blue,p*65/count,16-Mathf.Abs(p)*5,30,40);
+            chip.localRotation=Quaternion.Euler(0,0,-p*13);
+            if(GalleryMotion) root.GetComponentInParent<Image>().StartCoroutine(Bob(chip,i*.85f,4));
+        }
+        if(tier==0) return;
+        Art(root,EZSprites.Rounded,Selected,0,-24,84,30);
+        AscentShopArt.Draw(root,Design.Spark,Gold,0,-25,21,21);
+        if(tier!=2) return;
+        var beam=Art(root,EZSprites.Flare,Snow,0,10,79,84);
+        var left=Art(root,EZSprites.Rounded,Blue,-37,0,17,74);
+        var right=Art(root,EZSprites.Rounded,Blue,37,0,17,74);
+        if(GalleryMotion) beam.StartCoroutine(Doors());
+        IEnumerator Doors()
+        {
+            while(beam && GalleryMotion)
+            {
+                var t=Mathf.Repeat(Time.unscaledTime,3.65f);
+                var q=Mathf.SmoothStep(0,1,Mathf.Min(t,3.65f-t)*2);
+                left.rectTransform.anchoredPosition=Vector2.left*(12+25*q);
+                right.rectTransform.anchoredPosition=Vector2.right*(12+25*q);
+                beam.rectTransform.localScale=Vector3.one*(q*(.84f+.13f*Mathf.Sin(t*7)));
+                yield return null;
+            }
+        }
+    }
+}

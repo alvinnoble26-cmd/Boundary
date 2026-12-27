@@ -34,11 +34,11 @@ public sealed partial class AscentPanel
         return index>=0 ? OriginalColors[index] : AscentStyle.Tint(item.id);
     }
 
-    static bool GalleryMotion => EZTheme.MotionEnabled && PlayerPrefs.GetInt("ascent.motion",1)!=0;
+    internal static bool GalleryMotion => EZTheme.MotionEnabled && SettingsMenu.ScreenShakeEnabled && PlayerPrefs.GetInt("ascent.motion",1)!=0;
 
     static string CategoryLabel(Item item) => Shelf(item) switch {
         1 => item.id.StartsWith("epic-",StringComparison.Ordinal) ? "EPIC     /     DRAG TO ROTATE" : "RARE     /     DRAG TO ROTATE",
-        2 => "COLOR TINT     /     DRAG TO ROTATE",
+        2 => "BEARD TINT     /     DRAG TO ROTATE",
         0 => "SKIN     /     DRAG TO ROTATE",
         3 => GalleryMotion ? "AUTO EMOTE    /    TAP FACE TO TRY" : "AUTOMATIC ARENA EMOTE",
         4 => AscentStyle.Pose(item.id) switch {
@@ -61,22 +61,14 @@ public sealed partial class AscentPanel
     void Gallery()
     {
         Clear(shelf);
-        shelf=Box(page,"EZ Gallery",-308,-15,910,660);
+        shelf=Box(page,"EZ Gallery",0,0,1540,850);
         shelfIndex=Shelf(list[selected]);
-        float left=-452;
-        for(int i=0;i<Shelves.Length;i++)
-        {
-            int group=i;
-            float width=i==4 ? 172 : 116;
-            var button=ButtonAt(shelf,Shelves[i],left+width*.5f,300,width,54,i==shelfIndex,()=>{
-                int n=Array.FindIndex(list,x=>Shelf(x)==group);
-                if(n>=0) Select(n);
-            });
-            button.fontSizeMax=20;
-            button.fontSizeMin=14;
-            left+=width+6;
-        }
-        content=Box(shelf,"EZ Cards",0,-35,910,585);
+        MarketRail(shelf,shelfIndex+Departments,Navigate);
+        var grid=Box(shelf,"EZ Rack",-212,-14,910,660);
+        grid.localScale=Vector3.one*.8f;
+        Text(grid,Shelves[shelfIndex]+"    /    "+Array.FindAll(list,x=>Shelf(x)==shelfIndex).Length,34,Snow,-196,326,500,50,TextAlignmentOptions.Left);
+        Text(grid,"SWIPE TO BROWSE",23,IceBlue,260,326,370,47,TextAlignmentOptions.Right);
+        content=Box(grid,"EZ Cards",0,-20,910,585);
         var swipe=content.gameObject.AddComponent<SkinCarouselSwipe>();
         swipe.Initialize(()=>ShiftShelf(-1),()=>ShiftShelf(1));
         var indices=Array.FindAll(list,x=>Shelf(x)==shelfIndex);
@@ -103,7 +95,9 @@ public sealed partial class AscentPanel
 
     void ShiftShelf(int step)
     {
-        int group=(shelfIndex+step+Shelves.Length)%Shelves.Length;
+        if(shelfIndex==0 && step<0) { Market(Departments-1); return; }
+        if(shelfIndex==Shelves.Length-1 && step>0) { OpenWallet(); return; }
+        int group=shelfIndex+step;
         int n=Array.FindIndex(list,x=>Shelf(x)==group);
         if(n<0) return;
         SfxManager.PlayAscentBrowse();
@@ -140,6 +134,7 @@ public sealed partial class AscentPanel
         Art(card,EZSprites.SoftGlow,Color.Lerp(tone,Color.white,.26f),0,7,width-12,202);
         AscentShopArt.Draw(card,Design.Spark,Snow,-width*.33f,38,23,23);
         AscentShopArt.Draw(card,Design.Spark,Color.Lerp(tone,Snow,.72f),width*.34f,-26,16,16);
+        if(index>=0) Atmosphere(card,item,width,1);
         int pose=AscentStyle.Pose(item.id);
         if(pose>0)
         {
@@ -193,7 +188,11 @@ public sealed partial class AscentPanel
             var view=image.gameObject.AddComponent<SkinPreview3D>();
             view.Initialize(item.id,true,true);
             yield return null;
-            if(view) view.FreezePortrait();
+            if(view && view.isActiveAndEnabled && grid && grid==content)
+            {
+                view.FreezePortrait();
+                if(GalleryMotion) row.face.StartCoroutine(Bob(image,row.data*1.6f,4));
+            }
         }
     }
 
@@ -203,6 +202,8 @@ public sealed partial class AscentPanel
         // A prior Apple owner can jump straight to the next unowned character milestone.
         var target=Array.Find(Originals,x=>x.at>user.trophies && !OwnsOriginal(x));
         int node=target==null ? -1 : Array.FindIndex(catalog.road,x=>x.at==target.at);
+        int ready=Array.FindIndex(catalog.road,x=>user.Ready(x) || user.RoadDrop(x.id)!=null);
+        if(ready>=0) node=ready;
         var edge=Art(card,EZSprites.Rounded,Gold,0,0,213,280);
         Action(edge,()=>Show(0,node));
         Art(edge.transform,EZSprites.Rounded,NightBlue,0,0,203,270);
@@ -212,14 +213,14 @@ public sealed partial class AscentPanel
         AscentShopArt.Draw(edge.transform,Design.Cup,Gold,0,29,105,105);
         AscentShopArt.Draw(edge.transform,Design.Spark,Snow,46,65,20,20);
         AscentShopArt.Draw(edge.transform,Design.Spark,Gold,-58,19,17,17);
-        string goal=target==null ? $"{user.trophies:N0} TROPHIES" :
+        string goal=ready>=0?"REWARD READY":target==null ? $"{user.trophies:N0} TROPHIES" :
             $"{SkinAssetCatalog.Skins[OriginalIndex(target)].name.ToUpperInvariant()} IN {target.at-user.trophies:N0}";
         Text(edge.transform,goal,18,Snow,0,-39,187,30);
         float progress=Mathf.Clamp01((float)user.trophies/(target?.at ?? catalog.road[^1].at));
         Art(edge.transform,EZSprites.Rounded,Ink,0,-63,173,10);
         if(progress>0) Art(edge.transform,EZSprites.Rounded,Gold,86.5f*(progress-1),-63,173*progress,10);
         Art(edge.transform,EZSprites.Rounded,Gold,0,-103,191,48);
-        Text(edge.transform,"VIEW ROAD",21,Ink,0,-103,180,40);
+        Text(edge.transform,ready>=0?"FREE   /   ROAD":"VIEW ROAD",21,Ink,0,-103,180,40);
     }
 
     void Spotlight(RectTransform hero,Color accent)
@@ -300,6 +301,17 @@ public sealed partial class AscentPanel
             }
             Clear(root);
         }
+    }
+
+    static IEnumerator FocusPreview(RectTransform frame)
+    {
+        for(float t=0;t<1;t+=Time.unscaledDeltaTime*3.4f)
+        {
+            float size=.87f+.13f*Mathf.SmoothStep(0,1,t)+.11f*Mathf.Sin(t*Mathf.PI);
+            frame.localScale=Vector3.one*size;
+            yield return null;
+        }
+        frame.localScale=Vector3.one;
     }
 
     static IEnumerator Spin(RectTransform rays,RectTransform glint)
