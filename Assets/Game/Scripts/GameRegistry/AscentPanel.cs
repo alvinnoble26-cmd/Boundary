@@ -30,7 +30,8 @@ public sealed partial class AscentPanel : MonoBehaviour
     class Row
     {
         public RectTransform root;
-        public Image face, jewel, track, capsule;
+        public Image face, jewel, track;
+        public AscentShopArt capsule;
         public Image[] dots;
         public TMP_Text index, title, status;
         public int data = -1;
@@ -470,9 +471,9 @@ public sealed partial class AscentPanel : MonoBehaviour
             r.index=Text(r.root,"",25,Gold,-176,0,128,52);
             if(tab==0)
             {
-                r.capsule=Art(r.root,EZSprites.Disc,Blue,267,0,76,76);
-                Art(r.capsule.transform,EZSprites.Disc,Ink,0,0,64,64);
-                r.dots=CapsuleDots(r.capsule.transform,12);
+                r.capsule=AscentShopArt.Draw(r.root,AscentShopArt.Design.Capsule,Blue,267,8,78,78)
+                    .GetComponent<AscentShopArt>();
+                r.dots=CapsuleDots(r.capsule.transform,9);
             }
             r.title=Text(r.root,"",29,Snow,79,14,369,47,TextAlignmentOptions.Left);
             r.status=Text(r.root,"",18,Mist,tab==0?55:79,-21,tab==0?326:374,31,TextAlignmentOptions.Left);
@@ -482,6 +483,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         Center();
     }
 
+    const string RoadHint="More dots guarantee more Shards. Capsules can upgrade as you open them.";
     void Footer(int next)
     {
         ButtonAt(page,tab==0?"NEXT REWARD":"REFRESH",-620,-390,273,56,false,()=>{
@@ -489,7 +491,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             else _=Refresh(tab==1 || tab==3);
         });
         message=Text(page,!WalletReady ? WalletStatus :
-            tab==0 ? "More dots guarantee more Shards. Capsules can upgrade as you open them." :
+            tab==0 ? RoadHint :
             "9 Shards for a win, 5 for a loss    /    20 games daily, 10 games per human opponent",20,Mist,34,-391,986,53);
         if(tab==3) message.rectTransform.sizeDelta=new Vector2(916,53);
         if(tab==1)
@@ -566,8 +568,8 @@ public sealed partial class AscentPanel : MonoBehaviour
                     int dots=RoadDots(item);
                     var level=catalog.capsuleLevels[dots-1];
                     var color=TierColors[dots-1];
-                    r.capsule.color=color;
-                    SetDots(r.dots,dots,13);
+                    r.capsule.SetCapsule(dots,color);
+                    SetDots(r.dots,dots,13,-44);
                     string minimum=level.shards+(dots==TierColors.Length?"":"+")+" SHARDS";
                     bool standalone=item.name=="Capsule";
                     if(standalone) r.title.text=level.name+" capsule";
@@ -593,9 +595,23 @@ public sealed partial class AscentPanel : MonoBehaviour
         return saved==null ? item.dots : Mathf.Clamp(saved.tier+1,1,item.dots);
     }
 
+    string CapsuleBonuses()
+    {
+        bool crest=catalog.mastery.Any(x=>!user.Owns(x.id));
+        var skin=catalog.Character("sun_ducker");
+        bool duck=skin!=null && !OwnsOriginal(skin);
+        if(!crest && !duck) return "All bonus cosmetics unlocked";
+        return "Bonus chance"+(crest?"    /    10% crest":"")+(duck?"    /    1% Sun Ducker":"");
+    }
+
     void Select(int n)
     {
         if(n<0 || n>=list.Length) return;
+        if(tab==0 && n!=selected && message && WalletReady)
+        {
+            message.text=RoadHint;
+            message.color=Mist;
+        }
         selected=n;
         confirming=false;
         if(tab==1) SelectCard();
@@ -691,10 +707,10 @@ public sealed partial class AscentPanel : MonoBehaviour
             preview.Initialize(character?.id ?? item.id,true);
             if(tab==1 && GalleryMotion && Application.isPlaying) preview.StartCoroutine(FocusPreview(model));
         }
-        else if(tab==2 || item.name=="Capsule") CapsuleArt(hero,accent,tab==2?0:dots-1,0,27,.86f,dots>0);
+        else if(tab==2 || item.name=="Capsule") CapsuleArt(hero,tab==2?TierColors[0]:accent,tab==2?0:dots-1,0,30,.83f,dots>0);
         else Emblem(Box(hero,"EZ Emblem",0,34,240,210),item);
         if(dots>0 && item.name!="Capsule")
-            CapsuleArt(hero,accent,dots-1,222,35,.56f,true);
+            CapsuleArt(hero,accent,dots-1,222,35,.65f,true);
         string title=tab==2 ? "MYSTERY CAPSULE" : item.name=="Capsule" ? level.name+" capsule" : character?.Label ?? item.Label;
         Text(detail,title.ToUpperInvariant(),40,Snow,0,tab==1 ? -99 : -109,tab==1?565:790,67);
         if(original>=0)
@@ -725,7 +741,7 @@ public sealed partial class AscentPanel : MonoBehaviour
                 if(dots>0 && item.name!="Capsule") collectHint+="   +   "+level.name+" capsule";
                 Text(detail,collectHint,21,Gold,0,-206,770,33);
                 if(item.capsule)
-                    Text(detail,"Bonus when unowned    /    10% crest    /    1% Sun Ducker",17,Mist,0,-311,770,28);
+                    Text(detail,pending==null?CapsuleBonuses():"Your reward is saved. Resume the opening.",18,Mist,0,-311,770,28);
                 return;
             }
             string status=reached ? "COLLECTED" : $"{item.at-user.trophies:N0} trophies to go";
@@ -734,10 +750,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             if(item.name=="Capsule")
             {
                 Text(detail,$"{AscentCatalog.Chapters[zone].ToUpperInvariant()}    /    {item.at:N0} TROPHIES",20,Snow,0,-254,783,41);
-                var sunDucker=catalog.Character("sun_ducker");
-                Text(detail,sunDucker!=null && OwnsOriginal(sunDucker) ?
-                    "10% chance of a bonus crest until you own all three." :
-                    "Bonus when unowned    /    10% crest    /    1% Sun Ducker",19,Mist,0,-300,789,36);
+                if(!reached) Text(detail,CapsuleBonuses(),19,Mist,0,-300,789,36);
             }
             else if(character!=null)
             {
@@ -1111,7 +1124,7 @@ public sealed partial class AscentPanel : MonoBehaviour
     async void CollectRoad(Item item)
     {
         bool capsule=item.capsule || !string.IsNullOrEmpty(item.goal);
-        if(!CurrentWallet || !user.Ready(item) || !safe || safe.Find(SealName)) return;
+        if(!CurrentWallet || !user.Ready(item) || !safe || safe.Find(SealName) || safe.Find(RevealName)) return;
         bool syncing=refreshing is { IsCompleted:false };
         if((!capsule && !WalletReady) || (busy && !(capsule && syncing))) return;
         string account=AscentClient.Uid;
@@ -1135,7 +1148,10 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(!same && !capsule) return;
         if(!ok || !user.Claimed(item))
         {
-            message.text=AscentClient.ReadError ?? "This reward isn’t available from the wallet yet. Try again later.";
+            message.text=AscentClient.ReadError ?? (capsule
+                ? "Couldn’t confirm this opening. Tap OPEN to retry the same capsule."
+                : "Couldn’t confirm this reward. Tap COLLECT to retry.");
+            message.color=Gold;
             return;
         }
         var drop=user.RoadDrop(item.id);

@@ -83,10 +83,10 @@ public sealed class CharacterSkinTests
         Object.DestroyImmediate(root);
     }
 
-    [TestCase("Burponaut", "$10.00", 4)]
-    [TestCase("Flipshred", "$15.00", 5)]
-    [TestCase("Solmolt", "50,000 TROPHIES", 6)]
-    public void LocalizedShopMapsProductAndRendersPreview(string name, string price, int index)
+    [TestCase("Burponaut", 4)]
+    [TestCase("Flipshred", 5)]
+    [TestCase("Solmolt", 6)]
+    public void LocalizedShopMapsProductAndRendersPreview(string name, int index)
     {
         string id = name.ToLowerInvariant();
         string product = "com.alvin.entropy.skin." + id;
@@ -120,8 +120,11 @@ public sealed class CharacterSkinTests
             Assert.IsFalse(card.Find("EZ Catcher").GetComponent<Image>().raycastTarget);
             var button = card.Find("StateButton").GetComponent<Button>();
             var status = button.GetComponentInChildren<TMP_Text>(true);
-            Assert.AreEqual(price, status.text);
-            Assert.AreEqual(id != "solmolt", button.IsInteractable());
+            var offer = AscentCatalog.Load().Character(id);
+            Assert.Greater(offer.amount, 0);
+            Assert.AreEqual($"{offer.amount:N0} SHARDS" +
+                (id == "solmolt" ? $"\nFREE AT {50000:N0} T" : ""), status.text);
+            Assert.IsTrue(button.IsInteractable());
             var view = card.GetComponentInChildren<SkinPreview3D>(true);
             // EditMode does not run the MonoBehaviour activation callbacks.
             typeof(SkinPreview3D).GetMethod("OnEnable", Instance).Invoke(view, null);
@@ -148,22 +151,19 @@ public sealed class CharacterSkinTests
             }
             Assert.Greater(visible, texture.width * texture.height / 25);
             Assert.Less(magenta, 50);
+            // An unowned card can show a checkout, but cannot grant the skin.
             button.onClick.Invoke();
-            if (id == "solmolt")
-            {
-                Assert.AreNotEqual(id, firebase.SelectedSkin, "Road skin bypassed entitlement");
-                // Restored purchases and earned entitlements use the same inventory.
-                var inventory=(System.Collections.Generic.HashSet<string>)typeof(FirebaseManager)
-                    .GetField("ownedSkins",Instance).GetValue(firebase);
-                inventory.Add(id);
-                typeof(SkinShopUI).GetMethod("Refresh",Instance).Invoke(shop,null);
-                Assert.IsTrue(button.IsInteractable());
-                Assert.AreEqual("OWNED",status.text);
-                // Use the existing local preview fixture so this edit test makes no network call.
-                typeof(FirebaseManager).GetMethod("PreviewSkinInEditor",Instance | BindingFlags.Public)
-                    .Invoke(firebase,new object[]{id});
-                typeof(SkinShopUI).GetMethod("Refresh",Instance).Invoke(shop,null);
-            }
+            Assert.AreNotEqual(id, firebase.SelectedSkin);
+            Assert.IsFalse(firebase.EquipSkinAsync(id).GetAwaiter().GetResult());
+            var inventory = (System.Collections.Generic.HashSet<string>)typeof(FirebaseManager)
+                .GetField("ownedSkins", Instance).GetValue(firebase);
+            inventory.Add(id);
+            typeof(SkinShopUI).GetMethod("Refresh", Instance).Invoke(shop, null);
+            Assert.AreEqual("OWNED", status.text);
+            // Simulate a local entitlement without contacting a production account.
+            typeof(FirebaseManager).GetMethod("PreviewSkinInEditor", Instance | BindingFlags.Public)
+                .Invoke(firebase, new object[]{id});
+            typeof(SkinShopUI).GetMethod("Refresh", Instance).Invoke(shop, null);
             Assert.AreEqual(id, firebase.SelectedSkin);
             Assert.AreEqual("EQUIPPED", status.text);
             Assert.IsTrue(firebase.EquipSkinAsync(id).GetAwaiter().GetResult());

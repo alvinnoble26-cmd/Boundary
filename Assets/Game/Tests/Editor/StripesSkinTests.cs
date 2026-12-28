@@ -76,7 +76,7 @@ public sealed class StripesSkinTests
             typeof(SkinShopUI).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(shop, null);
             TMPro.TMP_Text state = card.Find("StateButton").GetComponentInChildren<TMPro.TMP_Text>(true);
-            Assert.That(state.text, Is.EqualTo("$5.00"));
+            Assert.That(state.text, Is.EqualTo($"{AscentCatalog.Load().Character("stripes").amount:N0} SHARDS"));
             Assert.That(card.Find("Preview/Live3DPreview").GetComponent<SkinPreview3D>(), Is.Not.Null);
             foreach (Camera camera in Resources.FindObjectsOfTypeAll<Camera>())
             {
@@ -145,6 +145,11 @@ public sealed class StripesSkinTests
             UnityEngine.UI.Button button = stripes.Find("StateButton").GetComponent<UnityEngine.UI.Button>();
             Assert.That(button.IsInteractable(), Is.True);
             button.onClick.Invoke();
+            Assert.That(firebase.OwnsStripes, Is.False, "Opening checkout must not grant the skin.");
+            Assert.That(firebase.SelectedSkin, Is.Not.EqualTo("stripes"));
+            firebase.PreviewStripesInEditor();
+            typeof(SkinShopUI).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(shop, null);
             Assert.That(firebase.SelectedSkin, Is.EqualTo("stripes"));
             Assert.That(button.GetComponentInChildren<TMPro.TMP_Text>(true).text, Is.EqualTo("EQUIPPED"));
             panel.Find("SkinPrev").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();

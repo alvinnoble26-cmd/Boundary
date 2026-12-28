@@ -7,7 +7,7 @@ using UnityEngine;
 public static class IosBuildPostprocessor
 {
     private const string MarketingVersion = "1.17";
-    private const string BuildNumber = "37";
+    private const string BuildNumber = "38";
 
     [PostProcessBuild(999)]
     private static void ConfigureIosVersion(BuildTarget target, string buildPath)
@@ -68,6 +68,22 @@ public static class IosBuildPostprocessor
         entitlements.root.SetBoolean("com.apple.developer.declared-age-range", true);
         entitlements.WriteToFile(entitlementPath);
         project.SetBuildProperty(mainTargetGuid, "CODE_SIGN_ENTITLEMENTS", entitlementFile);
+        // UnityFramework links the Swift packages, but the app target ships their resource bundles.
+        project.AddShellScriptBuildPhase(mainTargetGuid, "Include SDK privacy bundles", "/bin/bash",
+            @"set -eu
+resources=""$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH""
+for bundle in ""$BUILT_PRODUCTS_DIR""/{AppAuth,Firebase,GTMAppAuth,GTMSessionFetcher,GoogleSignIn,GoogleUtilities,Promises,abseil,gRPC,leveldb,nanopb}_*.bundle; do
+    [ -d ""$bundle"" ] || continue
+    /usr/bin/plutil -lint ""$bundle/PrivacyInfo.xcprivacy""
+    /usr/bin/ditto ""$bundle"" ""$resources/$(basename ""$bundle"")""
+done
+for required in Firebase_FirebaseAuth Firebase_FirebaseCore Firebase_FirebaseFirestore GoogleSignIn_GoogleSignIn; do
+    if [ ! -f ""$resources/$required.bundle/PrivacyInfo.xcprivacy"" ]; then
+        echo ""error: Missing $required privacy manifest""
+        exit 1
+    fi
+done
+");
         project.WriteToFile(projectPath);
 
         Debug.Log($"iOS version enforced: {MarketingVersion} ({BuildNumber}) in {buildPath}");

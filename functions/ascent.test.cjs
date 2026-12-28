@@ -791,6 +791,30 @@ integration("legacy migration cannot re-claim credited nodes and sandbox offers 
   assert.equal((await a.account(db,uid,{...request,action:"collect",id:"road-5"})).earned,150);
 });
 
+integration("the phone Road grants every inserted capsule and keeps Sector 5 and 6 above their listed floors",async()=>{
+  const uid=id(), ref=wallet(uid);
+  await ref.create({...a.fresh(),trophies:6000,roadClaims:[]});
+  const request=(action,id)=>a.account(db,uid,{manualRoad:true,version:1,action,id});
+  let balance=0;
+  for(const [at,dots] of [[175,1],[350,1],[900,2],[2500,2],[3500,2],[5000,4],[6000,3]]) {
+    const key="road-"+at;
+    const node=catalog.road.find(x=>x.id===key);
+    assert.equal(node.dots,dots);
+    const claim=await request("collect",key);
+    assert.equal(claim.roadReveals.length,1);
+    const [drop]=claim.roadReveals;
+    assert.equal(drop.id,key);
+    assert.ok(drop.tier>=dots-1);
+    assert.equal(drop.shards,catalog.capsuleLevels[drop.tier].shards);
+    if(at===5000 || at===6000) assert.ok(claim.owned.includes(key));
+    balance+=drop.shards;
+    const repeated=await request("collect",key);
+    assert.equal(repeated.earned,balance);
+    assert.deepEqual(repeated.roadReveals,[drop]);
+    assert.deepEqual((await request("opened",key)).roadReveals,[]);
+  }
+});
+
 integration("old paid nodes and pending low rolls remain settled while inserted nodes unlock",async()=>{
   const uid=id(), ref=wallet(uid), audit=require("./ascent-audit.cjs");
   const roll={id:"road-1000",tier:0,shards:10,skin:""};

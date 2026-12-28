@@ -354,7 +354,10 @@ public class AscentPlayTests
             Assert.AreEqual(4,writes);
             CollectionAssert.DoesNotContain(Labels(view),"SWIPE RIGHT");
             CollectionAssert.Contains(Labels(view),"OPEN");
+            Assert.IsTrue(Labels(view).Any(x=>x.Contains("retry the same capsule")));
             Assert.IsFalse(view.GetComponentsInChildren<Transform>().Any(t=>t.name=="EZ Opening seal"));
+            type.GetMethod("Select",Instance).Invoke(view,new object[]{1});
+            Assert.IsFalse(Labels(view).Any(x=>x.Contains("retry the same capsule")));
         }
         finally
         {
@@ -623,16 +626,44 @@ public class AscentPlayTests
             type.GetMethod("Open").Invoke(view,null);
             var road=((Array)type.GetField("list",Instance).GetValue(view)).Cast<object>().ToArray();
             var id=road[0].GetType().GetField("id");
+            var dots=road[0].GetType().GetField("dots");
+            var reactor=Game("SkinPreview3D");
+            var rank=reactor.GetField("reactorTier",Instance);
+            var names=new[]{"ION","PRISM","NOVA","ECLIPSE","SUPERNOVA"};
+            var shots=Environment.GetEnvironmentVariable("ASCENT_SHOTS");
             for(int i=1;i<steps.Length;i++)
             {
                 int index=Array.FindIndex(road,x=>(string)id.GetValue(x)==steps[i].id);
                 type.GetMethod("Select",Instance).Invoke(view,new object[]{index});
+                int level=(int)dots.GetValue(road[index])-1;
+                var eye=view.GetComponentsInChildren(reactor).Single(m=>m.name=="EZ Capsule eye");
+                Assert.AreEqual(level,rank.GetValue(eye),steps[i].id);
+                bool capture=!string.IsNullOrEmpty(shots) &&
+                    new[]{"road-175","road-900","road-5000","road-6000","road-50000"}.Contains(steps[i].id);
+                if(capture)
+                {
+                    type.GetMethod("Center",Instance).Invoke(view,null);
+                    yield return new WaitForSecondsRealtime(.22f);
+                    ScreenCapture.CaptureScreenshot(Path.Combine(shots,steps[i].id+".png"));
+                    yield return null;
+                }
                 CollectionAssert.DoesNotContain(Labels(view),"COLLECT + OPEN");
                 Tap(view,"OPEN");
                 Assert.AreEqual(i,committed,steps[i].id);
                 Assert.AreEqual(i+1,attempts,steps[i].id);
                 Assert.AreEqual(1,Labels(view).Count(x=>x=="SWIPE RIGHT"),steps[i].id);
+                var stage=view.GetComponentsInChildren<Transform>().Single(t=>t.name=="EZ Capsule stage");
+                CollectionAssert.Contains(Labels(stage),names[level]+" CAPSULE",steps[i].id);
+                var core=stage.GetComponentInChildren(reactor);
+                Assert.AreEqual(level,rank.GetValue(core),steps[i].id);
+                if(capture)
+                {
+                    yield return new WaitForSecondsRealtime(.24f);
+                    ScreenCapture.CaptureScreenshot(Path.Combine(shots,steps[i].id+"-open.png"));
+                    yield return null;
+                }
                 Swipe(view,Vector2.right*160);
+                Assert.GreaterOrEqual((int)rank.GetValue(core),level);
                 CollectionAssert.Contains(Labels(view),"SWIPE UP",steps[i].id);
                 var parent=type.GetField("safe",Instance).GetValue(view);
                 type.GetMethod("CloseReveal",Static).Invoke(null,new[]{parent});

@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 /// <summary>Local soundtrack that persists across scenes.</summary>
 public sealed class EntropyMusic : MonoBehaviour
@@ -44,7 +45,29 @@ public sealed class EntropyMusic : MonoBehaviour
         source.clip = Resources.Load<AudioClip>("Entropy Cinematic Intro");
         source.ignoreListenerPause = true;
         source.loop = true;
-        if (source.clip != null) source.Play();
+        SceneManager.activeSceneChanged += OnSceneChanged;
+        OnSceneChanged(default, SceneManager.GetActiveScene());
+    }
+
+    private void OnSceneChanged(Scene previous, Scene next)
+    {
+        if (next.name == "Game")
+            source.Stop();
+        else if (source.clip && !source.isPlaying)
+            source.Play();
+    }
+
+    internal static AudioSource PlayDuelCue(GameObject preview, bool rift)
+    {
+        if (!active) return null;
+        var cue = preview.AddComponent<AudioSource>();
+        cue.playOnAwake = false;
+        cue.ignoreListenerPause = true;
+        cue.spatialBlend = 0f;
+        cue.volume = active.musicLevel;
+        cue.clip = Resources.Load<AudioClip>(rift ? "Boundary/RiftRingsDuel" : "Boundary/DysonDuel");
+        if (cue.clip) cue.Play();
+        return cue;
     }
 
     private void Update()
@@ -57,6 +80,7 @@ public sealed class EntropyMusic : MonoBehaviour
 
     private void OnDestroy()
     {
+        SceneManager.activeSceneChanged -= OnSceneChanged;
         if (active == this) active = null;
     }
 }

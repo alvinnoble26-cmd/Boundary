@@ -43,20 +43,47 @@ public sealed partial class BoundaryHUD
         return mark;
     }
 
-    internal static bool ShowDuelOpening(float start)
+    internal static bool ShowDuelOpening(float start, bool teams)
     {
         var hud = activeInstance;
         if (!hud || !hud.isActiveAndEnabled || !hud.safeAreaRoot) return false;
         if (hud.duelShown) return true;
         var me = BoundaryPlayerState.LocalHuman(hud.gameObject.scene);
-        if (!me || !me.isSpawned || !BoundaryPlayerState.TryGetOpponent(me, out var rival) || !rival.isSpawned)
-            return false;
+        if (!me || !me.isSpawned) return false;
+
+        BoundaryPlayerState[] roster;
+        if (teams)
+        {
+            // Replicated seat signs identify teams, independent of spawn order or distance.
+            if (me.Seat == 0) return false;
+            BoundaryPlayerState cyan = null, orange = null, cyanPartner = null, orangePartner = null;
+            var fighters = BoundaryPlayerState.Fighters;
+            for (int i = 0; i < fighters.Count; i++)
+            {
+                var fighter = fighters[i];
+                if (!fighter || !fighter.isSpawned || fighter.gameObject.scene != hud.gameObject.scene) continue;
+                switch (fighter.Seat)
+                {
+                    case 1: cyan = fighter; break;
+                    case -1: orange = fighter; break;
+                    case 2: cyanPartner = fighter; break;
+                    case -2: orangePartner = fighter; break;
+                }
+            }
+            if (!cyan || !orange || !cyanPartner || !orangePartner) return false;
+            roster = new[] { cyan, orange, cyanPartner, orangePartner };
+        }
+        else
+        {
+            if (!BoundaryPlayerState.TryGetOpponent(me, out var rival) || !rival.isSpawned) return false;
+            roster = me.Seat < 0 ? new[] { rival, me } : new[] { me, rival };
+        }
         hud.duelShown = true;
-        hud.StartCoroutine(hud.PlayDuel(start, me, rival));
+        hud.StartCoroutine(hud.PlayDuel(start, roster));
         return true;
     }
 
-    private IEnumerator PlayDuel(float start, BoundaryPlayerState me, BoundaryPlayerState rival)
+    private IEnumerator PlayDuel(float start, BoundaryPlayerState[] roster)
     {
         var root = CreateRect(transform, "Orbital duel");
         Stretch(root);
@@ -68,9 +95,14 @@ public sealed partial class BoundaryHUD
         SetRect(arena, Vector2.one * .5f, Vector2.zero, new Vector2(1600,900));
         var bounds = ((RectTransform)safeAreaRoot).rect.size;
         arena.localScale = Vector3.one * Mathf.Min(bounds.x / 1600f, bounds.y / 900f);
-        bool orange = me.Seat < 0;
-        var left = new DuelSide(arena, orange ? rival : me, -1, Ice);
-        var right = new DuelSide(arena, orange ? me : rival, 1, Ember);
+        var cards = new DuelSide[roster.Length];
+        for (int i = 0; i < roster.Length; i++)
+        {
+            bool cyan = i % 2 == 0;
+            float offset = roster.Length == 2 ? 396f : i < 2 ? 266f : 620f;
+            cards[i] = new DuelSide(arena, roster[i], cyan ? -1 : 1, cyan ? Ice : Ember,
+                offset, roster.Length == 2 ? 1f : .51f);
+        }
         var vs = CreateText(arena,"VS",108,TextAnchor.MiddleCenter,Color.white);
         vs.fontStyle = FontStyle.BoldAndItalic;
         SetRect(vs.rectTransform,Vector2.one*.5f,Vector2.zero,new Vector2(260,170));
@@ -81,11 +113,18 @@ public sealed partial class BoundaryHUD
         const float duration = GameManager.DuelOpeningSeconds;
         bool motion = EZTheme.MotionEnabled && PlayerPrefs.GetInt("ascent.motion",1) != 0;
         bool flashes = SettingsMenu.ScreenFlashesEnabled;
-        while (me && rival && me.isSpawned && rival.isSpawned)
+        var match = BoundaryMatchController.Instance;
+        bool rift = (match && match.Rings.active) || (GameManager.I && GameManager.I.RiftMatch);
+        var cue = EntropyMusic.PlayDuelCue(root.gameObject, rift);
+        while (true)
         {
             float t = Time.unscaledTime - start;
             var round = BoundaryMatchController.Instance;
             if (t >= duration || (round && round.Phase != BoundaryPhase.Waiting)) break;
+            bool complete = true;
+            foreach (var fighter in roster)
+                if (!fighter || !fighter.isSpawned) complete = false;
+            if (!complete) break;
             float enter = motion ? 1f - Mathf.Pow(1f - Mathf.Clamp01(t / .27f), 3) : 1f;
             float clear = Mathf.SmoothStep(0,1,Mathf.InverseLerp(duration-.65f,duration-.16f,t));
             float exit = Mathf.SmoothStep(0,1,Mathf.InverseLerp(duration-.36f,duration,t));
@@ -95,10 +134,11 @@ public sealed partial class BoundaryHUD
             vs.rectTransform.localScale = Vector3.one * (1f-clear) * (.4f+.6f*enter+.22f*flash);
             flare.color = new Color(.8f,.95f,1f,flash);
             flare.rectTransform.localScale = new Vector3(enter,1f+flash*1.5f,1);
-            left.Present(enter,motion ? clear : 0,motion ? exit : 0,flash);
-            right.Present(enter,motion ? clear : 0,motion ? exit : 0,flash);
+            foreach (var card in cards)
+                card.Present(enter,motion ? clear : 0,motion ? exit : 0,flash);
             yield return null;
         }
+        if (cue) cue.Stop();
         if (root) Destroy(root.gameObject);
     }
 
@@ -111,14 +151,17 @@ public sealed partial class BoundaryHUD
         private readonly Image plate, edge;
         private AscentCatalog.Item banner, emote, trail;
         private readonly int side;
+        private readonly float offset, scale;
         private string skin;
         private RectTransform portrait;
 
-        public DuelSide(Transform parent, BoundaryPlayerState state, int direction, Color tint)
+        public DuelSide(Transform parent, BoundaryPlayerState state, int direction, Color tint, float offset, float scale)
         {
             fighter = state;
             outfit = state.GetComponent<PlayerAbilities>();
             side = direction;
+            this.offset = offset;
+            this.scale = scale;
             card = CreateRect(parent, "Fighter");
             SetRect(card,Vector2.one*.5f,Vector2.zero,new Vector2(680,760));
             var halo = CreateRect(card,"Orbit").gameObject.AddComponent<DuelOrbit>();
@@ -185,8 +228,8 @@ public sealed partial class BoundaryHUD
                 preview.Initialize(id);
                 preview.PoseForDuel(side);
             }
-            card.anchoredPosition = new Vector2(side * (396 + 770*(1-enter) + 172*clear + 515*exit),82*clear);
-            card.localScale = Vector3.one * (1f-.41f*clear+.035f*flash);
+            card.anchoredPosition = new Vector2(side * (offset + 770*(1-enter) + 172*clear + 515*exit),82*clear);
+            card.localScale = Vector3.one * scale * (1f-.41f*clear+.035f*flash);
             portrait.localScale = Vector3.one * (.8f+.2f*enter+.065f*flash);
         }
     }

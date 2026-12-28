@@ -765,7 +765,10 @@ private IEnumerator WaitForBothLoadedPlayers()
         int loadedPlayers = players.Length;
 
         bool namedDuel = requiredPlayers == 2 && CpuOpponentName != null;
-        if (opponentReady && connectedPlayers >= (isPracticeMode || namedDuel ? 1 : requiredPlayers - ColiseumAdmission.CpuCount) &&
+        // Only the server knows how many team seats are CPUs. On a joining client
+        // the four replicated fighters are sufficient to enter the local preview.
+        bool teamClient = requiredPlayers == 4 && net && net.isClient && !net.isServer;
+        if (opponentReady && (teamClient || connectedPlayers >= (isPracticeMode || namedDuel ? 1 : requiredPlayers - ColiseumAdmission.CpuCount)) &&
             loadedPlayers >= requiredPlayers)
             break;
 
@@ -795,7 +798,7 @@ private IEnumerator WaitForBothLoadedPlayers()
     waitingForRandomOpponent = false;
     // Clients and the dedicated host share the same paused gate. Never leave a
     // reconnecting player behind a card while the authoritative round is live.
-    if (requiredPlayers == 2 && !IsPlayground && !IsStarTutorial)
+    if ((requiredPlayers == 2 || requiredPlayers == 4) && !IsPlayground && !IsStarTutorial)
     {
         float start = Time.unscaledTime;
         bool presented = IsServerBuild();
@@ -804,7 +807,7 @@ private IEnumerator WaitForBothLoadedPlayers()
         {
             var round = BoundaryMatchController.Instance;
             if (round && round.Phase != BoundaryPhase.Waiting) break;
-            if (!presented) presented = BoundaryHUD.ShowDuelOpening(start);
+            if (!presented) presented = BoundaryHUD.ShowDuelOpening(start, requiredPlayers == 4);
             yield return null;
         }
     }

@@ -5,16 +5,25 @@ using static UnityEngine.Mathf;
 // One static UI mesh per illustration. No textures, materials or extra cameras per badge.
 internal sealed class AscentShopArt : MaskableGraphic
 {
-    internal enum Design { Card, Stage, Cup, Shard, Check, Spark, Spin, Flip, Wave }
+    internal enum Design { Card, Stage, Cup, Shard, Check, Spark, Spin, Flip, Wave, Capsule }
     static readonly Color Night = new Color32(6,13,48,255);
     static readonly Color Ice = new Color32(137,249,255,255);
     static readonly Color Amber = new Color32(255,178,34,255);
     Design design;
     VertexHelper mesh;
+    int rank;
+
+    internal void SetCapsule(int dots,Color paint)
+    {
+        if(rank==dots && color==paint) return;
+        rank=dots;
+        color=paint;
+        SetVerticesDirty();
+    }
 
     internal static RectTransform Draw(Transform parent,Design kind,Color paint,float x,float y,float width,float height)
     {
-        var go=new GameObject("EZ "+kind,typeof(RectTransform),typeof(CanvasRenderer));
+        var go=new GameObject(kind==Design.Capsule?"EZ Road eye":"EZ "+kind,typeof(RectTransform),typeof(CanvasRenderer));
         go.layer=parent.gameObject.layer;
         go.transform.SetParent(parent,false);
         var graphic=go.AddComponent<AscentShopArt>();
@@ -34,6 +43,7 @@ internal sealed class AscentShopArt : MaskableGraphic
         {
             case Design.Card: Backdrop(x,y,false); break;
             case Design.Stage: Backdrop(x,y,true); break;
+            case Design.Capsule: Capsule(x); break;
             case Design.Cup: Trophy(x); break;
             case Design.Shard: Shard(x); break;
             case Design.Spin:
@@ -96,6 +106,38 @@ internal sealed class AscentShopArt : MaskableGraphic
             Tri(c,from,to,paint);
             from=to;
         }
+    }
+
+    // Small, pooled Road rows use the eye in a single vector mesh rather than
+    // running a separate 3D camera for each visible reward.
+    void Capsule(float r)
+    {
+        Color pearl=Color.Lerp(color,Color.white,.8f);
+        Oval(0,r*.92f,r*.92f,Night);
+        Oval(0,r*.88f,r*.88f,color);
+        Oval(0,r*.82f,r*.82f,Night);
+        int points=rank switch {2=>4,3=>6,4=>4,5=>10,_=>0};
+        for(int i=0;i<points;i++)
+        {
+            float a=rank==2 ? (i<2?1:-1)*(i%2==0?70:110)*Deg2Rad : i*2*PI/points;
+            var d=new Vector2(Sin(a),Cos(a))*r;
+            var v=Vector2.Perpendicular(d)*.17f;
+            var tip=d*(rank==2 || i%2==0?1.1f:.92f);
+            Tri(d*.67f-v,tip,d*.54f,pearl);
+            Tri(d*.54f,tip,d*.67f+v,color);
+        }
+        for(int i=0;i<8;i++)
+        {
+            float a=PI*.25f*i;
+            Stroke(Dir(a-.23f)*r*.69f,Dir(a+.23f)*r*.69f,r*.16f,i%3==1?pearl:color);
+        }
+        if(rank==4)
+            for(int i=0;i<12;i++) Stroke(Dir(i*.23f)*r*.91f,Dir((i+1)*.23f)*r*.91f,r*.09f,pearl);
+        Oval(0,r*.55f,r*.55f,pearl);
+        Oval(0,r*.48f,r*.48f,Night);
+        Oval(0,r*.34f,r*.29f,color);
+        Oval(0,r*.18f,r*.18f,Night);
+        Oval(r*.1f,r*.075f,r*.075f,Color.white,10);
     }
 
     void Backdrop(float x,float y,bool stage)

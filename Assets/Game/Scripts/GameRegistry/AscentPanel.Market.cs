@@ -304,7 +304,7 @@ public sealed partial class AscentPanel
         if(current && pending!=null) { Reveal(parent,pending,ReturnToDaily); return; }
         bool collect=current && gift.amount==0;
         busy=true;
-        var blocker=collect ? OpeningSeal(parent,1) : Curtain(parent,"EZ Daily request");
+        var blocker=collect ? OpeningSeal(parent,0) : Curtain(parent,"EZ Daily request");
         if(!collect) Text(blocker.transform,"CHECKING DAILY REWARD...",38,IceBlue,0,0,1200,80);
         bool ok=collect ? await AscentClient.Collect(gift.id) : await AscentClient.Send();
         if(!this) return;

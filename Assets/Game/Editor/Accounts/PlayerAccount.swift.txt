@@ -108,7 +108,13 @@ private struct Notice: LocalizedError {
         }
     }
 
+    private(set) var deletionOrigin: Screen = .manage
+
     func go(_ next:Screen) {
+        if next == .remove && screen != .remove {
+            // Cancellation must never unlock the account menu from a restricted screen.
+            deletionOrigin = screen == .loading ? .retry : screen
+        }
         password = ""; confirm = ""; message = ""; screen = next
     }
 
@@ -510,7 +516,10 @@ private struct AccountView: View {
                     model.run { try await model.playGuest() }
                 } else { model.begin(.loading) }
             }
-            if model.guest { link("Manage guest data") { model.begin(.manage) } }
+            if model.guest {
+                link("Manage guest data") { model.begin(.manage) }
+                link("Delete guest account") { model.go(.remove) }
+            }
         case .age:
             Text("Choose your age range. We only save eligibility on this device.").font(.callout)
             ForEach(["Under 13","13–15","16–17","18+"],id:\.self) { range in
@@ -520,13 +529,15 @@ private struct AccountView: View {
                 }
             }
         case .blocked:
-            Text("Age eligibility couldn’t be confirmed. Contact support for help or to request deletion.")
+            Text("Age eligibility couldn’t be confirmed. Contact support for help.")
+            if model.user != nil { link("Delete account") { model.go(.remove) } }
         case .consent:
             Text("A parent or guardian must approve this account update.")
             primary("Request approval") { model.run { try await model.ask() } }
+            if model.user != nil { link("Delete account") { model.go(.remove) } }
         case .retry:
             primary("Retry") { model.run { try await model.restore() } }
-            if model.user != nil && !model.guest { link("Sign out") { model.run { try await model.signOut() } } }
+            if model.user != nil { exitOptions }
         case .email, .register:
             providers
         case .returningEmail, .newEmail:
@@ -641,7 +652,7 @@ private struct AccountView: View {
             primary(deleting ? "Permanently delete" : "Verify new email",danger:deleting) {
                 model.run { try await model.reauthenticate(deleting:deleting) }
             }
-            link("Cancel") { model.go(.manage) }
+            link("Cancel") { model.go(deleting ? model.deletionOrigin : .manage) }
         }
     }
 }

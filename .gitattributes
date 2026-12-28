@@ -93,3 +93,5 @@
 "Assets/Game/Resources/Boundary/StoneCrush.wav" -filter -diff -merge -text
 "Assets/Game/Resources/Boundary/StoneThud.wav" -filter -diff -merge -text
 "Assets/Game/Resources/Boundary/DeathImpact.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/DysonDuel.wav" -filter -diff -merge -text
+"Assets/Game/Resources/Boundary/RiftRingsDuel.wav" -filter -diff -merge -text

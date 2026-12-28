@@ -351,9 +351,7 @@ public static partial class ColiseumPlayScenarios
         yield return Until(()=>Voices(jetBlast)==1 && Voices(jetCharge)==0,"Jet audio handoff failed",7);
 
         var music = Object.FindFirstObjectByType<EntropyMusic>().GetComponent<AudioSource>();
-        music.time = music.clip.length - 0.25f;
-        yield return new WaitForSecondsRealtime(0.65f);
-        Assert.IsTrue(music.isPlaying && music.loop && music.time < 2f);
+        Assert.IsFalse(music.isPlaying, "Menu music continued during gameplay.");
 
         var ability = kit.GetComponent<VoidAbility>();
         float Exposure(bool ownerView)

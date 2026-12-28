@@ -5,7 +5,9 @@ using UnityEngine.UI;
 public sealed partial class SkinPreview3D
 {
     Transform reactor, iris, rim, innerRotor, stabilizer;
-    Transform[] plates, chips;
+    Transform[] plates, chips, fins;
+    Transform halo, crescent;
+    int reactorTier = -1;
     Material plasma, enamel;
     List<Mesh> rotorMeshes;
     Color alloy;
@@ -47,10 +49,12 @@ public sealed partial class SkinPreview3D
         return mesh;
     }
 
-    internal void BuildReactor(int chapter)
+    internal void BuildReactor(int chapter,int tier=0,bool portrait=false)
     {
         rotorMeshes=new List<Mesh>();
-        texture=new RenderTexture(640,640,16,RenderTextureFormat.ARGB32){antiAliasing=2,name="Ascent reactor"};
+        int resolution=portrait?352:640;
+        texture=new RenderTexture(resolution,resolution,16,RenderTextureFormat.ARGB32)
+            {antiAliasing=2,name=portrait?"Ascent portrait":"Ascent reactor"};
         texture.Create();
         var target=GetComponent<RawImage>();
         target.texture=texture;
@@ -101,7 +105,8 @@ public sealed partial class SkinPreview3D
         rim=Part("Main bearing",reactor,Shell(.92f,.11f,.25f,360,64),dark);
         innerRotor=Part("Flywheel",reactor,Shell(.79f,.036f,.08f,360,64),plasma,.26f);
         stabilizer=Part("Magnetic cage",reactor,Shell(1.235f,.024f,.022f,360,90),plasma);
-        int count=6+chapter/6*2;
+        // One silhouette per tier, independent of the chapter in which it was earned.
+        int count=8;
         plates=new Transform[count];
         var panel=Shell(.914f,.17f,.255f,310f/count,10);
         var inset=Shell(.91f,.072f,.038f,225f/count,8);
@@ -119,34 +124,92 @@ public sealed partial class SkinPreview3D
         chips=new Transform[12];
         var chip=Shell(.02f,.012f,.032f,150,3);
         for(int i=0;i<chips.Length;i++) chips[i]=Part("Debris",reactor,chip,i%2==0?plasma:pearl);
+        // Glowing inset blades share one faceted mesh. An upgrade reconfigures the
+        // existing rig between swipes without rebuilding the render target.
+        var blade=new Mesh{name="Reactor prism"};
+        blade.vertices=new[]{new Vector3(0,.47f,0),new Vector3(.16f,.04f,0),new Vector3(0,-.15f,0),
+            new Vector3(-.16f,.04f,0),new Vector3(.025f,.085f,.155f),new Vector3(0,.06f,-.1f)};
+        blade.triangles=new[]{0,1,4,1,2,4,2,3,4,3,0,4,1,0,5,2,1,5,3,2,5,0,3,5};
+        blade.RecalculateNormals();
+        rotorMeshes.Add(blade);
+        halo=Part("Corona",reactor,Shell(1.088f,.026f,.03f,360,72),plasma);
+        crescent=Part("Eclipse arc",halo,Shell(1.11f,.094f,.07f,158,44),pearl,.06f);
+        fins=new Transform[10];
+        for(int i=0;i<fins.Length;i++)
+        {
+            var fin=fins[i]=Part("Prism",halo,blade,enamel);
+            var inlay=Part("Prism light",fin,blade,plasma,.092f);
+            inlay.localScale=new Vector3(.31f,.8f,.62f);
+        }
+        SetReactorTier(tier);
         SetLayer(previewWorld);
         CreateLightingAndCamera();
         previewCamera.backgroundColor=Color.clear;
         previewCamera.farClipPlane=12;
     }
 
+    // Ion has the bare mechanical eye. Prism has twin refracting wings, Nova
+    // a three-point turbine, Eclipse a tilted crescent and Supernova a sunburst.
+    internal void SetReactorTier(int tier)
+    {
+        if(reactorTier==tier) return;
+        reactorTier=tier;
+        int count=tier switch {1=>4,2=>6,3=>4,4=>10,_=>0};
+        halo.gameObject.SetActive(tier>0);
+        crescent.gameObject.SetActive(tier==3);
+        for(int i=0;i<fins.Length;i++)
+        {
+            var fin=fins[i];
+            fin.gameObject.SetActive(i<count);
+            if(i>=count) continue;
+            float angle=tier==1 ? (i<2?1:-1)*(i%2==0?70:110) : 360f*i/count;
+            float length=tier switch {1=>.86f,2=>i%2==0?1f:.38f,3=>.55f,_=>i%2==0?1.05f:.54f};
+            fin.localRotation=Quaternion.Euler(0,0,angle);
+            fin.localPosition=fin.localRotation*Vector3.up*1.045f+Vector3.forward*.13f;
+            fin.localScale=new Vector3(tier==1?1.29f:tier==3?.65f:1,length,1);
+        }
+    }
+
     internal void Charge(float time,float progress,float impulse,float release,Vector2 aim,Color color,bool animate)
     {
         float t=animate?time:0;
         if(!animate) { impulse=0; aim=Vector2.zero; }
-        float orbit=.37f*Mathf.Sin(t*1.15f)+aim.x*.23f;
-        float distance=5.95f-impulse*.54f+release*1.7f;
+        float sweep=progress*90+impulse*27+release*138;
+        float orbit=(reactorTier==1?.48f:.32f)*Mathf.Sin(t*1.15f)+aim.x*.23f;
+        float spin=reactorTier switch {
+            1=>11*Mathf.Sin(t*2.1f)+impulse*15,
+            2=>-t*29-sweep*1.24f,
+            3=>t*18+sweep*.65f,
+            4=>t*43+sweep*1.72f,
+            _=>0
+        };
+        halo.localRotation=Quaternion.Euler(reactorTier==3?23:0,reactorTier==1?Mathf.Sin(t*2)*22:0,spin);
+        float expansion=1+impulse*.07f+release*.54f;
+        halo.localScale=new Vector3(expansion,expansion,1);
+        if(reactorTier==3) orbit*=.62f;
+        float distance=(reactorTier==0?5.95f:6.32f)-impulse*.36f+release*1.7f;
         previewCamera.transform.localPosition=new Vector3(Mathf.Sin(orbit)*distance,.48f*Mathf.Cos(t),Mathf.Cos(orbit)*distance);
         previewCamera.transform.LookAt(previewWorld.transform.position);
         reactor.localPosition=new Vector3(aim.x*.09f,aim.y*.09f+.045f*Mathf.Sin(t*3)+(progress>.7f?.1f:0),0);
         reactor.localRotation=Quaternion.Euler(aim.y*16,aim.x*12,impulse*6);
         plasma.color=color;
-        enamel.color=Color.Lerp(alloy,color,.56f);
+        enamel.color=Color.Lerp(alloy,color,reactorTier==0?.56f:.82f);
         float blink=animate?Mathf.Clamp01(Mathf.Abs(Mathf.Repeat(t,3.4f)-2.7f)*13):1;
         iris.localScale=new Vector3(.49f,.39f*Mathf.Max(.08f,blink)*(1-release),.09f)*(1+impulse*.19f);
         iris.localPosition=new Vector3(.12f*aim.x,.11f*aim.y,.839f);
         rim.localRotation=Quaternion.Euler(0,0,t*9+progress*84-impulse*19);
         innerRotor.localRotation=Quaternion.Euler(0,0,-t*35-progress*140);
-        stabilizer.localRotation=Quaternion.Euler(29*Mathf.Sin(t*2),35*Mathf.Cos(t*1.3f),-t*43);
+        stabilizer.localRotation=reactorTier==3 ? Quaternion.Euler(62,10,-t*44-sweep) :
+            Quaternion.Euler(29*Mathf.Sin(t*2),35*Mathf.Cos(t*1.3f),-t*43-sweep*.44f);
         for(int i=0;i<plates.Length;i++)
         {
             var part=plates[i];
-            part.localPosition=part.localRotation*Vector3.up*(progress*.15f+impulse*.08f+release*1.4f);
+            float lift=reactorTier switch {
+                1=>Mathf.Abs((part.localRotation*Vector3.up).x),
+                2=>.6f+.4f*Mathf.Cos(i*Mathf.PI*.75f-t*4),
+                3=>i%2==0?1:.15f,4=>1,_=>0
+            };
+            part.localPosition=part.localRotation*Vector3.up*(progress*.15f+impulse*.08f+release*1.4f+lift*(.055f+impulse*.09f));
         }
         for(int i=0;i<chips.Length;i++)
         {

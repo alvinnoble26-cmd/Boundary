@@ -15,6 +15,15 @@ public sealed class EntropyMusicTests
         Assert.Greater(clip.length, 0f);
     }
 
+    [TestCase("Boundary/DysonDuel")]
+    [TestCase("Boundary/RiftRingsDuel")]
+    public void PreviewMusicFitsDuel(string resource)
+    {
+        var clip = Resources.Load<AudioClip>(resource);
+        Assert.IsNotNull(clip);
+        Assert.AreEqual(4f, clip.length, .01f);
+    }
+
     [UnityTest]
     public IEnumerator BootOpensHomeMenuWithMusic()
     {
@@ -42,7 +51,7 @@ public sealed class EntropyMusicTests
     }
 
     [UnityTest]
-    public IEnumerator OpeningTrackLoopsAndSurvivesSceneChanges()
+    public IEnumerator OpeningTrackStopsInGameAndLoopsAgainInMenu()
     {
         if (Application.isBatchMode) Assert.Ignore("Requires a graphical client with audio playback.");
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -52,16 +61,18 @@ public sealed class EntropyMusicTests
         AudioSource source = music.GetComponent<AudioSource>();
         AudioClip opening = Resources.Load<AudioClip>("Entropy Cinematic Intro");
         source.time = 1f;
-        foreach (string name in new[] { "Menu", "Game" })
-        {
-            Scene next = SceneManager.CreateScene(name);
-            SceneManager.SetActiveScene(next);
-            yield return null;
-            Assert.AreSame(opening, source.clip);
-            Assert.IsTrue(source.isPlaying);
-            Assert.IsTrue(source.loop);
-            Assert.Greater(source.time, .5f);
-        }
+        Scene menu = SceneManager.CreateScene("Menu");
+        SceneManager.SetActiveScene(menu);
+        yield return null;
+        Assert.Greater(source.time, .5f);
+        SceneManager.SetActiveScene(SceneManager.CreateScene("Game"));
+        yield return null;
+        Assert.IsFalse(source.isPlaying);
+        SceneManager.SetActiveScene(menu);
+        yield return null;
+        Assert.AreSame(opening, source.clip);
+        Assert.IsTrue(source.isPlaying);
+        Assert.IsTrue(source.loop);
         source.time = opening.length - .2f;
         yield return new WaitForSecondsRealtime(.6f);
         Assert.IsTrue(source.isPlaying);

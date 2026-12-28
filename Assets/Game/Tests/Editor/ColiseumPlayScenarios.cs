@@ -547,6 +547,18 @@ public static partial class ColiseumPlayScenarios
             else GameObject.Find("Practice Mode/CPU").GetComponent<Button>().onClick.Invoke();
         }
         else if (!fromTouchMenu) GameManager.I.PlayCpuPractice();
+        if (teams)
+        {
+            yield return Until(() => GameObject.Find("Orbital duel"), "Missing team preview", 48);
+            var preview = GameObject.Find("Orbital duel");
+            Assert.AreEqual(0f, Time.timeScale);
+            Assert.AreEqual(4, preview.GetComponentsInChildren<SkinPreview3D>().Length);
+            var cues = preview.GetComponentsInChildren<AudioSource>();
+            Assert.AreEqual(1, cues.Length);
+            Assert.AreEqual(rift ? "RiftRingsDuel" : "DysonDuel", cues[0].clip.name);
+            Assert.IsFalse(cues[0].loop);
+            yield return Until(() => !preview, "Team preview did not close", 6);
+        }
         PlayerMovement cpu = null;
         yield return Until(() =>
         {
