@@ -11,7 +11,7 @@ public class PlayerInputReader : NetworkBehaviour
 
     private Cam ownerView;
     private Vector2 moveValue;
-    private bool CinematicInputSuppressed => VictoryCinematic.BlocksMatchInput ||
+    private bool CinematicInputSuppressed => BoundaryMatchController.GameplayPaused || VictoryCinematic.BlocksMatchInput ||
         (ownerView && ownerView.VoidShotActive);
     public Vector2 Move => CinematicInputSuppressed ? Vector2.zero : moveValue;
     public bool IsJumpHeld => isOwner && !CinematicInputSuppressed && jump != null && jump.action.IsPressed();

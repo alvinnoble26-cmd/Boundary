@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {randomBytes} = require("node:crypto");
 const {initializeApp} = require("firebase-admin/app");
 const {getFirestore} = require("firebase-admin/firestore");
-const {account,settle} = require("./ascent");
+const {account,settle,fresh} = require("./ascent");
 const {road,shop,choices,mastery,skins} = require("./ascent.json");
 const teams = require("./team-match");
 const audit = require("./ascent-audit.cjs");
@@ -33,7 +33,7 @@ async function main() {
     const key=randomBytes(32).toString("hex");
     await ref.create({...teams.route,active:true,state:"ready",created:ended-5000,deadline:ended+5000,
       requestId:"fixture-"+i,players:[uid,rival],seats:[uid,rival].map(()=>randomBytes(24).toString("hex")),
-      match:ref.id,mode:i%2?"rift":"dyson",ascentKey:key});
+      match:ref.id,mode:i%2?"rift":"dyson",ascentKey:key,ascentFindMatch:true});
     const body={slot:ref.id,side:1,inputs:3,recoveries:i%2?0:1,interrupted:false,ended};
     await settle(db,body,key,ended+100);
     if(i%100===0) await settle(db,body,key,ended+200);
@@ -65,6 +65,15 @@ async function main() {
   assert.ok(snapshot.owned.includes("solmolt") && snapshot.owned.includes("turtle"));
   assert.equal(snapshot.owned.filter(id=>!skins.some(x=>x.id===id)).length,89);
   console.error(summary);
-  console.log(JSON.stringify({trace}));
+  // Manual clients must animate every capsule, even when older reveals are still saved.
+  const manual=[], tester="manual-road";
+  await db.collection("ascentPlayers").doc(tester).create({...fresh(),trophies:50000,roadClaims:[]});
+  for(const id of ["",...road.filter(node=>node.capsule).map(node=>node.id)]) {
+    const action=id?"collect":"read";
+    const result=await account(db,tester,{action,id,manualRoad:true,version:1});
+    if(id) assert.equal(result.roadReveals.at(-1).id,id);
+    manual.push({action,id,response:JSON.stringify({...result,token:"fixture"})});
+  }
+  console.log(JSON.stringify({trace,manual}));
 }
 main().finally(()=>db.terminate());

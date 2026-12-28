@@ -98,7 +98,7 @@ public partial class PlayerAbilities
                 Vector3 point = victim.transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.TargetCenterHeight);
                 if (CosmicFieldRules.SegmentDistance(point,a,b) > HollowAbility.BlastRadius || CityFractureWorld.ShieldBlocks(victim,a))
                     continue;
-                victim.ServerTryApplyCityHit(source, HollowAbility.DamagePerSecond * duration, b - a);
+                victim.ServerTryApplyCityHit(source, HollowAbility.DamagePerSecond * duration, b - a, AbilityId.Hollow);
                 hits |= 1 << j;
             }
         }

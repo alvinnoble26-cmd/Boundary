@@ -1,5 +1,19 @@
 # The Ascent • local implementation and release checklist
 
+## Find Match trophies
+
+Only eligible Find Match 1v1 games can add trophies in Dyson or Rift Rings. A win earns 10 and a loss earns 3 up to 50,000, including the existing server-assigned Find Match CPU. Host and Join by code give both players zero trophies and cannot advance the Road. Their other rewards, daily and pair limits, and win records keep their existing rules. Practice and 2v2 stay unranked.
+
+The authenticated allocator records the source in the server-only Ascent allocation. Only the public search path can set `ascentFindMatch` to true. The result function reads that value inside its settlement transaction and ignores any such claim in the request. New ledger entries carry the same marker for offline review. The marker is optional for older receipts. Existing balances, clients, seat credentials, request payloads, response requirements and game servers need no migration.
+
+For release, update `teamMatch` first, drain older allocations, then update `ascentResult`. Unmarked in-flight results get zero trophies if they reach the new handler. Already settled results never pay again. Roll back both functions together if necessary, preserving the ledger. No production changes are part of the local tests.
+
+## Opening recovery and shop pricing
+
+The client uses the existing version-one requests. It checks the same account for a saved receipt after a failed reply before retrying the original claim ID. A legacy wallet can still settle a former fixed grant. The client presents that exact credit as an opening without sending an acknowledgement for a nonexistent receipt. Only the matching wallet can process the 19 newer milestones. The wallet remains authoritative for all rewards.
+
+The 45 priced cosmetics cost 50% more Shards. Free items, capsule odds and payouts, Apple products and balances keep their prior values. Bundles sum only the unowned items. Checkout rejects stale quotes without debiting either balance. The offline audit accepts historical receipts. No schema or save migration is required. Ship the matching Firebase catalogs and client together. Older menus still submit their displayed prices and cannot buy at those stale quotes. Roll back both catalogs and the client together, preserving receipts.
+
 ## Trophy Road capsule levels
 
 The Unity and Firebase catalogs share five capsule levels. Each Road capsule carries a dot count that guarantees its starting tier and minimum Shards. The server chooses the outcome once. A higher roll upgrades the opening. The new Road has 122 milestones, including 113 capsules and all previous cosmetic rewards. The 44 direct Shard rewards became capsules with the same IDs. Five extra openings come before 1,000 trophies and fourteen more fill the halfway points from 1,500 to 14,500.
@@ -22,7 +36,7 @@ Existing requests, receipt shapes, tier indices, wallet fields and owned IDs sta
 
 The shop uses the existing version-one read, collect and opened requests. A manual Road client can claim the ID in the optional dailyGift response. The server derives that ID and the reset from UTC. The existing wallet ledger holds one daily receipt per account and date. The existing capsule inbox retains the animation until Done, even across midnight. Old clients can ignore dailyGift and acknowledge the normal inbox ID. A wallet without the new field never offers a local payout. Rolling back the account function preserves earned balances, outstanding capsules and their original receipts.
 
-The daily shop capsule pays a uniformly random integer from 10 through 40 earned Shards, averaging 25 per claim or 750 over 30 claims. It has no purchase cost, play requirement, bonus cosmetics or free-pick credit. The duel bonuses, Trophy Road, odds, item prices and paid balances are unchanged. Only the account function and a new client are needed for a future rollout.
+The daily shop capsule pays a uniformly random integer from 10 through 40 earned Shards, averaging 25 per claim or 750 over 30 claims. It has no purchase cost, play requirement, bonus cosmetics or free-pick credit. The daily capsule leaves duel bonuses, Trophy Road odds and paid balances unchanged. Only the account function and a new client are needed for a future rollout.
 
 ## Capsule overhaul compatibility
 
@@ -146,29 +160,30 @@ Each of these Shop categories links to its free starter on Trophy Road or in the
 
 | Cosmetic | Free starter | Trophy threshold | Other designs in the Shop |
 | --- | --- | ---: | ---: |
-| Tint | Slate | 50 | 500 Shards |
-| Trail | Ion | 100 | 1,000 Shards |
-| Emote | Wave | 150 | 200 Shards |
-| Banner | Skyline | 200 | 300 Shards |
-| Victory pose | Orbit | 500 | 1,500 Shards |
+| Icon | Signal | 20 | 150 Shards |
+| Tint | Slate | 50 | 750 Shards |
+| Trail | Ion | 100 | 1,500 Shards |
+| Emote | Wave | 150 | 300 Shards |
+| Banner | Skyline | 200 | 450 Shards |
+| Victory pose | Orbit | 500 | 2,250 Shards |
 
 Skins and The Ascent → Shop open the same gallery. Tap a card to inspect an item, drag a character to rotate the model or swipe the grid to move between shelves. Only the large character preview keeps its camera running. Each dynamic control uses the standard menu click. The music slider controls the persistent soundtrack alone. Capsule, shop and gameplay sounds retain their authored levels. Capsule opening respects the existing motion preference.
 
 | Character | Earn through play | Apple purchase |
 | --- | --- | --- |
 | Beard | Starter | None |
-| Turtle | 1,500 Shards or collect at 20,000 trophies | Direct purchase when offered by Apple |
-| Sun Ducker | 5,000 Shards or the gameplay capsule bonus | Direct purchase available |
-| Solmolt | 15,000 Shards or collect at 50,000 trophies | Direct purchase when offered by Apple |
-| Stripes | 5,000 Shards | Direct purchase when offered by Apple |
-| Burponaut | 10,000 Shards | Direct purchase when offered by Apple |
-| Flipshred | 15,000 Shards | Direct purchase when offered by Apple |
+| Turtle | 2,250 Shards or collect at 20,000 trophies | Direct purchase when offered by Apple |
+| Sun Ducker | 7,500 Shards or the gameplay capsule bonus | Direct purchase available |
+| Solmolt | 22,500 Shards or collect at 50,000 trophies | Direct purchase when offered by Apple |
+| Stripes | 7,500 Shards | Direct purchase when offered by Apple |
+| Burponaut | 15,000 Shards | Direct purchase when offered by Apple |
+| Flipshred | 22,500 Shards | Direct purchase when offered by Apple |
 
 The two early unlocks are optional. Collecting their milestones still grants the corresponding badge and capsule. Players keep earlier ownership regardless of how they acquired a character. A character can wear a pose, trail or emote. Switching back to a character clears a suit or tint that would hide it. The 39 standard shop cosmetics, including icons and banners, remain obtainable entirely through gameplay. The 12 free picks remain separate.
 
 Tap the Shard balance or Get Shards to see earning rules and fixed packs. A missing account, unavailable balance, unavailable product and busy purchase lead to distinct states. Confirming a pack rechecks account, offer, localized price and current balance before reserving it. The server verifies Apple payment before delivery. Production prices come from StoreKit. No test price is a sales offer.
 
-Select a marked Road milestone and press Collect + Open. The third eligible daily duel awards a separate free capsule accessible from the result card or Locker. The backend chooses and credits the reward once. Follow the on-screen arrows with a swipe, a mouse drag or the corresponding arrow keys. Dots on the seal show its level. The bars below fill after each valid gesture. A short swipe or a swipe in the wrong direction leaves progress intact. Leaving before the final swipe keeps the receipt available at its original milestone or in the Locker for daily capsules. An acknowledgement only clears the presentation from the pending list.
+Press **Open** on a Road capsule, a completed goal, the daily shop capsule or a saved opening. **Collect** is reserved for standalone Road cosmetics. The third eligible daily duel awards a separate free capsule accessible from the result card or Locker. The backend chooses and credits the reward once. Follow the on-screen arrows with a swipe, a mouse drag or the corresponding arrow keys. Dots on the seal show its level. The bars below fill after each valid gesture. A short swipe or a swipe in the wrong direction leaves progress intact. Leaving before the final swipe keeps the receipt available at its original milestone or in the Locker for daily capsules. An acknowledgement only clears the presentation from the pending list.
 
 | Capsule | One-dot draw chance | Shards | Gestures |
 | --- | ---: | ---: | ---: |
@@ -182,21 +197,26 @@ Each gameplay draw has a separate 1% chance to award Sun Ducker until owned. Sha
 
 ## Economy checks
 
-A win awards 10 trophies and a loss awards 3, capped at 50,000. Eligible duels continue to earn other rewards at the cap. The first ten valid duels against each human opponent per UTC day count. Hosted Find Match CPU duels count toward the same Trophy Road and Goals without a human pair cap. The first 20 eligible games per account per UTC day grant 9 base Shards for a win or 5 for a loss. The first three also give 20, 10 and a free draw respectively. Milestones continue after round 20. The Road includes 113 capsules and 35 cosmetics, with Turtle and Solmolt added to their milestone badges. The 12 selectable rewards stay available through the locker. Every tenth gameplay capsule awards a choice only while more unclaimed designs remain than unspent credits. Existing balances survive unchanged.
+An eligible Find Match duel awards 10 trophies for a win and 3 for a loss, capped at 50,000. Code rooms award zero trophies to both players. Eligible duels continue to earn other rewards at the cap. The first ten valid duels against each human opponent per UTC day count. Hosted Find Match CPU duels count toward the same Trophy Road and Goals without a human pair cap. The first 20 eligible games per account per UTC day grant 9 base Shards for a win or 5 for a loss. The first three also give 20, 10 and a free draw respectively. Milestones continue after round 20. The Road includes 113 capsules and 35 cosmetics, with Turtle and Solmolt added to their milestone badges. The 12 selectable rewards stay available through the locker. Every tenth gameplay capsule awards a choice only while more unclaimed designs remain than unspent credits. Existing balances survive unchanged.
 
 The server counts three Dyson victories, three Rift victories and five different Dyson duels with a legal grapple followed by pickup as three independent goals. Each completed goal makes one capsule available to collect on manual accounts. Settlement records the mode, version and actual contributions in one transaction with the validated duel. A pair-limit denial, missing input or interruption does not progress any goal.
 
 For each starting tier, multiply the payout for each possible result by its probability and sum the five products. The five means are 28.15, 33.65, 58.25, 162.50 and 500 Shards. Swiping never changes the outcome. Every reward is committed before display and cannot be rerolled through a retry.
 
-For an account that starts without Sun Ducker, the probability of receiving it from eligible gameplay draws by draw `n` is `1 - 0.99^n`. That gives 67.88% after all 113 Road draws, up from 39.50% after 50. The free shop daily has its own Shard-only draw. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels. The six nonstarter characters total 51,500 Shards if all bought early. The other 39 Shard items cost 35,300, giving 86,800 of total spendable inventory before any unlocks.
+For an account that starts without Sun Ducker, the probability of receiving it from eligible gameplay draws by draw `n` is `1 - 0.99^n`. That gives 67.88% after all 113 Road draws, up from 39.50% after 50. The free shop daily has its own Shard-only draw. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels. The six nonstarter characters total 77,250 Shards if all bought early. The other 39 Shard items cost 52,950, giving 130,200 of total spendable inventory before any unlocks.
 
 | Proposed US price | Shards | Shards per dollar |
 | --- | --- | --- |
 | $0.49 | 500 | 1,020.41 |
 | $2.49 | 2,600 | 1,044.18 |
 | $4.99 | 5,300 | 1,062.12 |
+| $19.99 | 25,000 | 1,250.63 |
 
-These proposed US prices target about 1,000 Shards per dollar, with a small volume discount. They are local test fixtures only. Verify regional prices, tax and availability in App Store Connect. Earned units are spent first. An offer can leave at most 499 excess units after covering all remaining stock. Never sell capsules or accelerate draws with payments.
+The 25,000-Shard Vault uses the consumable product ID `com.alvin.entropy.shards.25000`. At the target US price of $19.99 it provides 17.75% more Shards per dollar than the $4.99 pack. It covers the two milestone skins early for 24,750 Shards. The wallet offers the Vault only when at least 24,501 Shards of unmet cosmetic demand remain after holds. This changes no item prices, payouts or free unlocks.
+
+The fourth ID uses the existing offer, intent, verified delivery and refund paths. There is no new wallet field, request or RPC. Older clients ignore the additional product and updated clients hide it until the wallet offers it and StoreKit supplies a localized price. For a sandbox rollout update both `ascentAccount` and `ascentRefund` before the client. If withdrawing the offer, preserve fulfillment and refunds for existing orders.
+
+These US prices are test targets. Verify regional prices, tax and availability in App Store Connect. Earned units are spent first. An offer can leave at most 499 excess units after covering all remaining stock. Never sell capsules or accelerate draws with payments.
 
 The server subtracts current earned and paid balances, restored Apple ownership, free unlocks and top-up holds on other devices before offering a pack. A cancelled sheet's hold expires after two minutes. A later verified delivery is still honored, including a deferred Apple approval. Spending or acquiring items between intent and delayed approval can leave additional paid stock on an account. Keep that balance and withhold further offers. Paid pack sales remain off by default.
 
@@ -219,19 +239,21 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:18183 node ascent-unity.cjs > /tmp/ascent-trac
 export ASCENT_UNITY_TRACE=/tmp/ascent-trace.json
 ```
 
-Launch Unity Test Runner from the same environment for the PlayMode transcript case. It skips when the path is absent. The generator uses an isolated demo project, simulated allocation records and 5,000 wins over 500 active days, retrying every hundredth event. It reconciles the ledger before writing the snapshot sequence. The recorded responses cover 122 milestones, three opening losses on a second account, 613 capsules, 39 ordinary purchases, 12 choices, 89 equips and an unequip. Hosted authentication and real charges are outside this transcript.
+Launch Unity Test Runner from the same environment for the two PlayMode transcript tests. They skip when the path is absent. The generator uses an isolated demo project, simulated allocation records and 5,000 wins over 500 active days, retrying every hundredth event. It reconciles the ledger before writing the snapshot sequence. The recorded responses cover 122 milestones, three opening losses on a second account, 613 capsules, 39 ordinary purchases, 12 choices, 89 equips and an unequip. A separate manual wallet starts with 50,000 trophies and no claims. The replay taps Open and checks the swipe prompt on all 113 capsules, with failures simulated before and after a transaction. Hosted authentication and real charges are outside this transcript.
 
 ### 113-capsule balance simulation
 
 The [simulator](../functions/ascent-sim.cjs) uses the real award logic, seed 71428 and ten eligible duels per day. It assumes immediate Road claims and excludes the optional shop daily. Each row shows results for 10,000 simulated accounts per pass. Days measure saving from zero for each target independently. A skin drop can make saving for Sun Ducker unnecessary.
 
-| Wins | Turtle, 1,500 | Sun Ducker, 5,000 | Solmolt, 15,000 | Both milestone skins early, 16,500 | Day 30 Shards, middle 90% |
+| Wins | Turtle, 2,250 | Sun Ducker, 7,500 | Solmolt, 22,500 | Both milestone skins early, 24,750 | Day 30 Shards, middle 90% |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 30% | 11 days | 37 days | 115 days | 127 days | 3,747–4,908 |
-| 50% | 10 days | 35 days | 107 days | 118 days | 4,019–5,214 |
-| 70% | 10 days | 32 days | 100 days | 110 days | 4,306–5,524 |
+| 30% | 17 days | 57 days | 174 days | 192 days | 3,746–4,925 |
+| 50% | 15 days | 53 days | 161 days | 177 days | 4,022–5,209 |
+| 70% | 14 days | 49 days | 150 days | 165 days | 4,304–5,505 |
 
-At 50% wins and ten daily duels, Trophy Road progress averages 65 trophies per day. Both early prices are much faster than waiting for the Road. Turtle serves as an early accessible character. These estimates use the 113-capsule schedule and six Shard-priced characters. This simulation measures progression. It does not demonstrate conversion, revenue or retention.
+Even ten straight Find Match losses at the lowest rolls fund a 150-Shard icon if the player opens both available Road capsules and the third-duel reward. Those duels provide 50 base Shards, 30 daily Shards, at least 10 from the duel capsule and at least 60 from the Road. The Signal icon at 20 trophies stays free. Rare and Epic suits cost 3,750 and 7,500 Shards. At 50% wins the median saving time rises from 17 to 26 days for Rare and 35 to 53 days for Epic. These are savings targets before optional daily shop rewards.
+
+At 50% wins and ten eligible Find Match duels daily, Trophy Road progress averages 65 trophies per day. Both early prices are much faster than waiting for the Road. Turtle serves as an early accessible character. These estimates use the 113-capsule schedule and six Shard-priced characters. This simulation measures progression. It does not demonstrate conversion, revenue or retention.
 
 ### Earlier shop verification before the 50-capsule revision
 
@@ -266,9 +288,9 @@ That earlier build included a separate capsule gallery and local sound toggle. B
 ## Manual acceptance and rollout
 
 1. In Unity open Boot, enter Menu and choose The Ascent. Browse the last node, jump to Next Reward, inspect Shop, Goals and Locker, then reopen. Confirm that the selected goal survives a restart and that switching accounts hides the previous selection. Compare menu and shop clicks at full volume, half volume and mute. Check touch, mouse, different aspect ratios, safe areas, no overlap with Play and no changes to loadouts or existing shop restoration.
-2. On an approved staging backend and server use two different accounts. Test both modes in a code lobby and matchmaking. Both must move after start. A first win gives 10 trophies and 29 Shards. Collect the first Nova capsule at 5 trophies for at least 50 more. The separate duel capsule arrives on the third eligible game. The shop capsule can be claimed before any game. Verify the separate 1% skin roll against a deterministic emulator fixture. A first loss gives 3 and 25. Three losses give 9 and at least 105 after collecting the first Road capsule. Rematch immediately, exit during reveal, reconnect and retry. Verify one receipt per player per allocation, no remote HUD or camera, unchanged collision and ability behavior, and no credits for practice, team play, inactivity, forfeits or disconnects. Reverse roles and switch codes for rounds 10 and 11. Test midnight UTC, late join, same-UID linking, cross-version fallback and offline purchases.
-3. For a free pilot, audit consistent sanitized snapshots with `node ascent-audit.cjs < export.ndjson`. Each line contains snapshot and ledger, with eventId added from each receipt document ID. Exclude identities, account tokens and secrets. Group by activity and win rate. Count return flags only for cohorts old enough for day 1 and 7. Compare the observed median time to 2,500 and 5,000 Shards with the reference simulations of 15–19 and 32–37 days at ten rounds daily before shop daily claims. Compare first affordable and first earned purchase. Separately measure rematch delays, abandonment, repeated opponents, overlapping sessions and rapid reciprocal losses using approved operational data. Verify every paid lot against Apple records. Stop sales on any paid discrepancy or if 10% of active potential buyers already cover remaining stock.
+2. On an approved staging backend and server use two different accounts. Test both modes in a code lobby and matchmaking. Both must move after start. Verify unchanged trophies for host and guest after a private win, loss and rematch. Switch to Find Match with fresh accounts. A first win gives 10 trophies and 29 Shards. Collect the first Nova capsule at 5 trophies for at least 50 more. The separate duel capsule arrives on the third eligible game. The shop capsule can be claimed before any game. Verify the separate 1% skin roll against a deterministic emulator fixture. A first loss gives 3 and 25. Three losses give 9 and at least 105 after collecting the first Road capsule. Rematch immediately, exit during reveal, reconnect and retry. Verify one receipt per player per allocation, no remote HUD or camera, unchanged collision and ability behavior, and no credits for practice, team play, inactivity, forfeits or disconnects. Reverse roles and switch codes for rounds 10 and 11. Test midnight UTC, late join, same-UID linking, cross-version fallback and offline purchases.
+3. For a free pilot, audit consistent sanitized snapshots with `node ascent-audit.cjs < export.ndjson`. Each line contains snapshot and ledger, with eventId added from each receipt document ID. Exclude identities, account tokens and secrets. Group by activity and win rate. Count return flags only for cohorts old enough for day 1 and 7. Compare the observed median time to 3,750 and 7,500 Shards with the reference simulations of 24–27 and 50–57 days at ten rounds daily before shop daily claims. Compare first affordable and first earned purchase. Separately measure rematch delays, abandonment, repeated opponents, overlapping sessions and rapid reciprocal losses using approved operational data. Verify every paid lot against Apple records. Stop sales on any paid discrepancy or if 10% of active potential buyers already cover remaining stock.
 4. After owner approval follow DEPLOYMENT.md. Stage the additive functions first, including teamMatch, provisionTeamMatch, ascentResult, ascentAccount, ascentRefund, verifyAppleSkinPurchase and deletePlayerAccount. Keep the current rules and verify default deny. Rebuild the Linux dedicated server, publish a new image, verify the active Edgegap application and version, update the approved version, then validate the client. Keep the old image. Enable ASCENT_REWARDS=1 only in the approved environment. Match the client and server function URLs to staging before testing.
-5. The iOS build includes the consumable catalog and checkout. Keep ASCENT_SALES off until the storefront and server are ready. In an isolated sandbox bind APPLE_APP_ID, set ASCENT_APPLE_ENV to Sandbox, configure all three consumables and refund notifications, and test the matching iOS build. Verify cancellation, pending approval, reinstall, wrong account, delayed delivery, refund before delivery, partially spent refund and duplicate notifications. Production requires separate approval.
+5. The iOS build includes the consumable catalog and checkout. Keep ASCENT_SALES off until the storefront and server are ready. In an isolated sandbox bind APPLE_APP_ID, set ASCENT_APPLE_ENV to Sandbox, configure all four consumables and refund notifications, and test the matching iOS build. Verify cancellation, pending approval, reinstall, wrong account, delayed delivery, refund before delivery, partially spent refund and duplicate notifications. Production requires separate approval.
 6. To roll back, stop sales and new rewarded allocations, drain outstanding callbacks before disabling settlement, preserve ledgers and purchase verification, restore the prior approved image and reconcile outstanding results. Never clear a balance or replay a legacy lobby result.
 

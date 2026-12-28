@@ -247,6 +247,7 @@ public sealed class DysonObjectiveView : MonoBehaviour
             return;
         }
         var state = match.Stars;
+        if (match.CinematicPaused && !state.energized) return;
         bool fresh = disk.gameObject.activeSelf != state.active;
         if (fresh) disk.gameObject.SetActive(state.active);
         bubble.Contain(state.ball,state.active && state.bubble && !state.energized);
@@ -258,7 +259,7 @@ public sealed class DysonObjectiveView : MonoBehaviour
             ResetAbsorption();
             return;
         }
-        float age = state.IgnitionAge(match.NetworkTime);
+        float age = state.IgnitionAge(match.CinematicTime);
         bool showStar = !state.energized || age < StarMatchState.IgnitionEnd;
         if (star.gameObject.activeSelf != showStar) star.gameObject.SetActive(showStar);
         if(state.carrier!=previousCarrier && state.carrier!=0)
@@ -408,8 +409,10 @@ public sealed class DysonObjectiveView : MonoBehaviour
             flightAudio.pitch = Mathf.Lerp(.82f,1.5f,rush);
         }
         else if (flightAudio.isPlaying) flightAudio.Stop();
-        disk.Rotate(0, (lotus == null && state.energized ? 70 : 3) * Time.deltaTime, 0);
-        float visualTime = (float)(match.NetworkTime % 360d);
+        double shotTime = state.energized ? match.CinematicTime : match.NetworkTime;
+        float shotDelta = state.energized ? Time.unscaledDeltaTime : Time.deltaTime;
+        disk.Rotate(0, (lotus == null && state.energized ? 70 : 3) * shotDelta, 0);
+        float visualTime = (float)(shotTime % 360d);
         if (state.energized)
         {
             star.position = state.ship;
@@ -422,7 +425,7 @@ public sealed class DysonObjectiveView : MonoBehaviour
             ResetAbsorption();
             RenderFlagship(visualTime, 0f, 0f);
         }
-        lotus?.Render(Time.deltaTime, match.NetworkTime, state.energized && age < StarMatchState.CoreAbsorbed,
+        lotus?.Render(shotDelta, shotTime, state.energized && age < StarMatchState.CoreAbsorbed,
             age, appliedFeat?.dysonRim);
         bool grappleHighlight = state.carrier == 0 && !state.energized &&
             localKit && localKit.HighlightGrappleStar;

@@ -29,6 +29,92 @@ public static partial class ColiseumPlayScenarios
         return (rider.GetComponent<PlayerAbilities>(),enemy,enemy.GetComponent<PlayerAbilities>());
     }
 
+    private static IEnumerator ExpectDamage(string ability, float amount)
+    {
+        string number = amount.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        bool Visible()
+        {
+            foreach (var marker in Object.FindObjectsByType<AbilityHitFeedback>(FindObjectsSortMode.None))
+            {
+                if (marker.name != "Ability Hit Dealt" || marker.GetComponent<CanvasGroup>().alpha < .1f) continue;
+                var labels = marker.GetComponentsInChildren<UnityEngine.UI.Text>();
+                if (labels.Any(t => t.text == ability) && labels.Any(t => t.text == number)) return true;
+            }
+            return false;
+        }
+        yield return Until(Visible, $"Missing visible {ability} damage of {number}", 1f);
+    }
+
+    public static IEnumerator ConfirmedDamageNumbers()
+    {
+        yield return StartHost(liveCombat:true,tactical:new[]{AbilityId.Charge,AbilityId.Hollow});
+        var (kit, enemy, _) = ArrangeFighters(22);
+        var self = rider.GetComponent<BoundaryPlayerState>();
+        var foe = enemy.GetComponent<BoundaryPlayerState>();
+        yield return new WaitForSeconds(2.2f);
+        enemy.rb.constraints = RigidbodyConstraints.FreezeAll;
+        float hp = foe.CurrentHealth;
+        Vector3 center = enemy.transform.position + Vector3.up * PlayerMovement.ScaleDistance(ChargeAbility.TargetCenterHeight);
+        kit.StartCoroutine((IEnumerator)Server(kit, "ServerRunCharge", 71, center, Vector3.forward));
+        yield return Until(() => foe.CurrentHealth < hp, "Charge did not detonate", 4f);
+        yield return ExpectDamage("CHARGE", ChargeAbility.FirstTickDamage);
+        yield return Until(() => foe.CurrentHealth < hp - ChargeAbility.FirstTickDamage, "Missing delayed blast", 4f);
+        yield return ExpectDamage("CHARGE", ChargeAbility.SecondTickDamage);
+        Assert.AreEqual(hp - 24f, foe.CurrentHealth, .01f);
+        Assert.AreEqual("-14", GameObject.Find("Opponent Damage Number").GetComponentInChildren<UnityEngine.UI.Text>().text);
+
+        Vector3 origin = rider.transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.TargetCenterHeight);
+        Vector3 aim = (enemy.transform.position - rider.transform.position).normalized;
+        Server(kit, "DamageStarFlare", origin, aim, .01f, self);
+        yield return ExpectDamage("STAR FLARE", .4f);
+        yield return ExpectDamage("CHARGE", ChargeAbility.SecondTickDamage);
+        for (int i = 0; i < 5; i++)
+            Server(kit, "DamageStarFlare", origin, aim, .02f, self);
+        yield return ExpectDamage("STAR FLARE", 4.4f);
+        Assert.AreEqual(hp - 28.4f, foe.CurrentHealth, .01f);
+
+        yield return new WaitForSeconds(1.2f);
+        foe.ServerGrantInvulnerability(.3f);
+        Assert.IsFalse(foe.ServerTryApplyCityHit(self, 10f));
+        yield return new WaitForSeconds(.4f);
+        Assert.IsFalse(GameObject.Find("Ability Hit Dealt"), "Blocked hit awarded damage");
+        float remaining = foe.CurrentHealth;
+        Assert.IsTrue(foe.ServerTryApplyCityHit(self, 1000f));
+        yield return ExpectDamage("IMPACT", remaining);
+    }
+
+    public static IEnumerator TeamDamageCredit()
+    {
+        yield return StartHost(liveCombat:true, teams:true);
+        var match = BoundaryMatchController.Instance;
+        var self = rider.GetComponent<BoundaryPlayerState>();
+        var players = Object.FindObjectsByType<BoundaryPlayerState>(FindObjectsSortMode.None);
+        var ally = players.Single(player => match.RingSeat(player) == 2);
+        var enemy = players.Single(player => match.RingSeat(player) == -1);
+        var other = players.Single(player => match.RingSeat(player) == -2);
+        yield return Until(() => match.PhaseElapsed > 2.25f, "Spawn protection did not expire", 6);
+        Assert.IsFalse(ally.ServerTryApplyCityHit(self, 9));
+        Assert.IsTrue(enemy.ServerTryApplyCityHit(ally, 13));
+        Assert.IsTrue(other.ServerTryApplyCityHit(null, 4));
+        yield return new WaitForSeconds(.2f);
+        Assert.IsFalse(GameObject.Find("Ability Hit Dealt"), "Credited a teammate or hazard");
+        Assert.IsFalse(GameObject.Find("Opponent Damage Number"), "Leaked another player's damage");
+
+        // Both orbs are applied in one health tick. Only one third belongs to this player.
+        float before = enemy.CurrentHealth;
+        enemy.ServerRegisterBlackHoleContact(1, 1, self);
+        enemy.ServerRegisterBlackHoleContact(2, 2, ally);
+        typeof(BoundaryPlayerState).GetField("nextHealthTickAt", PrivateInstance).SetValue(enemy, Time.time);
+        Server(enemy, "ServerUpdateHealth");
+        Assert.AreEqual(18f, before - enemy.CurrentHealth, .01f);
+        yield return ExpectDamage("SINGULARITY ORB", 6f);
+        Assert.AreEqual("-6", GameObject.Find("Opponent Damage Number").GetComponentInChildren<UnityEngine.UI.Text>().text);
+        Assert.IsTrue(other.ServerTryApplyCityHit(self, 3));
+        Assert.IsTrue(enemy.ServerTryApplyCityHit(self, 8));
+        yield return ExpectDamage("IMPACT", 3f);
+        yield return ExpectDamage("IMPACT", 8f);
+    }
+
     public static IEnumerator PermanentActionsAndIntercept()
     {
         yield return StartHost(liveCombat:true,tactical:new[]{AbilityId.Base,AbilityId.Charge,AbilityId.BlackThrow});
@@ -41,6 +127,7 @@ public static partial class ColiseumPlayScenarios
         Server(kit,"ServerSlice",direction,-1);
         yield return new WaitForSeconds(0.15f);
         Assert.AreEqual(hp-SliceAbility.Damage,foe.CurrentHealth,0.05f,"Unslotted melee");
+        yield return ExpectDamage("SLICE", SliceAbility.Damage);
         Server(kit,"ServerSlice",direction,-1);
         yield return new WaitForSeconds(0.15f);
         Assert.AreEqual(hp-SliceAbility.Damage,foe.CurrentHealth,0.05f,"Cooldown blocks repeated hit");
@@ -314,6 +401,15 @@ public static partial class ColiseumPlayScenarios
         PlayerPrefs.SetInt(motionKey, 1);
         try
         {
+            var match = BoundaryMatchController.Instance;
+            var owner = rider.GetComponent<BoundaryPlayerState>();
+            var other = enemy.GetComponent<BoundaryPlayerState>();
+            Place(rider, new Vector3(-4, -56, 0));
+            Place(enemy, new Vector3(4, -56, 0));
+            rider.rb.linearVelocity = new Vector3(2,-12,0);
+            enemy.rb.linearVelocity = new Vector3(-1,-18,0);
+            yield return Until(() => owner.EscapeProgress > .03f && other.EscapeProgress > .03f,
+                "Both fighters must be falling before casting", 2);
             Cast(kit);
             yield return Until(ShotActive, "Caster did not receive the Void cutscene", 2);
             var overlay = GameObject.Find("Void cutscene");
@@ -322,12 +418,30 @@ public static partial class ColiseumPlayScenarios
             Assert.IsFalse(ShotActive());
             Assert.IsTrue(view.GameplayCamera.enabled);
             yield return null;
+            var a = rider.rb.position;
+            var b = enemy.rb.position;
+            var velocity = rider.rb.linearVelocity;
+            float warning = owner.EscapeProgress;
+            float otherWarning = other.EscapeProgress;
+            double clock = match.NetworkTime;
+            Assert.IsTrue(kit.CityCastLocked && enemy.GetComponent<PlayerAbilities>().CityCastLocked);
+            yield return new WaitForSecondsRealtime(.8f);
+            Assert.AreEqual(0f, Time.timeScale, "Skipping the camera released gameplay");
+            Assert.AreEqual(clock, match.NetworkTime, .003);
+            Assert.AreEqual(a, rider.rb.position);
+            Assert.AreEqual(b, enemy.rb.position);
+            Assert.AreEqual(velocity, rider.rb.linearVelocity);
+            Assert.AreEqual(warning, owner.EscapeProgress, .001f);
+            Assert.AreEqual(otherWarning, other.EscapeProgress, .001f);
+            yield return Until(() => rider.rb.position.y < a.y - .1f && enemy.rb.position.y < b.y - .1f,
+                "Both fighters should resume falling", 2);
+            Assert.IsFalse(owner.Respawning || other.Respawning);
             kit.GetComponent<VoidAbility>().EndDomainPresentation();
 
             var rival = enemy.GetComponent<PlayerAbilities>();
             Cast(rival);
             yield return Until(ShotActive, "Opponent's Void did not reach the local view", 2);
-            yield return Until(() => !ShotActive() && !GameObject.Find("Void cutscene"),
+            yield return Until(() => !ShotActive() && !GameObject.Find("Void cutscene") && Time.timeScale > 0,
                 "The opponent's cutscene did not release the camera and input", 3);
             Assert.IsTrue(view.GameplayCamera.enabled);
             Assert.That(Time.timeScale, Is.EqualTo(1f));
@@ -403,6 +517,7 @@ public static partial class ColiseumPlayScenarios
             yield return Until(()=>!fields.ContainsKey(7),"Jet did not strike at 2s",2);
             yield return Until(()=>!hum,"The targeting hum persisted after the strike",1);
             Assert.Less(foe.CurrentHealth,hp,"Column must damage through the solid floor");
+            yield return ExpectDamage("ACCRETION JET", 38f);
             Assert.IsFalse(floor.GetComponent<Collider>().enabled,"Jet failed to punch through overhead floor");
             Assert.IsFalse(upper.GetComponent<Collider>().enabled, "Jet stopped at the first storey");
             var match=BoundaryMatchController.Instance;
@@ -410,6 +525,62 @@ public static partial class ColiseumPlayScenarios
             Assert.IsTrue(chunks.Values.Any(c=>c.origin.y>center.y+7 && c.velocity.y<0));
         }
         finally { Object.Destroy(floor); }
+    }
+
+    public static IEnumerator GrappleVoidRecoverySurfaces()
+    {
+        yield return StartHost(liveCombat: true);
+        var kit = rider.GetComponent<PlayerAbilities>();
+        RaycastHit CheckSurface(Vector3 origin, Vector3 direction, float range)
+        {
+            object[] ray = { origin, direction, range, null };
+            Assert.IsTrue((bool)Server(kit, "GrappleRay", ray), $"No surface from {origin}");
+            var hit = (RaycastHit)ray[3];
+            object[] target = { hit, false, null, null };
+            Assert.IsTrue((bool)Server(kit, "TryResolveGrappleTarget", target),
+                $"Rejected {hit.collider.name} at {hit.point}");
+            Assert.IsFalse((bool)target[1]);
+            return hit;
+        }
+
+        void CheckLanding(Vector3 top)
+        {
+            var hit = CheckSurface(top + Vector3.up * 2f, Vector3.down, 2.1f);
+            Assert.AreEqual(top.y, hit.point.y, .03f);
+        }
+
+        for (int pad = 0; pad < 4; pad++)
+        {
+            float angle = 45f + pad * 90f;
+            CheckLanding(P(angle, 14f, -19f));
+            CheckLanding(P(angle, 23f, -16.5f));
+            CheckLanding(P(angle + 11.25f, 48f, -11.75f));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                CheckLanding(P(angle + side * 16f, 32f, -14.5f));
+                CheckLanding(P(angle + side * 14f, 42f, -12.5f));
+            }
+        }
+
+        // Fire the permanent control at the side of the first tilted tower from the low catch.
+        Place(rider, P(45f, 17.5f, -19f));
+        rider.SetViewYaw(45f);
+        var eye = rider.transform.position + Vector3.up * PlayerMovement.ScaleDistance(1.1f);
+        var aim = (P(45f, 23f, -19f) - eye).normalized;
+        var wall = CheckSurface(eye, aim, GrappleAbility.ReleaseDistance);
+        Assert.Less(wall.normal.y, .65f);
+        var camera = rider.GetComponentInChildren<Cam>(true).GameplayCamera.transform;
+        var oldPosition = camera.position;
+        var oldRotation = camera.rotation;
+        camera.SetPositionAndRotation(eye, Quaternion.LookRotation(aim));
+        Server(kit, "BasePress", AbilityId.Grapple);
+        camera.SetPositionAndRotation(oldPosition, oldRotation);
+        var start = rider.rb.position;
+        var radial = P(45f, 1f, 0f);
+        yield return Until(() => Vector3.Dot(rider.rb.position - start, radial) > .6f,
+            "A short grapple failed to pull the stationary player toward the tower", 1f);
+        yield return Until(() => !rider.GetComponent<GrappleAbility>().IsActive && !rider.MovementSuppressed,
+            "Short grapple did not release", 1f);
     }
 
     public static IEnumerator GrappleRejectsBeyondArenaEdge()
@@ -467,7 +638,7 @@ public static partial class ColiseumPlayScenarios
             Assert.IsFalse(grapple.IsActive, "A falling cast attached behind the fighter");
 
             Assert.AreEqual(63.75f, GrappleAbility.MaximumRange);
-            Assert.AreEqual(3.75f, grapple.CooldownDuration);
+            Assert.AreEqual(4.6875f, grapple.CooldownDuration);
             wall.transform.position = eye + Vector3.forward * 64.5f;
             Physics.SyncTransforms();
             Server(kit, "ServerGrapple", eye, eye + Vector3.forward * 64f, null, -1);
@@ -721,6 +892,8 @@ public static partial class ColiseumPlayScenarios
         Assert.IsTrue(tag.TryResolve(rider.transform,enemy.transform,out var tagged));
         Assert.Less(Vector3.Distance(tagged,body.position+Vector3.right),0.15f);
         Place(enemy,entry);
+        var victim = enemy.GetComponent<BoundaryPlayerState>();
+        float hp = victim.CurrentHealth;
         var serial=enemy.ColiseumRideSerial;
         var match=BoundaryMatchController.Instance;
         var chunks=(SyncDictionary<int,CityChunkState>)typeof(BoundaryMatchController).GetField("CityChunks",PrivateInstance).GetValue(match);
@@ -730,6 +903,8 @@ public static partial class ColiseumPlayScenarios
         Assert.IsFalse(chunks.ContainsKey(0),"Singularity must consume a registered movable platform");
         Assert.AreEqual(serial,enemy.ColiseumRideSerial,"Occupied pad must reject entry");
         Server(orb,"EndFlight");
+        Assert.Less(victim.CurrentHealth, hp);
+        yield return ExpectDamage("SINGULARITY ORB", hp - victim.CurrentHealth);
         yield return Until(()=>enemy.ColiseumRideSerial!=serial,"Pad did not reopen after the orb despawned",2);
         Assert.IsFalse(tag.TryResolve(rider.transform,enemy.transform,out _),"Despawning the tagged object must release the pole");
     }
@@ -774,6 +949,7 @@ public static partial class ColiseumPlayScenarios
         Server(kit,"ServerSlice",direction,-1);
         yield return Until(()=>foe.CurrentHealth<hp,"Held Slice failed beyond melee range",1);
         Assert.That(hp-foe.CurrentHealth,Is.EqualTo(SliceAbility.Damage*1.4f).Within(0.1f));
+        yield return ExpectDamage("SLICE", SliceAbility.Damage * 1.4f);
     }
 
     public static IEnumerator FlareBlastsDebrisAndGlassFloorClears()
@@ -1047,7 +1223,8 @@ public static partial class ColiseumPlayScenarios
                     Mathf.Abs(Vector3.Dot(c.transform.position-foot,up)-c.transform.localScale.y*.5f)<.1f);
             Assert.IsNotNull(cell,"Missing destructible tower at "+foot);
             Assert.IsTrue(bodies.Add(panels[cell]),"Two towers share the same body");
-            if (i%5==3) Assert.AreEqual("Coliseum Obsidian",cell.GetComponent<Renderer>().sharedMaterial.name);
+            if (site.tilt > 0) Assert.AreEqual("Void black alloy",cell.GetComponent<Renderer>().sharedMaterial.name);
+            else if (i%5==3) Assert.AreEqual("Coliseum Obsidian",cell.GetComponent<Renderer>().sharedMaterial.name);
             var source=panelList[panels[cell]];
             var details=(IList)source.GetType().GetField("markings",PrivateInstance).GetValue(source);
             Assert.IsNotNull(details,"Windows must follow the tower at "+foot);
@@ -1060,6 +1237,26 @@ public static partial class ColiseumPlayScenarios
             Assert.IsFalse(window.enabled || trim.enabled || cell.enabled,"Window and collider survived a breach");
             Server(city,"ApplyPanel",panels[cell],default(CityPanelState),false,0d);
             Assert.IsTrue(window.enabled && trim.enabled && cell.enabled,"Detail did not reset for a rematch");
+        }
+        Material voidAlloy = null;
+        for (int pad = 0; pad < 4; pad++)
+        for (int side = -1; side <= 1; side++)
+        {
+            var point = ColiseumGeometry.Polar(45 + 90*pad + 16*side, side == 0 ? 23 : 32, side == 0 ? -16.5f : -14.5f);
+            Assert.IsTrue(Physics.Raycast(point + Vector3.up, Vector3.down, out var hit, 1.1f, Ground));
+            var skin = hit.collider.GetComponent<MeshRenderer>();
+            if (!voidAlloy) voidAlloy = skin.sharedMaterial;
+            Assert.AreSame(voidAlloy, skin.sharedMaterial);
+            Color32 tint = skin.sharedMaterial.GetColor("_BaseColor");
+            Assert.IsTrue(tint.b > tint.r && tint.r > tint.g && tint.b < 45 && tint.b - tint.g < 22,
+                "Keep the void towers near black with a subtle violet tint");
+            Assert.Zero(skin.sharedMaterial.GetFloat("_Emission"));
+            int panel = panels[hit.collider];
+            Assert.IsTrue(bodies.Add(panel));
+            Server(city,"ApplyPanel",panel,new CityPanelState {broken=true},false,0d);
+            Assert.IsFalse(hit.collider.enabled || skin.enabled);
+            Server(city,"ApplyPanel",panel,default(CityPanelState),false,0d);
+            Assert.IsTrue(hit.collider.enabled && skin.enabled);
         }
     }
 
@@ -1106,7 +1303,14 @@ public static partial class ColiseumPlayScenarios
                 var vertices=slot.GetComponent<MeshFilter>().sharedMesh.vertices;
                 Assert.IsTrue(cut.GetComponent<Renderer>().enabled);
                 Assert.Greater(cut.sharedMesh.vertexCount,0);
-                Assert.IsFalse(slot.GetComponent<AudioSource>().isPlaying,"Late snapshots must be silent");
+                var skin = (Renderer)cell.GetType().GetField("skin",flags).GetValue(cell);
+                Assert.AreEqual("Void black alloy", skin.sharedMaterial.name);
+                Assert.AreSame(skin.sharedMaterial, slot.GetComponent<Renderer>().sharedMaterial);
+                // The freshly built pool only assigns a clip when it emits an impact.
+                var voices = world.transform.Find("Fracture audio").GetComponentsInChildren<AudioSource>();
+                Assert.IsNotEmpty(voices);
+                Assert.IsFalse(voices.Any(a => a.clip != null),
+                    "Late snapshots must be silent across the fracture audio pool");
                 Assert.AreSame(slot.GetComponent<MeshFilter>().sharedMesh,slot.GetComponent<MeshCollider>().sharedMesh);
                 state.seed+=panels.Count;
                 replay.Invoke(world,new object[]{0,state,false,4d});
@@ -1226,6 +1430,7 @@ public static partial class ColiseumPlayScenarios
         Assert.AreEqual(4, chunks.Count(entry => entry.Value.motion == CityChunkMotion.Barrage &&
             entry.Value.aim == Vector3.zero), "Pooled kinetic shards must fill the volley to four");
         yield return Until(() => victim.CurrentHealth < before, "The swept barrage should hit the enemy", 1.5f);
+        yield return ExpectDamage("GRAVITY WELL", before - victim.CurrentHealth);
         yield return Until(() => !fields.ContainsKey(8), "The volley and orb must expire", 2f);
         float hold = Mathf.Clamp01((float)(well.launchTime - well.started) / 5f);
         float expected = Mathf.Lerp(18f, 54f, (Mathf.Exp(3.25f * hold) - 1f) / (Mathf.Exp(3.25f) - 1f));

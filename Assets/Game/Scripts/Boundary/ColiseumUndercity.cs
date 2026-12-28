@@ -183,7 +183,8 @@ public static class ColiseumUndercity
             void Mass(float x, float bottom, float w, float h, float d, ColiseumFinish finish) =>
                 g.FinishedPanel(At(x, bottom + h * .5f, 0), new Vector3(w, h, d), frame, finish);
 
-            g.BeginTower(frame);
+            if (inner) light = ColiseumFinish.Cyan;
+            g.BeginTower(frame, atVoid: inner);
             float shoulder = height * (.64f + .045f * style);
             Mass(0, 0, width, shoulder, depth, cladding);
             float crown = height - shoulder;
@@ -265,6 +266,15 @@ public static class ColiseumUndercity
         }
     }
 
+    // Each trio starts at the low catch and branches to the left and right.
+    // Yaw is relative to the route, so the landing centers stay on the original jump arcs.
+    private static readonly (float width, float depth, float drop, float yaw)[] VoidRoofs = {
+        (10.6f, 6.2f, 47,  13), (7.2f, 9.1f, 29, -26), (8.2f, 9.8f, 41,  34),
+        ( 7.1f, 9.6f, 34,  76), (9.3f, 8.7f, 51, -19), (9.6f, 7.3f, 37, -51),
+        (11.2f, 5.8f, 53, -12), (9.4f, 8.4f, 32,  41), (9.1f, 8.6f, 44,   8),
+        ( 6.4f,10.1f, 39, -71), (8.4f, 9.2f, 48, -37), (7.3f, 9.4f, 31,  22)
+    };
+
     // Append after the architectural hull so existing baked triangle addresses stay stable.
     // Each pad gets a low catch, an inner roof and two rising paths flanking its launch lane.
     internal static void BuildVoidRecovery(ColiseumGeometry g)
@@ -274,22 +284,84 @@ public static class ColiseumUndercity
             Vector3 entry = ColiseumMobility.Entry(ColiseumDeviceKind.JumpPad, pad);
             float angle = Mathf.Atan2(entry.x, entry.z) * Mathf.Rad2Deg;
             Landing(angle, 14f, -19f, 9f);
-            Roof(angle, 23f, -16.5f, 9.5f, 39f + pad * 3f, pad * 3);
+            Roof(angle, 23f, -16.5f, pad * 3);
             for (int side = -1; side <= 1; side += 2)
             {
-                Roof(angle + side * 16f, 32f, -14.5f, 8.5f, 34f + pad * 2f + side * 4f,
-                    pad * 3 + (side < 0 ? 1 : 2));
+                Roof(angle + side * 16f, 32f, -14.5f, pad * 3 + (side < 0 ? 1 : 2));
                 Landing(angle + side * 14f, 42f, -12.5f, 10f);
                 // The ring already has a cantilever on the negative side.
                 if (side > 0) Landing(angle + 11.25f, 48f, -11.75f, 8f, 3.5f);
             }
         }
 
-        void Roof(float heading, float radius, float y, float width, float height, int variant)
+        void Roof(float heading, float radius, float y, int index)
         {
-            Quaternion frame = Quaternion.Euler(0, heading, 0);
-            g.BeginTower(frame);
-            Stack(g, ColiseumGeometry.Polar(heading, radius, y), frame, width, 8f, height, variant);
+            var (w, d, h, yaw) = VoidRoofs[index];
+            var roofFrame = Quaternion.Euler(0, heading + yaw, 0);
+            var top = ColiseumGeometry.Polar(heading, radius, y);
+            // Keep the jump target horizontal. The tilted crown's highest corner
+            // stays inside a separate breakable cap, below the landing surface.
+            float lean = index == 0 ? 19f : index == 6 ? -23f : 0f;
+            var frame = lean == 0 ? roofFrame : roofFrame * Quaternion.Euler(0, 0, lean);
+            float cap = lean == 0 ? 0 : .35f + w * .5f * Mathf.Sin(Mathf.Abs(lean) * Mathf.Deg2Rad);
+            var pivot = top - Vector3.up * cap;
+            const ColiseumFinish light = ColiseumFinish.Cyan;
+            Vector3 At(float x, float down, float z) => pivot + frame * new Vector3(x, -down, z);
+            void Tier(float x, float start, float end, float width, float depth) =>
+                g.FinishedPanel(At(x*w, (start+end)*h*.5f, 0),
+                    new Vector3(width*w, (end-start)*h, depth*d), frame, ColiseumFinish.Metal);
+            g.BeginTower(frame, atVoid: true);
+            if (cap > 0)
+                g.FinishedPanel(top - Vector3.up * (cap * .5f), new Vector3(w, cap, d), roofFrame, ColiseumFinish.Metal);
+            // A broad crown over twin prongs, a stepped keel, or a narrow waist.
+            int style = (index + index / 3) % 3;
+            float shoulder = style == 0 ? .38f : style == 1 ? .57f : .26f;
+            Tier(0, 0, shoulder, 1, 1);
+            if (style == 0)
+            {
+                Tier(-.27f, shoulder, 1, .38f, .77f);
+                Tier(.27f, shoulder, .81f, .33f, .65f);
+            }
+            else if (style == 1)
+            {
+                Tier(.11f, shoulder, .85f, .74f, .86f);
+                Tier(.21f, .85f, 1, .45f, .6f);
+            }
+            else
+            {
+                Tier(0, shoulder, .74f, .55f, .62f);
+                Tier(0, .74f, 1, .86f, .83f);
+            }
+            // Flush, segmented guidance lights and recessed window banks. These
+            // go through the tower's cladding path so cuts carry the details.
+            for (int face = 0; face < 4; face++)
+            {
+                var turn = Quaternion.Euler(0, face * 90, 0);
+                var side = frame * turn;
+                var roofSide = roofFrame * turn;
+                float span = face % 2 == 0 ? w : d;
+                float edge = (face % 2 == 0 ? d : w) * .5f;
+                Vector3 Wall(float x, float down, float inset) =>
+                    pivot + side * new Vector3(x * span, -down, edge - inset);
+                Vector3 Guide(float x, float inset) =>
+                    top + roofSide * new Vector3(x * span, .018f, edge - inset);
+                float end = .18f + .09f * ((index + face) % 3);
+                g.Quad(Guide(-.41f,.44f), Guide(-.41f,.26f), Guide(end,.26f), Guide(end,.44f), light);
+                for (int row = 0; row * 2.6f + 2.3f < shoulder*h; row++)
+                {
+                    float v = row*2.6f + 1.1f;
+                    int bays = 2 + style;
+                    for (int col = 0; col < bays; col++)
+                    {
+                        float x = -.39f + col * .8f / bays;
+                        float right = x + .68f / bays;
+                        float bottom = v + (style == 2 ? 1.15f : .45f);
+                        var tint = (index + row + face + col) % 3 == 0 ? light : ColiseumFinish.Edge;
+                        g.Quad(Wall(x,bottom,-.04f), Wall(right,bottom,-.04f),
+                            Wall(right,v,-.04f), Wall(x,v,-.04f), tint);
+                    }
+                }
+            }
             g.EndTower();
         }
 
@@ -309,10 +381,11 @@ public static class ColiseumUndercity
     {
         var yaw = Quaternion.Euler(0, (variant % 5 - 2) * 9f, 0);
         float depth = width * 0.87f;
-        g.BeginTower(yaw);
-        Stack(g, roof, yaw, width, depth, height, variant);
+        bool atVoid = roof.x * roof.x + roof.z * roof.z < 90f * 90f;
+        g.BeginTower(yaw, atVoid: atVoid);
+        Stack(g, roof, yaw, width, depth, height, variant, atVoid);
         if (!g.DrawFacade) return;
-        var lamp = cool ? ColiseumFinish.Cyan : ColiseumFinish.Magenta;
+        var lamp = cool || atVoid ? ColiseumFinish.Cyan : ColiseumFinish.Magenta;
         Vector3 At(float x, float y, float z) => roof + yaw * new Vector3(x, y, z);
         float face = -depth * 0.5f;
         g.Box(At(0, -2.1f, face), new Vector3(width + 0.45f, 1.6f, 0.45f), yaw, ColiseumFinish.Edge);
@@ -354,7 +427,7 @@ public static class ColiseumUndercity
     }
 
     private static void Stack(ColiseumGeometry g, Vector3 cap, Quaternion yaw, float w,
-        float d, float h, int variant)
+        float d, float h, int variant, bool atVoid = false)
     {
         Vector3 At(float x, float y, float z) => cap + yaw * new Vector3(x, y, z);
         void Block(float x, float y, float z, float width, float height, float depth,
@@ -366,7 +439,7 @@ public static class ColiseumUndercity
         Block(step, -h * 0.77f, 0, w * 0.76f, h * 0.38f, d * 0.86f, ColiseumFinish.Slate, true);
         Block(step * 1.4f, -h * 1.01f, 0, w * 0.48f, 0.13f * h, d * 0.58f, ColiseumFinish.Obsidian, true);
         if (!g.DrawFacade) return;
-        var accent = variant % 4 == 0 ? ColiseumFinish.Magenta : ColiseumFinish.Cyan;
+        var accent = atVoid || variant % 4 != 0 ? ColiseumFinish.Cyan : ColiseumFinish.Magenta;
         for (int face = -1; face <= 1; face += 2)
         {
             float z = face * (d * 0.5f + 0.09f);

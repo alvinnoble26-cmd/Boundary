@@ -11,7 +11,7 @@ const expiry = now => Timestamp.fromMillis(now + 3600000);
 // Reserve the complete roster in the same transaction as the last join/start.
 // Only the creation trigger can spend a server slot. Never return the roster or
 // another player's admission credential to a caller.
-async function allocate(tx, root, players, now, size, mode, cpuTrophies = null) {
+async function allocate(tx, root, players, now, size, mode, {findMatch = false, cpuTrophies = null} = {}) {
   await tx.get(root);
   const servers = root.collection("servers");
   const active = await tx.get(servers.where("active", "==", true));
@@ -26,7 +26,9 @@ async function allocate(tx, root, players, now, size, mode, cpuTrophies = null) 
   while (seats.length < size) seats.push("cpu");
   tx.create(ref, {...route, players, seats, mode,
     ...(cpuTrophies !== null ? {rankedCpu:true, cpuTrophies, cpuName:randomInt(5000)} : {}),
-    ...(size === 2 && process.env.ASCENT_REWARDS === "1" ? {ascentKey: randomBytes(32).toString("hex")} : {}),
+    // Bind the source to this allocation, independent of later tickets or room expiry.
+    ...(size === 2 && process.env.ASCENT_REWARDS === "1" ?
+      {ascentKey: randomBytes(32).toString("hex"), ascentFindMatch: findMatch} : {}),
     match: ref.id, active: true, ready: false, state: "reserved", created: now, deadline: now + 180000});
   return ref.id;
 }
@@ -112,7 +114,8 @@ async function search(tx, root, uid, body, now) {
   const rankedCpu = size === 2 && roster.length === 1 && same && ticket.leaseUntil > now &&
     body.rankedCpu === true && process.env.ASCENT_REWARDS === "1" && now - oldest >= teamFillTime;
   if (roster.length === size || (size === 4 && now - oldest >= teamFillTime) || rankedCpu) {
-    const slot = await allocate(tx, root, roster.map(p => p.id), now, size, mode, rankedCpu ? trophies : null);
+    const slot = await allocate(tx, root, roster.map(p => p.id), now, size, mode,
+      {findMatch: true, cpuTrophies: rankedCpu ? trophies : null});
     if (slot) {
       for (const peer of peers) tx.set(peer.ref, {mode, attempt: peer.get("attempt"), status: "starting", slot, expiresAt: expiry(now)});
       tx.set(ref, {...base, status: "starting", slot});

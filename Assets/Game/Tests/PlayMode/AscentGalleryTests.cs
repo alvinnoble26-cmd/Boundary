@@ -66,6 +66,7 @@ public sealed class AscentGalleryTests
             {
                 StringAssert.Contains(key,json);
                 credits++;
+                return "{}"; // Lost response. The recovery read must resume this exact gift.
             }
             else if(json.Contains("\"action\":\"opened\"")) done++;
             else StringAssert.Contains("\"action\":\"read\"",json);
@@ -84,7 +85,7 @@ public sealed class AscentGalleryTests
             Tap(view,"SHOP");
             Tap(view,"DAILY");
             var deck=Named(view,"EZ Supply deck");
-            CollectionAssert.DoesNotContain(deck.GetComponentsInChildren(Label).Select(Text),"CLAIM FREE CAPSULE");
+            CollectionAssert.DoesNotContain(deck.GetComponentsInChildren(Label).Select(Text),"OPEN");
             day=1;
             Tap(deck,"REFRESH");
             yield return null;
@@ -95,7 +96,7 @@ public sealed class AscentGalleryTests
             deck=Named(view,"EZ Supply deck");
             Assert.AreEqual(0,credits);
             yield return Capture("Daily-Ready");
-            Tap(deck,"CLAIM FREE CAPSULE");
+            Tap(deck,"OPEN");
             yield return null;
             Assert.AreEqual(1,credits);
             Assert.AreEqual(0,done);
@@ -115,7 +116,7 @@ public sealed class AscentGalleryTests
             yield return null;
             deck=Named(view,"EZ Supply deck");
             CollectionAssert.Contains(deck.GetComponentsInChildren(Label).Select(Text),"CLAIMED");
-            CollectionAssert.DoesNotContain(deck.GetComponentsInChildren(Label).Select(Text),"CLAIM FREE CAPSULE");
+            CollectionAssert.DoesNotContain(deck.GetComponentsInChildren(Label).Select(Text),"OPEN");
             Assert.AreEqual(1,credits);
             Assert.AreEqual(1,done);
             yield return Capture("Daily-Finished");
@@ -190,7 +191,7 @@ public sealed class AscentGalleryTests
             CollectionAssert.Contains(Labels(store),"10–40 SHARDS");
             Assert.IsTrue(Labels(store).Any(x=>x.StartsWith("Resets in ")));
             yield return Capture("Free-Capsule");
-            var claim=store.GetComponentsInChildren(Label).Single(x=>Text(x)=="CLAIM FREE CAPSULE").GetComponentInParent(Button);
+            var claim=store.GetComponentsInChildren(Label).Single(x=>Text(x)=="OPEN").GetComponentInParent(Button);
             Tap(claim); Tap(claim);
             Assert.AreEqual(1,writes);
             CollectionAssert.Contains(Labels(view),"SWIPE RIGHT");
@@ -200,8 +201,8 @@ public sealed class AscentGalleryTests
             Tap(view,"SHOP");
             Tap(view,"DAILY");
             store=Named(view,"EZ Supply deck");
-            CollectionAssert.DoesNotContain(Labels(store),"CLAIM FREE CAPSULE");
-            Tap(store,"RESUME OPENING");
+            CollectionAssert.Contains(Labels(store),"SAVED");
+            Tap(store,"OPEN");
             yield return null;
             Assert.AreEqual(1,writes);
             yield return Capture("Daily-Seal");
@@ -227,7 +228,7 @@ public sealed class AscentGalleryTests
             Assert.IsTrue(Labels(store).Any(x=>x.StartsWith("Next capsule in ")));
             CollectionAssert.Contains(Labels(store),"+28 SHARDS");
             CollectionAssert.DoesNotContain(Labels(store),"FREE");
-            CollectionAssert.DoesNotContain(Labels(store),"CLAIM FREE CAPSULE");
+            CollectionAssert.DoesNotContain(Labels(store),"OPEN");
             Assert.AreEqual(2,writes);
             yield return Capture("Daily-Claimed");
             Tap(Named(store,"EZ Departments"),"SUITS");
@@ -312,15 +313,17 @@ public sealed class AscentGalleryTests
         root.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
         int writes=0;
         bool enabled=false;
-        string small="$0.49";
-        Func<string,string> price=id=>id.EndsWith(".500") ? small : id.EndsWith(".2600") ? "$2.49" : "$4.99";
+        const string vault="com.alvin.entropy.shards.25000";
+        string small="$0.49",large=null,lastIntent=null;
+        Func<string,string> price=id=>id==vault ? large : id.EndsWith(".500") ? small : id.EndsWith(".2600") ? "$2.49" : "$4.99";
         Func<string,string> reply=request=>{
             if(!request.Contains("\"action\":\"read\""))
             {
                 writes++;
-                Assert.IsTrue(request.Contains("\"action\":\"intent\"") && request.Contains("com.alvin.entropy.shards.500"));
+                lastIntent=request;
+                Assert.IsTrue(request.Contains("\"action\":\"intent\""));
             }
-            string offers=enabled ? "[\"com.alvin.entropy.shards.500\",\"com.alvin.entropy.shards.2600\",\"com.alvin.entropy.shards.5300\"]" : "[]";
+            string offers=enabled ? "[\"com.alvin.entropy.shards.500\",\"com.alvin.entropy.shards.2600\",\"com.alvin.entropy.shards.5300\",\""+vault+"\"]" : "[]";
             return "{\"sandboxStore\":"+ (enabled ? "true" : "false") +",\"token\":\"fixture\",\"remaining\":[5,3,1,1],\"owned\":[],\"earned\":830,\"offers\":"+offers+"}";
         };
         try
@@ -346,7 +349,19 @@ public sealed class AscentGalleryTests
             CollectionAssert.Contains(Labels(),"BUY   /   $4.99");
             CollectionAssert.Contains(Labels(),"BUY   /   $2.49");
             CollectionAssert.Contains(Labels(),"BUY SHARDS    /    SANDBOX");
+            CollectionAssert.DoesNotContain(Labels(),"25,000 SHARDS","No Apple price, no Vault");
+            large="$19.99";
+            Tap(view,"REFRESH");
+            yield return null;
+            Assert.AreEqual(4,Labels().Count(x=>x.StartsWith("BUY   /")));
+            CollectionAssert.Contains(Labels(),"25,000 SHARDS");
+            CollectionAssert.Contains(Labels(),"BUY   /   $19.99");
             yield return Capture("Wallet");
+            Tap(view,"BUY   /   $19.99");
+            Assert.IsTrue(Labels().Any(x=>x.Contains("25,830 Shards")));
+            Assert.IsTrue(Labels().Any(x=>x.Contains("$19.99") && x.Contains("No real charge")));
+            yield return Capture("Vault-Confirm");
+            Tap(view,"CANCEL");
             Tap(view,"BUY   /   $0.49");
             Assert.IsTrue(Labels().Any(s=>s.Contains("1,330 Shards")));
             Assert.IsTrue(Labels().Any(s=>s.Contains("No real charge")));
@@ -370,12 +385,18 @@ public sealed class AscentGalleryTests
             var pay=view.GetComponentsInChildren(Label).Single(x=>Text(x)=="CONTINUE TO APP STORE").GetComponentInParent(Button);
             Tap(pay); Tap(pay);
             Assert.AreEqual(1,writes);
+            StringAssert.Contains("com.alvin.entropy.shards.500",lastIntent);
+            Tap(view,"BUY   /   $19.99");
+            pay=view.GetComponentsInChildren(Label).Single(x=>Text(x)=="CONTINUE TO APP STORE").GetComponentInParent(Button);
+            Tap(pay); Tap(pay);
+            Assert.AreEqual(2,writes);
+            StringAssert.Contains(vault,lastIntent);
             Tap(view,"BACK");
             Assert.IsTrue(Labels().Any(x=>x.Contains("Free at 50,000 trophies")));
             Tap(view,"GET SHARDS");
             Tap(view,"VIEW TROPHY ROAD");
             CollectionAssert.Contains(Labels(),"NEXT REWARD");
-            Assert.AreEqual(1,writes);
+            Assert.AreEqual(2,writes);
         }
         finally
         {
@@ -400,7 +421,7 @@ public sealed class AscentGalleryTests
         if(!UnityEngine.Object.FindFirstObjectByType<AudioListener>()) root.AddComponent<AudioListener>();
         root.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
         string owned="[]";
-        int writes=0,balance=5830;
+        int writes=0,balance=8330;
         int oldMotion=PlayerPrefs.GetInt("ascent.motion",-1);
         string purchase=null;
         Func<string,string> reply=request=>{
@@ -409,9 +430,9 @@ public sealed class AscentGalleryTests
                 writes++;
                 purchase=request;
                 if(request.Contains("\"action\":\"buy\"") && request.Contains("\"id\":\"sun_ducker\"") &&
-                    request.Contains("\"price\":5000") && balance>=5000)
+                    request.Contains("\"price\":7500") && balance>=7500)
                 {
-                    balance-=5000;
+                    balance-=7500;
                     owned="[\"turtle\",\"sun_ducker\"]";
                 }
             }
@@ -452,15 +473,15 @@ public sealed class AscentGalleryTests
             yield return Capture("Early-Turtle");
             Tap(view,"SUN DUCKER");
             yield return Capture("Skins");
-            Tap(DetailButton(view,$"{5000:N0} SHARDS"));
-            Assert.IsTrue(DetailButton(view,$"SPEND {5000:N0} SHARDS?"));
+            Tap(DetailButton(view,$"{7500:N0} SHARDS"));
+            Assert.IsTrue(DetailButton(view,$"SPEND {7500:N0} SHARDS?"));
             Tap(view,"CANCEL");
             Assert.AreEqual(0,writes);
             Tap(view,"FLIPSHRED");
-            Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x).Contains("Need 9,170 more")));
+            Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x).Contains("Need 14,170 more")));
             yield return Capture("ShardShortfall");
             Tap(view,"SOLMOLT");
-            Assert.IsNull(DetailButton(view,$"{15000:N0} SHARDS"),"Insufficient Shards must block checkout");
+            Assert.IsNull(DetailButton(view,$"{22500:N0} SHARDS"),"Insufficient Shards must block checkout");
             Tap(view,"VIEW ROAD");
             int Selected()=>(int)panel.GetField("selected",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(view);
             var road=(Array)catalog.GetField("road").GetValue(catalog.GetMethod("Load").Invoke(null,null));
@@ -494,8 +515,8 @@ public sealed class AscentGalleryTests
 
             Tap(view,"SKINS");
             Tap(view,"SUN DUCKER");
-            Tap(DetailButton(view,$"{5000:N0} SHARDS"));
-            var confirm=DetailButton(view,$"SPEND {5000:N0} SHARDS?");
+            Tap(DetailButton(view,$"{7500:N0} SHARDS"));
+            var confirm=DetailButton(view,$"SPEND {7500:N0} SHARDS?");
             Tap(confirm);
             Tap(confirm); // A queued duplicate click must not create another debit.
             Assert.AreEqual(1,writes,purchase);
@@ -505,7 +526,7 @@ public sealed class AscentGalleryTests
             Tap(view,"DONE");
             Tap(view,"REFRESH");
             Tap(view,"SUN DUCKER");
-            Assert.IsNull(DetailButton(view,$"{5000:N0} SHARDS"));
+            Assert.IsNull(DetailButton(view,$"{7500:N0} SHARDS"));
             Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x)=="In your collection"));
             Assert.AreEqual(1,writes);
         }

@@ -61,7 +61,9 @@ public static partial class ColiseumPlayScenarios
         Assert.AreEqual(.525f,(float)duration.GetValue(dash),.0001f);
         Assert.AreEqual(28.35f,dash.TravelDistance,.001f);
         Assert.AreEqual(8.1f,still * ((float)endTime.GetValue(dash) - Time.time),.001f);
-        Assert.AreEqual(3.125f,dash.CooldownDuration);
+        Assert.AreEqual(3.90625f,dash.CooldownDuration);
+        var ready = typeof(DashAbility).GetField("nextReadyTime", PrivateInstance);
+        Assert.AreEqual(dash.CooldownDuration, (float)ready.GetValue(dash) - Time.time, .001f);
         Server(dash,"ResetColiseumDash");
         rider.moveInput = Vector2.up;
         rider.rb.linearVelocity = Vector3.zero;

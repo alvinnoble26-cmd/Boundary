@@ -124,7 +124,18 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
         return outerPlatformSurfaceY;
     }
 
+    // Network ticks keep running during a cinematic. Gameplay deadlines,
+    // including falls, cooldown fields and debris, share the stopped clock.
     public double NetworkTime
+    {
+        get
+        {
+            double now = CinematicTime;
+            return now - CinematicHoldElapsed(now);
+        }
+    }
+
+    public double CinematicTime
     {
         get
         {
@@ -258,6 +269,7 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
 
     protected override void OnDestroy()
     {
+        ReleaseCinematic();
         if (ascentNetwork) ascentNetwork.onPlayerLeft -= AscentDeparture;
         base.OnDestroy();
         if (Instance == this)
@@ -266,6 +278,7 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
 
     private void FixedUpdate()
     {
+        if (CinematicPaused) return;
         SyncDysonDeck();
         if (!isServer)
             return;

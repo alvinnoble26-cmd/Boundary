@@ -131,7 +131,7 @@ public sealed partial class BoundaryMatchController
             TickRings();
             return;
         }
-        if (!round.active || (round.energized && NetworkTime >= roundResume))
+        if (!round.active || (round.energized && CinematicTime >= roundResume))
         {
             if (OverthrowActive && round.WinningIgnition)
             {
@@ -221,13 +221,14 @@ public sealed partial class BoundaryMatchController
             round.carrier = 0;
             round.ball = round.ship;
             round.energized = true;
-            round.ignitionTime = NetworkTime;
+            round.ignitionTime = CinematicTime;
             ballVelocity = shipVelocity = Vector3.zero;
             bool winning = OverthrowActive && round.WinningIgnition;
             roundResume = round.ignitionTime + (winning ? StarMatchState.WinningResultDelay : StarMatchState.AbsorptionEnd);
             var victor = lastTouch == 1 ? cyan : orange;
             if (winning && victor && victor.GetComponent<PlayerAbilities>().EquippedSkinId == "stripes")
-                roundResume = NetworkTime;
+                roundResume = round.ignitionTime;
+            ServerHoldCinematic(roundResume);
             if (TutorialStep == StarLesson.Score && round.WinningIgnition)
             {
                 TutorialStep = StarLesson.Complete;
@@ -532,7 +533,7 @@ public sealed partial class BoundaryMatchController
 
     internal void StartStarCharge(BoundaryPlayerState fighter)
     {
-        if (!isServer || !fighter || fighter.Respawning || !round.active || round.energized ||
+        if (!isServer || CinematicPaused || !fighter || fighter.Respawning || !round.active || round.energized ||
             round.chargeStarted>0 || !CarryingStar(fighter)) return;
         round.chargeStarted=NetworkTime;
         PublishStars();
@@ -540,7 +541,7 @@ public sealed partial class BoundaryMatchController
 
     internal void CancelStarCharge(BoundaryPlayerState fighter)
     {
-        if (!isServer || !fighter || !round.active || round.energized || !CarryingStar(fighter) ||
+        if (!isServer || CinematicPaused || !fighter || !round.active || round.energized || !CarryingStar(fighter) ||
             !Participant(fighter) || round.chargeStarted <= 0) return;
         round.chargeStarted = 0;
         PublishStars();
@@ -548,7 +549,7 @@ public sealed partial class BoundaryMatchController
 
     internal bool ServerStarAction(BoundaryPlayerState who, bool throwing, Vector3 aim, bool soft)
     {
-        if (!isServer || !StarObjectivesEnabled || !round.active || round.energized || resultDelivered ||
+        if (!isServer || CinematicPaused || !StarObjectivesEnabled || !round.active || round.energized || resultDelivered ||
             !who || who.Respawning || !Participant(who) || who.State == BoundaryKnockoutState.Consumed ||
             who.CurrentHealth <= 0) return false;
         int side = Side(who);

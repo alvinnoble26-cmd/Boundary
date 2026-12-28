@@ -24,7 +24,7 @@ public partial class PlayerAbilities
         (!CityDomainActive && CityCharge >= CityCombatKit.DomainCapacity);
 
     private static bool CityPhaseFrozen => BoundarySkyline.Enabled && BoundaryMatchController.Instance != null &&
-        BoundaryMatchController.Instance.PhaseBreakFrozen;
+        (BoundaryMatchController.Instance.PhaseBreakFrozen || BoundaryMatchController.Instance.CinematicPaused);
 
     public bool CityCastLocked
     {
@@ -32,7 +32,7 @@ public partial class PlayerAbilities
         {
             if (!BoundarySkyline.Enabled) return false;
             var match = BoundaryMatchController.Instance;
-            if (match == null || match.PhaseBreakFrozen || Time.time < cityStunnedUntil) return true;
+            if (match == null || match.CinematicPaused || match.PhaseBreakFrozen || Time.time < cityStunnedUntil) return true;
             if (cityState == null) cityState = GetComponent<BoundaryPlayerState>();
             return cityState == null || cityState.Respawning || match.CarryingStar(cityState) || cityState.State == BoundaryKnockoutState.Consumed ||
                 (match.Phase == BoundaryPhase.Waiting && !(GameManager.I != null && GameManager.I.IsPlayground));
@@ -233,6 +233,7 @@ public partial class PlayerAbilities
             while (Time.fixedTimeAsDouble + .000001 < contact);
         }
         else yield return new WaitForSeconds(CityCombatKit.ClashWindow);
+        while (BoundaryMatchController.GameplayPaused) yield return null;
         cityMelee = null;
         if (CityCastLocked) yield break;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
@@ -258,7 +259,7 @@ public partial class PlayerAbilities
                 Mathf.Abs(origin.y - foe.transform.position.y) >= 3f ||
                 !SliceAbility.IsInSlash(origin,direction,foe.transform.position) ||
                 Physics.Linecast(origin,foe.transform.position,1<<3,QueryTriggerInteraction.Ignore) ||
-                !foe.ServerTryApplyCityHit(caster, SliceAbility.Damage)) continue;
+                !foe.ServerTryApplyCityHit(caster, SliceAbility.Damage, Vector3.zero, AbilityId.Slice)) continue;
             if (!hit) caster.ServerPushOwner(AbilityKnockback.SliceAttacker(direction));
             hit = true;
             foe.ServerPushOwner(AbilityKnockback.SliceVictim(origin,direction,foe.transform.position));
@@ -324,7 +325,7 @@ public partial class PlayerAbilities
                 if ((damaged & bit) != 0 || !CityCombatKit.WaveCanReach(foe.transform.position, from, to, 1 << 3) ||
                     CityFractureWorld.ShieldBlocks(foe,from)) continue;
                 damaged |= bit;
-                if (foe.ServerTryApplyCityHit(caster,SliceAbility.Damage*1.4f))
+                if (foe.ServerTryApplyCityHit(caster,SliceAbility.Damage*1.4f, Vector3.zero, AbilityId.Slice))
                     foe.ServerPushOwner(direction*12f);
             }
             if (stopped) yield break;
@@ -399,7 +400,8 @@ public partial class PlayerAbilities
 #endif
         while (elapsed < CityCombatKit.WaveRange / CityCombatKit.WaveSpeed && wave != null)
         {
-            if (!CityPhaseFrozen) elapsed += Time.deltaTime;
+            if (CityPhaseFrozen) { yield return null; continue; }
+            elapsed += Time.deltaTime;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
             Vector3 from=origin+direction*previousTravel;
             float step=CityCombatKit.WaveSpeed*elapsed-previousTravel;

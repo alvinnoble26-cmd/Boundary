@@ -18,6 +18,7 @@ public static class ControlLayoutSettings
     public const float DefaultCameraFieldOfView = 80f;
     public const float MinimumCameraFieldOfView = 60f;
     public const float MaximumCameraFieldOfView = 110f;
+    private const float DefaultAbilityScale = 1.10f;
 
     private const string PreferenceKey = "settings.mobileControlLayout.v1";
     private const string SensitivityPreferenceKey = "settings.cameraSensitivity";
@@ -27,6 +28,18 @@ public static class ControlLayoutSettings
     private static float cachedCameraFieldOfView = float.NaN;
 
     public static bool HasSavedLayout => PlayerPrefs.HasKey(PreferenceKey);
+
+    private static float SafeAspect
+    {
+        get
+        {
+            Rect safe = SafeAreaFitter.SimulatedSafeArea ?? Screen.safeArea;
+            return safe.width / Mathf.Max(1f, safe.height);
+        }
+    }
+
+    // A compact landscape viewport needs extra room to the left of Move for Dash.
+    private static float DefaultMoveX => SafeAspect < 1.55f ? .14f : .12f;
 
     [Serializable]
     public class ControlEntry
@@ -86,11 +99,11 @@ public static class ControlLayoutSettings
             cameraFieldOfView = DefaultCameraFieldOfView,
             controls = new List<ControlEntry>
             {
-                new ControlEntry("Move", 0.150f, 0.266f),
+                ColiseumMap.Selected ? new ControlEntry("Move", DefaultMoveX, .205f) : new ControlEntry("Move", .150f, .266f),
                 ColiseumMap.Selected ? new ControlEntry("Jump", 0.89f, 0.55f, 0.66f) : new ControlEntry("Jump", 0.893f, 0.190f),
-                ColiseumMap.Selected ? new ControlEntry("A1", 0.65f, 0.345f) : new ControlEntry("A1", 0.906f, 0.491f),
-                ColiseumMap.Selected ? new ControlEntry("A2", 0.77f, 0.345f) : new ControlEntry("A2", 0.760f, 0.407f),
-                ColiseumMap.Selected ? new ControlEntry("A3", 0.89f, 0.345f) : new ControlEntry("A3", 0.724f, 0.167f),
+                ColiseumMap.Selected ? new ControlEntry("A1", 0.65f, 0.345f, DefaultAbilityScale) : new ControlEntry("A1", 0.906f, 0.491f),
+                ColiseumMap.Selected ? new ControlEntry("A2", 0.77f, 0.345f, DefaultAbilityScale) : new ControlEntry("A2", 0.760f, 0.407f),
+                ColiseumMap.Selected ? new ControlEntry("A3", 0.89f, 0.345f, DefaultAbilityScale) : new ControlEntry("A3", 0.724f, 0.167f),
                 new ControlEntry(CancelControlId, 0.906f, 0.735f),
                 new ControlEntry(CrosshairControlId, 0.5f, 0.5f)
             }
@@ -250,16 +263,17 @@ public static class ControlLayoutSettings
 
     internal static float FanUnit(float height) => height * .112f;
 
-    internal static Vector2 FanCenter(int slot, float unit)
+    internal static Vector2 FanCenter(int slot, float unit, float scale = 1f)
     {
         float angle = (90f + slot * 45f) * Mathf.Deg2Rad;
-        Vector2 center = new Vector2(-1.43f, 1.65f) * unit;
-        return slot < 0 ? center : center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (1.87f * unit);
+        // Leave a narrow inset around Jump and keep each enlarged sector concentric.
+        Vector2 center = new Vector2(-1.13f, 1.13f) * unit;
+        return slot < 0 ? center : center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (1.87f * unit * scale);
     }
 
     internal static void ConfigureFanControl(RectTransform control, int slot, float unit, float scale)
     {
-        control.anchoredPosition = FanCenter(slot, unit);
+        control.anchoredPosition = FanCenter(slot, unit, scale);
         float size = unit * scale;
         control.sizeDelta = Vector2.one * size * (slot < 0 ? 1.40f : .95f);
         var arc = control.GetComponentInChildren<ColiseumTouchArc>(true);
@@ -334,7 +348,7 @@ public static class ControlLayoutSettings
         float unit = safe.height * .1f;
         float dpi = Application.isMobilePlatform && Screen.dpi > 0f
             ? Screen.dpi : new Vector2(Screen.width, Screen.height).magnitude / 6f;
-        float diameter = Mathf.Max(1.55f * unit, dpi * 10f / (25.4f * Mathf.Max(.1f, canvasScale)));
+        float diameter = Mathf.Max(1.4f * unit, dpi * 9.6f / (25.4f * Mathf.Max(.1f, canvasScale)));
         float radius = diameter * .5f;
         Vector2 center = abilityTop + Vector2.up * (radius + .53f * unit);
         center.x = Mathf.Clamp(center.x, safe.xMin + radius, safe.xMax - radius);
@@ -344,10 +358,15 @@ public static class ControlLayoutSettings
 
     internal static Vector2 BaseControlOffset(int slot, float unit, float moveRadius)
     {
-        return slot < 2
-            ? new Vector2((slot == 0 ? -.86f : .86f) * unit, moveRadius + 1.58f * unit)
-            : new Vector2(-5.55f, 1.85f) * unit;
+        if (slot < 2)
+            return new Vector2((slot == 0 ? -.98f : .98f) * unit, moveRadius + 1.92f * unit);
+
+        // The centered health readout extends beneath Slice on narrower phones.
+        return new Vector2(-5.36f, SafeAspect < 1.85f ? 1.72f : 1.12f) * unit;
     }
+
+    // Saved scales stay relative to the original diameters.
+    internal static float DefaultBaseControlScale(int slot) => slot < 2 ? 1.15f : 1f;
 
     internal static float BaseControlDiameter(int slot, float unit) => (slot < 2 ? 1.32f : 1.62f) * unit;
 
@@ -361,6 +380,15 @@ public static class ControlLayoutSettings
             AdaptOriginalControl(layout, "A2", 0.760f, 0.407f, 0.77f, 0.345f);
             AdaptOriginalControl(layout, "A3", 0.724f, 0.167f, 0.89f, 0.345f);
             AdaptOriginalControl(layout, "Jump", 0.893f, 0.190f, 0.89f, 0.55f, 0.66f);
+            AdaptOriginalControl(layout, "Move", .15f, .266f, DefaultMoveX, .205f);
+            for (int slot = 0; slot < 3; slot++)
+            {
+                var original = DefaultFanEntry(slot);
+                var entry = layout.Find(original.id);
+                if (entry != null && Mathf.Approximately(entry.scale, 1f) &&
+                    Mathf.Approximately(entry.x, original.x) && Mathf.Approximately(entry.y, original.y))
+                    entry.scale = DefaultAbilityScale;
+            }
         }
     }
 

@@ -11,8 +11,8 @@ public sealed class ChargeAbility : MonoBehaviour, IAbility
     public const float FirstTickDelay = 2f;
     public const float SecondTickDelay = 2f;
     public const float ExplosionRadius = 15f;
-    public const float FirstTickDamage = 5f;
-    public const float SecondTickDamage = 7f;
+    public const float FirstTickDamage = 10f;
+    public const float SecondTickDamage = 14f;
     public const float ProjectileSpeed = 54f;
     public const float ProjectileRadius = 0.38f;
     public const float TargetCenterHeight = 0.8f;

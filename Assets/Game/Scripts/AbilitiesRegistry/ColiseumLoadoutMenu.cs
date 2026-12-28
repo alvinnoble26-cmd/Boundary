@@ -9,7 +9,7 @@ public sealed class ColiseumLoadoutMenu : MonoBehaviour
     private readonly Image[] cards = new Image[ColiseumCosmicAbility.Tactical.Length];
     private TextMeshProUGUI selection;
     private readonly TextMeshProUGUI[] baseTitles = new TextMeshProUGUI[3];
-    private static readonly string[] actions = { $"Dash · {DashAbility.ColiseumCooldownSeconds}s", $"Grapple · {GrappleAbility.CooldownSeconds}s", "Slice · 1s" };
+    private static readonly string[] actions = { $"Dash · {DashAbility.ColiseumCooldownSeconds:0.##}s", $"Grapple · {GrappleAbility.CooldownSeconds:0.##}s", "Slice · 1s" };
 
 
     internal static void Install(Transform parent)

@@ -6,6 +6,7 @@ const priced=[...shop,...skins.filter(x=>x.amount>0)];
 // Earlier builds could sell or award these four characters. Only the offline
 // auditor accepts the former prices. Current checkout always uses ascent.json.
 const formerPrices={sun_ducker:[2500,5000],stripes:[2500,5000],burponaut:[5000,10000],flipshred:[7500,15000]};
+const [iconPrice,rarePrice,epicPrice]=["icon-1","rare-1","epic-1"].map(id=>shop.find(x=>x.id===id).amount);
 const assert=require("node:assert/strict");
 const day=ms=>Math.floor(ms/86400000);
 // Pre-level receipts used these 44 fixed grants and 50 thousand-trophy draws.
@@ -16,6 +17,7 @@ function priorGrant(at) {
 function audit({snapshot,ledger}) {
   const ids=new Set(),days=new Set(),items=new Set();
   let earned=0,paid=0,trophies=0,boxes=0,credits=0,choices=0,wins=0,rounds=0,limit=0;
+  let privateInFirstTen=false;
   let income=0,icon=null,rare=null,epic=null,firstBuy=null,thousand=null,ownerGrant=false;
   for(const e of [...ledger].sort((a,b)=>(a.ended??a.time)-(b.ended??b.time))) {
     assert.ok(e.eventId && !ids.has(e.eventId) && e.version===1,"duplicate or invalid receipt");
@@ -29,7 +31,9 @@ function audit({snapshot,ledger}) {
         continue;
       }
       if (typeof e.won==="boolean") {
-        assert.equal(e.trophies,Math.max(0,Math.min(e.won?10:3,road.at(-1).at-trophies)));
+        // Historical receipts predate the eligibility marker and retain their original award.
+        const gain=e.ascentFindMatch===false ? 0 : e.won?10:3;
+        assert.equal(e.trophies,Math.max(0,Math.min(gain,road.at(-1).at-trophies)));
         assert.deepEqual(e.capsules.map(c=>c.shards),e.drops);
         for(const [i,c] of e.capsules.entries()) {
           assert.equal(c.id,e.slot+"-"+i);
@@ -39,6 +43,7 @@ function audit({snapshot,ledger}) {
       } else assert.ok([3,10].includes(e.trophies));
       assert.equal(e.shards,e.match+e.daily+e.milestones+e.drops.reduce((s,x)=>s+x,0));
       rounds++;
+      if(rounds<=10 && e.ascentFindMatch===false) privateInFirstTen=true;
       if(e.won ?? e.trophies===10) wins++;
       days.add(day(e.ended));
       earned+=e.shards;
@@ -49,9 +54,9 @@ function audit({snapshot,ledger}) {
       assert.ok(Number.isInteger(granted) && granted>=0 && granted<=crossed);
       credits+=granted;
       boxes+=e.drops.length;
-      if(income>=100) icon??=rounds;
-      if(income>=2500) rare??=days.size;
-      if(income>=5000) epic??=days.size;
+      if(income>=iconPrice) icon??=rounds;
+      if(income>=rarePrice) rare??=days.size;
+      if(income>=epicPrice) epic??=days.size;
       if(trophies>=1000) thousand??=days.size;
     } else if(e.source==="daily") {
       const date=new Date(e.time).toISOString().slice(0,10).replaceAll("-","");
@@ -113,7 +118,9 @@ function audit({snapshot,ledger}) {
       if(e.source==="choose") choices++;
       else {
         const cost=-e.earned-e.paid;
-        assert.ok(priced.find(x=>x.id===e.id)?.amount===cost ||
+        const item=priced.find(x=>x.id===e.id);
+        // The last catalog charged exactly two thirds of today's quote.
+        assert.ok(item && (item.amount===cost || item.amount*2===cost*3) ||
           (Object.hasOwn(formerPrices,e.id) && formerPrices[e.id].includes(cost)));
         if(e.paid===0) firstBuy??=days.size;
       }
@@ -127,7 +134,8 @@ function audit({snapshot,ledger}) {
   }
   assert.deepEqual([earned,paid,trophies,boxes,credits-choices],
     [snapshot.earned,snapshot.paid,snapshot.trophies+(snapshot.trophyOverflow||0),snapshot.boxes,snapshot.choices],"wallet mismatch");
-  assert.ok(earned>=0 && paid>=0 && (ownerGrant || snapshot.manualRoad || snapshot.roadClaims || rounds<3 || (icon && icon<=3)));
+  // The 150-Shard floor includes Road grants. Private rooms cannot guarantee those.
+  assert.ok(earned>=0 && paid>=0 && (ownerGrant || snapshot.manualRoad || snapshot.roadClaims || rounds<10 || privateInFirstTen || (icon && icon<=10)));
   const left=priced.filter(x=>!snapshot.owned.includes(x.id));
   const first=days.values().next().value;
   return {rounds,wins,activeDays:days.size,icon,rare,epic,firstBuy,thousand,limit,

@@ -194,7 +194,7 @@ public partial class PlayerAbilities
     internal void StarButton(bool throwing, Vector3 direction, bool soft)
     {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
-        if (isOwner && isSpawned && ColiseumMap.Selected)
+        if (isOwner && isSpawned && ColiseumMap.Selected && !BoundaryMatchController.GameplayPaused)
         {
             if (throwing && starBow)
             {

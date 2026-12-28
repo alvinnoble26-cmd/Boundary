@@ -675,7 +675,11 @@ public static partial class ColiseumPlayScenarios
 
     public static IEnumerator DysonAbsorptionRestoresFollowCamera()
     {
-        yield return StartHost(liveCombat: true);
+        yield return StartHost(liveCombat: true, tactical: new[] { AbilityId.AttractThrow });
+        var kit = rider.GetComponent<PlayerAbilities>();
+        var fields = (PurrNet.SyncDictionary<int, CosmicFieldState>)typeof(PlayerAbilities)
+            .GetField("cosmicFields", PrivateInstance).GetValue(kit);
+        CosmicFieldState well = default;
         var match = BoundaryMatchController.Instance;
         var owner = rider.GetComponent<BoundaryPlayerState>();
         var view = Object.FindFirstObjectByType<DysonObjectiveView>();
@@ -690,22 +694,49 @@ public static partial class ColiseumPlayScenarios
             Assert.IsTrue((bool)Server(match, "ServerStarAction", owner, false, Vector3.forward, false));
             Place(rider, match.Stars.ship + Vector3.up * 4f);
             Assert.IsTrue((bool)Server(match, "ServerStarAction", owner, true, Vector3.down, false));
+            if (point == 1)
+            {
+                Assert.IsTrue((bool)Server(kit, "ServerGravityWell", 0, Vector3.up, false));
+                Assert.IsTrue(fields.TryGetValue(8, out well));
+            }
             yield return Until(() => match.Stars.energized, "Ignition was not replicated", 2);
             var state = match.Stars;
             var home = state.ship;
-            yield return Until(() => (match.NetworkTime - state.ignitionTime) >= 1.8f, "Siphon never started", 3);
+            yield return null;
+            var frozenPosition = rider.rb.position;
+            var frozenVelocity = rider.rb.linearVelocity;
+            double clock = match.NetworkTime;
+            Assert.IsTrue(rider.GetComponent<PlayerAbilities>().CityCastLocked);
+            yield return Until(() => (match.CinematicTime - state.ignitionTime) >= 1.8f, "Siphon never started", 3);
+            Assert.AreEqual(0f, Time.timeScale);
+            Assert.AreEqual(clock, match.NetworkTime, .003);
+            Assert.AreEqual(frozenPosition, rider.rb.position);
+            Assert.AreEqual(frozenVelocity, rider.rb.linearVelocity);
+            if (point == 1)
+            {
+                Assert.IsTrue(fields.TryGetValue(8, out var held));
+                Assert.AreEqual(well.serial, held.serial);
+                Assert.AreEqual(well.started, held.started);
+                Assert.IsFalse(held.launched);
+                Assert.IsFalse((bool)Server(kit, "ServerGravityWell", 0, well.first.point, true),
+                    "Reject a launch during absorption");
+            }
             Assert.Greater(hull.position.y, home.y + 2f);
             Assert.Less(hull.localScale.x, .7f);
             Assert.That(camera.fieldOfView, Is.EqualTo(point == 1 ? 58f : 44f).Within(1f));
             Assert.AreEqual(GameManager.GameState.Playing, GameManager.I.State);
             float cameraEnd = point == 1 ? 2.4f : 3.4f;
-            yield return Until(() => (match.NetworkTime - state.ignitionTime) >= cameraEnd, "Shot never ended", 3);
+            yield return Until(() => (match.CinematicTime - state.ignitionTime) >= cameraEnd, "Shot never ended", 3);
             yield return null;
             Assert.That(camera.fieldOfView, Is.EqualTo(gameplayFov).Within(1f));
             if (point == 1)
             {
                 yield return Until(() => !match.Stars.energized, "Round did not reset", 2);
                 yield return new WaitForEndOfFrame();
+                Assert.AreEqual(1f, Time.timeScale);
+                Assert.IsTrue(fields.TryGetValue(8, out var resumed));
+                Assert.AreEqual(well.serial, resumed.serial, "The active ability must survive the score");
+                Assert.That(match.NetworkTime - resumed.started, Is.InRange(0d, .6d));
                 Assert.That(hull.localScale.x, Is.EqualTo(1f).Within(.001f));
                 Assert.That(Vector3.Distance(hull.position, match.Stars.ship), Is.LessThan(1f));
             }
@@ -999,8 +1030,11 @@ public static partial class ColiseumPlayScenarios
         inputSettings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
         var device = InputSystem.AddDevice<Touchscreen>();
         var oldSafe = SafeAreaFitter.SimulatedSafeArea;
+        const string layoutKey = "settings.mobileControlLayout.v1";
+        string savedLayout = PlayerPrefs.GetString(layoutKey, "");
         try
         {
+            PlayerPrefs.DeleteKey(layoutKey);
             using (var menuView = new PhoneViewport(1950,900))
             {
                 SafeAreaFitter.SimulatedSafeArea = new Rect(84,28,1782,872);
@@ -1017,8 +1051,8 @@ public static partial class ColiseumPlayScenarios
                 yield return Until(()=>Object.FindFirstObjectByType<ColiseumLoadoutMenu>(),"Touch navigation did not reach loadout",3);
                 yield return new WaitForSecondsRealtime(1.1f);
                 var loadout = Object.FindFirstObjectByType<ColiseumLoadoutMenu>();
-                Assert.AreEqual("Dash · 3.125s", loadout.transform.Find("Base kit controls/Dash base move/Action").GetComponent<TMPro.TMP_Text>().text);
-                Assert.AreEqual("Grapple · 3.75s", loadout.transform.Find("Base kit controls/Grapple base move/Action").GetComponent<TMPro.TMP_Text>().text);
+                Assert.AreEqual("Dash · 3.91s", loadout.transform.Find("Base kit controls/Dash base move/Action").GetComponent<TMPro.TMP_Text>().text);
+                Assert.AreEqual("Grapple · 4.69s", loadout.transform.Find("Base kit controls/Grapple base move/Action").GetComponent<TMPro.TMP_Text>().text);
                 yield return CaptureDomainView("mobile-loadout-notch");
                 LoadoutManager.I.Clear();
                 var list = Object.FindFirstObjectByType<ColiseumLoadoutMenu>().transform.Find("Tactical abilities/Cards");
@@ -1060,6 +1094,13 @@ public static partial class ColiseumPlayScenarios
                         float pixelsPerUnit=rect.width/c.rect.width;
                         hitSize=(arc.inner==0 ? 2*arc.outer : Mathf.Min(arc.outer-arc.inner,
                             (arc.inner+arc.outer)*.5f*arc.span*Mathf.Deg2Rad))*pixelsPerUnit;
+                        if (arc.inner == 0)
+                        {
+                            float radius = hitSize * .5f;
+                            Assert.That(safe.xMax - rect.center.x - radius, Is.InRange(1f, safe.height * .02f));
+                            Assert.That(rect.center.y - radius - safe.yMin, Is.InRange(1f, safe.height * .02f));
+                        }
+                        else Assert.Greater(hitSize, safe.height * .155f);
                     }
                     smallest=Mathf.Min(smallest,hitSize*millimetres);
                     Assert.IsTrue(safe.Contains(rect.min) && safe.Contains(rect.max),c.name+" outside safe area "+rect);
@@ -1069,11 +1110,16 @@ public static partial class ColiseumPlayScenarios
                         Assert.NotNull(c.GetComponent<CircleGraphic>());
                         Assert.That(rect.center.x, Is.EqualTo(occupied[3].center.x).Within(1f));
                         Assert.Greater(rect.yMin, occupied[3].yMax);
-                        Assert.GreaterOrEqual(Mathf.Min(rect.width,rect.height)*millimetres,9.5f);
+                        Assert.That(hitSize * millimetres, Is.InRange(9.5f, 10.3f));
                     }
                     occupied.Add(rect);
                 }
                 Assert.GreaterOrEqual(smallest,7f,"Combat touch target below 7 mm");
+                var health = GameObject.Find("Health Value").GetComponent<RectTransform>();
+                var healthCorners = new Vector3[4];
+                health.GetWorldCorners(healthCorners);
+                var readout = Rect.MinMaxRect(healthCorners[0].x, healthCorners[0].y, healthCorners[2].x, healthCorners[2].y);
+                Assert.IsFalse(occupied[2].Overlaps(readout), "Slice covers the health readout");
                 var grapple=controls[1].GetComponent<AbilityReleaseButton>();
                 Vector2 right=occupied[1].center;
                 var stick=grapple.GetComponentInParent<Canvas>().transform.Find("Image");
@@ -1199,6 +1245,8 @@ public static partial class ColiseumPlayScenarios
         }
         finally
         {
+            if (savedLayout.Length == 0) PlayerPrefs.DeleteKey(layoutKey);
+            else PlayerPrefs.SetString(layoutKey, savedLayout);
             SafeAreaFitter.SimulatedSafeArea = oldSafe;
             InputSystem.RemoveDevice(device);
             inputSettings.editorInputBehaviorInPlayMode = oldFocus;

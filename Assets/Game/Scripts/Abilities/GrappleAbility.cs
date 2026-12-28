@@ -5,7 +5,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     public AbilityId Id => AbilityId.Grapple;
     public float CooldownDuration => CooldownSeconds;
     public bool IsActive => active;
-    public const float CooldownSeconds = 3.75f;
+    public const float CooldownSeconds = 4.6875f;
     private const float FullTensionDistance = 50f;
     public const float MaximumRange = FullTensionDistance * 1.5f * .85f;
     public const float MaximumActiveDuration = 4f;
@@ -15,11 +15,10 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     public const float TraversalAcceleration = 360f;
     private const float SwingSteeringAcceleration = 38f;
     public const float ReleaseDistance = 4f;
-    public static bool IsOutsideCentralVoid(Vector3 point) =>
-        point.y >= ColiseumVortex.LandingY || point.x * point.x + point.z * point.z >= 50f * 50f;
+    // The void contains solid recovery towers and decks below the rim. The
+    // validated ray hit determines whether there is anything to hook there.
     public static bool IsColiseumAnchor(Vector3 point) =>
-        point.x * point.x + point.z * point.z <= ColiseumTerraces.OuterRadius * ColiseumTerraces.OuterRadius &&
-        IsOutsideCentralVoid(point);
+        point.x * point.x + point.z * point.z <= ColiseumTerraces.OuterRadius * ColiseumTerraces.OuterRadius;
 
     private const float CableSpeed = 160f;
     private const float MinimumCableTravelTime = 0.06f;
@@ -133,7 +132,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
 
     internal void FollowMovingSupport(Vector3 point)
     {
-        if (!active || movable || target != null || !IsOutsideCentralVoid(point))
+        if (!active || movable || target != null || !IsColiseumAnchor(point))
             return;
 
         // A terrain support can arrive after the cast RPC. Bind only near its confirmed hit.
@@ -223,6 +222,18 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
     {
         Transform basis=movement.orientation ? movement.orientation : movement.transform;
         return Vector3.ClampMagnitude(basis.right*movement.moveInput.x + basis.forward*movement.moveInput.y,1);
+    }
+
+    public static Vector3 CloseCatchVelocity(Vector3 velocity, Vector3 offset)
+    {
+        // Cover the short gap in about 0.12 seconds. Keep lateral momentum and
+        // avoid stacking another launch on a fighter already flying toward it.
+        float distance = offset.magnitude;
+        if (distance < .1f) return velocity;
+        Vector3 inward = offset / distance;
+        float speed = Mathf.Min(distance / .12f, MinimumTraversalSpeed);
+        float boost = Mathf.Clamp(speed - Vector3.Dot(velocity, inward), 0f, MinimumTraversalSpeed);
+        return Vector3.ClampMagnitude(velocity + inward * boost, MaximumTraversalSpeed);
     }
 
     public static Vector3 CalculateTraversalVelocity(Vector3 currentVelocity, Vector3 anchorOffset,

@@ -13,7 +13,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
     {
         "<b>TELEPORT</b>  •  4s cooldown\nAim where you want to go, then activate. After a 0.25s wind-up, you teleport to a valid open destination. A failed destination still uses the cooldown.",
         // Slide is currently disabled and intentionally omitted from the guide.
-        $"<b>DASH</b>  •  {DashAbility.ColiseumCooldownSeconds}s cooldown\nUse on the ground or in the air. Dash immediately in your movement/aim direction for a 0.5s burst while preserving useful sideways momentum.",
+        $"<b>DASH</b>  •  {DashAbility.ColiseumCooldownSeconds:0.##}s cooldown\nUse on the ground or in the air. Dash immediately in your movement/aim direction for a 0.5s burst while preserving useful sideways momentum.",
         "<b>BLACK HOLE</b>  •  3.5s cooldown\nThrow a five-second black hole straight along your aim. It damages players immediately on contact and can consume movable arena cubes. Each loadout spawn carries five throws.",
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>ATTRACT</b>\nRip nearby city panels inward. Debris orbits as a shield for two seconds, then launches toward your aim.",
@@ -25,7 +25,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
 #else
         "<b>REPEL</b>  •  3s cooldown\nSurround yourself with a red repulsion field. It builds up for 0.5s, during which you are immune to all damage, then bursts, pushing players, hazards, and movable objects away from you; lighter and closer objects move the most.",
 #endif
-        $"<b>GRAPPLE</b>  •  {GrappleAbility.CooldownSeconds}s cooldown\nAim at a valid surface or movable target within {GrappleAbility.MaximumRange}m. Pull yourself to a surface or pull a movable target toward you. Jump to release while keeping your momentum.",
+        $"<b>GRAPPLE</b>  •  {GrappleAbility.CooldownSeconds:0.##}s cooldown\nAim at a valid surface or movable target within {GrappleAbility.MaximumRange}m. Pull yourself to a surface or pull a movable target toward you. Jump to release while keeping your momentum.",
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>HOLLOW</b>\nAim and release to charge the City Carver. The beam vaporizes a corridor, throws molten rim fragments into stasis and blacks out damaged sectors.",
 #else
@@ -37,7 +37,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
         "<b>VOID</b>  •  45s cooldown\nAvailable when your health is higher than your opponent's (always available in Practice). For 15s you become immune and faster while the opponent slows and is pulled strongly toward the domain black hole. Only you see the enemy highlighted with a bright cyan glow.",
 #endif
         "<b>BULLSEYE</b>  •  2s cooldown\nHold to mark your opponent, aim with the crosshair, then release to throw a very fast knife with unlimited reach. Hit the center for 12 damage or the surrounding ring for 7 damage; hits outside the ring deal no damage.",
-        "<b>CHARGE</b>  •  7s cooldown\nHold the electrified Frost Sword, aim, then release. A blue magic ball charges for 1s and travels for 2s before exploding in a 15m radius for 5 damage. Two seconds later it destabilizes for a second 7-damage tick. Both players, including the caster, can be damaged.",
+        $"<b>CHARGE</b>  •  {ChargeAbility.CooldownSeconds}s cooldown\nHold the electrified Frost Sword, aim, then release. The orb explodes in a {ChargeAbility.ExplosionRadius}m radius for {ChargeAbility.FirstTickDamage} damage, then deals {ChargeAbility.SecondTickDamage} more {ChargeAbility.SecondTickDelay}s later. Both blasts can hurt the caster.",
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>SLICE</b>\nTap for a melee arc. Opposing swings can clash. Hold for a third of a second, then release a flying crescent that shears buildings and scatters shards.",
 #else

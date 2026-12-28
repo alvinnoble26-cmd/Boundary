@@ -68,7 +68,7 @@ public partial class PlayerMovement
     private void ReceiveCityInput(Vector2 stick, float yaw, bool held, ushort sequence, ushort jumpId)
     {
         float now = Time.unscaledTime;
-        if (!isServer || !BoundarySkyline.Enabled || IsCpuControlled || (boundaryState && boundaryState.Respawning) || !IsValidCityInput(stick, yaw) ||
+        if (!isServer || BoundaryMatchController.GameplayPaused || !BoundarySkyline.Enabled || IsCpuControlled || (boundaryState && boundaryState.Respawning) || !IsValidCityInput(stick, yaw) ||
             (hasReceived && (now - lastReceive < CityInputInterval * 0.45f ||
              !IsNewCitySequence(sequence, receiveSequence)))) return;
 
@@ -92,7 +92,7 @@ public partial class PlayerMovement
     // or discard a tap. Briefly repeat even a release-to-idle transition.
     public void SubmitCityInput(Vector2 stick, float yaw, bool jumpPressed, bool jumpHeld)
     {
-        if (!isSpawned || !isOwner || isServer || !BoundarySkyline.Enabled || !IsValidCityInput(stick, yaw)) return;
+        if (!isSpawned || !isOwner || isServer || BoundaryMatchController.GameplayPaused || !BoundarySkyline.Enabled || !IsValidCityInput(stick, yaw)) return;
         if (jumpPressed) jumpSequence++;
         float now = Time.unscaledTime;
         if (now < nextSend) return;

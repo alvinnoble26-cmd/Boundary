@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -10,6 +11,7 @@ internal sealed class VictoryCinematic : MonoBehaviour
     private Shot right;
     private Canvas canvas;
     private Image black, divider;
+    private RectTransform winnerNames;
     private float duration;
     private double started, reveal;
     private bool changingScene;
@@ -82,12 +84,81 @@ internal sealed class VictoryCinematic : MonoBehaviour
             divider.rectTransform.anchorMax = new Vector2(.5f,1);
             divider.rectTransform.sizeDelta = new Vector2(Mathf.Max(2f, Screen.width / 540f),0);
         }
+        // Both shots use the same seat order as their performers. Keep the
+        // overlay above the cameras but below the shared fade into results.
+        winnerNames = new GameObject("Winner names", typeof(RectTransform)).GetComponent<RectTransform>();
+        winnerNames.SetParent(transform, false);
+        winnerNames.gameObject.AddComponent<SafeAreaFitter>();
+        AddNameplate(winner, false);
+        if (teammate) AddNameplate(teammate.transform, true);
         black = Layer<Image>("Fade",transform);
         black.color = Color.clear;
         SceneManager.sceneLoaded += SceneLoaded;
         started = Time.realtimeSinceStartupAsDouble;
         Played = true;
         Debug.Log("[Victory] Playing "+skin+(teammate ? " and "+SkinFor(teammate) : "")+" in arena");
+    }
+
+    private void AddNameplate(Transform winner, bool onRight)
+    {
+        if (!winner.TryGetComponent(out BoundaryPlayerState fighter)) return;
+        winner.TryGetComponent(out AscentAppearance look);
+        var banner = look ? look.Banner : null;
+        var emote = look ? look.Emote : null;
+        Color accent = banner != null ? AscentStyle.Tint(banner.id) : new Color(1f,.76f,.28f);
+        var plate = EZ.Img(winnerNames, onRight ? "Right winner" : "Left winner",
+            EZSprites.Rounded, accent, true).rectTransform;
+        var face = EZ.Img(plate, "Backing", EZSprites.Rounded,
+            Color.Lerp(new Color(.023f,.039f,.11f), accent, .09f), true);
+        EZ.Stretch(face.rectTransform, 2, 2, 2, 2);
+
+        var label = EZ.Txt(plate, "Username", FirebaseManager.FighterName(fighter),
+            32, Color.white, TextAlignmentOptions.Center, false);
+        EZRestyle.SetupAbilityName(label);
+        label.richText = false;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.enableAutoSizing = true;
+        label.fontSizeMin = 16;
+        label.fontSizeMax = 32;
+        float nameWidth = Mathf.Clamp(Mathf.Ceil(label.preferredWidth) + 6, 54, 266);
+        float outer = banner != null ? 86 : 62;
+        // Wave extends past the face on its right, including the motion arcs.
+        float inner = emote == null ? 20 : emote.id == "road-150" ? 76 : 66;
+        float width = outer + nameWidth + inner;
+        float inward = onRight ? -1 : 1;
+        plate.sizeDelta = new Vector2(width, 64);
+        bool reportButton = Application.platform == RuntimePlatform.IPhonePlayer &&
+            GameManager.I && !GameManager.I.IsPracticeMode;
+        AnchorNameplate(plate, onRight, reportButton, new Vector2(Screen.width, Screen.height));
+        EZ.Center(label.rectTransform, new Vector2(nameWidth, 60),
+            new Vector2(inward * (outer - inner) * .5f, 0));
+
+        // Mirror the layout, never the artwork. The cup fills an empty banner slot.
+        if (banner != null)
+            PlaceMark(banner, 46);
+        else
+            AscentShopArt.Draw(plate, AscentShopArt.Design.Cup, accent,
+                inward * (34 - width * .5f), 0, 42, 42);
+        if (emote != null) PlaceMark(emote, width - (onRight ? 35 : inner - 31));
+
+        void PlaceMark(AscentCatalog.Item item, float fromEdge)
+        {
+            var mark = AscentMark.Draw(plate, item).rectTransform;
+            mark.anchoredPosition = new Vector2(inward * (fromEdge - width * .5f), 0);
+            mark.localScale = Vector3.one * .29f;
+        }
+    }
+
+    private static void AnchorNameplate(RectTransform plate, bool onRight, bool reportButton, Vector2 screen)
+    {
+        float scale = Mathf.Min(screen.x / 1500f, screen.y / 900f);
+        // The native roster flag occupies 44 + 8 points at the safe area's
+        // trailing edge. Allow up to 3 pixels per point on landscape phones.
+        float reserve = onRight && reportButton ? 52f * Mathf.Min(3f, screen.y / 320f) : 0;
+        plate.anchorMin = plate.anchorMax = plate.pivot = new Vector2(onRight ? 1 : 0, 1);
+        plate.localScale = Vector3.one * scale;
+        plate.anchoredPosition = new Vector2(onRight ? -22 * scale - reserve : 22 * scale, -20 * scale);
     }
 
     private static T Layer<T>(string label,Transform parent) where T:Graphic
@@ -133,6 +204,7 @@ internal sealed class VictoryCinematic : MonoBehaviour
         left.Stop();
         right?.Stop();
         if (divider) divider.enabled = false;
+        if (winnerNames) winnerNames.gameObject.SetActive(false);
     }
 
     internal void Cancel()

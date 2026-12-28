@@ -16,8 +16,11 @@ The local host assigns all four seats before the first team round starts.
 The normal team objective, damage protection and opponent highlights apply.
 
 The shared city kit uses a 28.35-unit moving dash and an 8.1-unit stationary dash
-at 54 units per second before collisions or carried momentum. Dash has a 3.125-second base cooldown. Grapple reaches
-63.75 units with unchanged pull strength and a 3.75-second base cooldown. Gravity Well fires
+at 54 units per second before collisions or carried momentum. Dash has a 3.90625-second base cooldown. Grapple reaches
+63.75 units with a 4.6875-second base cooldown. Solid surfaces inside the arena
+include the recovery towers and platforms below the void rim. A hook that catches
+inside the normal release distance gives one shorter pull scaled to the gap.
+The server still checks the actual ray hit, facing, range and cooldown. Gravity Well fires
 on the second press using that press’s validated aim. Only the time between
 deployment and firing counts toward damage. These rules require matching
 client and server builds. The RPC signatures and replicated fields are unchanged.

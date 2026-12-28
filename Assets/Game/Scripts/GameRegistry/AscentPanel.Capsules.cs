@@ -10,6 +10,7 @@ using UnityEngine.UI;
 
 public sealed partial class AscentPanel
 {
+    const string SealName="EZ Opening seal";
     const string RevealName="EZ Capsule reveal";
     static string TierName(int tier) => AscentCatalog.Load().capsuleLevels[tier].name;
     static readonly Color[] TierColors={
@@ -126,6 +127,19 @@ public sealed partial class AscentPanel
         return root;
     }
 
+    // Start the opening as soon as the player taps. Only the wallet can supply the prize.
+    static Image OpeningSeal(RectTransform parent,int dots)
+    {
+        var curtain=Curtain(parent,SealName);
+        int tier=Mathf.Clamp(dots-1,0,TierColors.Length-1);
+        var color=TierColors[tier];
+        Art(curtain.transform,EZSprites.SoftGlow,EZTheme.WithAlpha(color,.45f),0,36,900,900);
+        CapsuleArt(curtain.transform,color,tier,0,36,1.22f,true);
+        Text(curtain.transform,"OPENING CAPSULE…",34,IceBlue,0,-216,750,70);
+        Cue(curtain.transform,"Lock",.42f);
+        return curtain;
+    }
+
     internal static void CloseReveal(Transform parent)
     {
         if(parent) Clear(parent.Find(RevealName) as RectTransform);
@@ -141,8 +155,13 @@ public sealed partial class AscentPanel
     // The server receipt is immutable. Gestures only advance this presentation.
     internal static void Reveal(RectTransform parent,AscentProgress.Capsule drop,Action closed=null,AscentProgress prior=null)
     {
-        if(!parent || !parent.gameObject.activeInHierarchy || parent.Find(RevealName) ||
-           drop==null || string.IsNullOrEmpty(drop.id) || AscentClient.State?.Pending(drop.id)!=true) return;
+        if(drop==null || string.IsNullOrEmpty(drop.id) || AscentClient.State?.Pending(drop.id)!=true) return;
+        PlayOpening(parent,drop,closed,prior,true);
+    }
+
+    static void PlayOpening(RectTransform parent,AscentProgress.Capsule drop,Action closed,AscentProgress prior,bool acknowledge)
+    {
+        if(!parent || !parent.gameObject.activeInHierarchy || parent.Find(RevealName)) return;
         string account=AscentClient.Uid;
         int tier=Mathf.Clamp(drop.tier,0,4);
         Item node=Lookup(drop.id);
@@ -434,7 +453,7 @@ public sealed partial class AscentPanel
                 closed?.Invoke();
                 if(host && host.overlay && set!=null) host.SetFinale(set);
             },
-                acknowledge:()=>AscentClient.Send("opened",drop.id),daily:daily,priorBalance:prior?.Balance);
+                acknowledge:acknowledge ? ()=>AscentClient.Send("opened",drop.id) : null,daily:daily,priorBalance:prior?.Balance);
         }
     }
 }

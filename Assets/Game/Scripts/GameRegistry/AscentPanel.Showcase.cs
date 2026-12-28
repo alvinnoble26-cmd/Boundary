@@ -133,10 +133,27 @@ public sealed partial class AscentPanel
         }
     }
 
-    static void DrawPack(RectTransform shop,int tier,int y)
+    static void DrawPack(RectTransform shop,int tier,int y,bool confirmation=false)
     {
-        var root=Box(shop,"EZ Pack "+tier,-278,y,100,101);
-        Art(root,EZSprites.SoftGlow,Blue,0,1,117,113);
+        var root=Box(shop,"EZ Pack "+tier,confirmation?0:-278,y,100,101);
+        root.localScale=Vector3.one*(confirmation?1.34f:.84f);
+        bool vault=AscentClient.PackAmounts[tier]==AscentClient.VaultShards;
+        Art(root,EZSprites.SoftGlow,vault?Gold:Blue,0,1,117,113);
+        if(vault)
+        {
+            for(int i=-2;i<=2;i++)
+            {
+                var crystal=AscentShopArt.Draw(root,Design.Shard,i==0?Snow:IceBlue,i*17,13-Mathf.Abs(i)*6,27,55);
+                crystal.localRotation=Quaternion.Euler(0,0,-i*18);
+                if(GalleryMotion) root.GetComponentInParent<Image>().StartCoroutine(Bob(crystal,i*1.22f,4));
+            }
+            Art(root,EZSprites.Rounded,Gold,0,-16,104,46);
+            Art(root,EZSprites.Rounded,NightBlue,0,-16,96,38);
+            for(int side=-1;side<=1;side+=2) Art(root,EZSprites.Rounded,Gold,side*36,-16,10,40);
+            AscentShopArt.Draw(root,Design.Spark,Gold,0,-16,33,33);
+            Art(root,EZSprites.Flare,Snow,0,33,47,47);
+            return;
+        }
         if(tier>0)
         {
             Art(root,EZSprites.Rounded,tier==2?Gold:IceBlue,0,-8,93,70);

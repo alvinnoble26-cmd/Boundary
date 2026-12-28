@@ -50,6 +50,10 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
     private readonly Dictionary<int, BlackHoleContact> serverBlackHoleContacts =
         new Dictionary<int, BlackHoleContact>();
     private readonly List<int> staleContactIds = new List<int>();
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    private readonly List<(BoundaryPlayerState attacker, PlayerID recipient, float damage)> pendingFlareHits = new(2);
+    private float flushFlareAt;
+#endif
 
     private PlayerMovement movement;
     private float horizonEnteredAt = -1f;
@@ -117,6 +121,9 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
 
     private void OnDisable()
     {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        pendingFlareHits.Clear();
+#endif
         ReleaseSoulHold();
         ClearRespawnPresentation();
         ActivePlayers.Remove(this);
@@ -171,6 +178,10 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
 
     private void FixedUpdate()
     {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+        if (isServer && pendingFlareHits.Count > 0 && Time.time >= flushFlareAt)
+            FlushFlareHits();
+#endif
         if (TickColiseumRespawn()) return;
         UpdateSoulHold();
         var match = BoundaryMatchController.Instance;
@@ -430,7 +441,11 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
     public bool ServerTryApplyCityHit(BoundaryPlayerState attacker, float damage) =>
         ServerTryApplyCityHit(attacker, damage, Vector3.zero);
 
-    internal bool ServerTryApplyCityHit(BoundaryPlayerState attacker, float damage, Vector3 incomingDirection)
+    internal bool ServerTryApplyCityHit(BoundaryPlayerState attacker, float damage, Vector3 incomingDirection) =>
+        ServerTryApplyCityHit(attacker, damage, incomingDirection, null);
+
+    internal bool ServerTryApplyCityHit(BoundaryPlayerState attacker, float damage, Vector3 incomingDirection,
+        AbilityId? ability, float orbMultiplier = 0f)
     {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         var match = BoundaryMatchController.Instance;
@@ -441,6 +456,22 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
         health.value = ColiseumMap.Selected ? Mathf.Max(0f, previous - damage) : SoulStockRules.ApplyHit(previous, damage);
         if (health.value < previous)
         {
+#if !BOUNDARY_LEGACY_METROPOLIS
+            if (ColiseumMap.Selected)
+            {
+                float removed = previous - health.value;
+                if (orbMultiplier > 0f)
+                {
+                    // The health tick combines all active orbs. Split only the feedback,
+                    // including an overkill cap, without applying another combat hit.
+                    foreach (var contact in serverBlackHoleContacts.Values)
+                        if (contact.caster && contact.caster != this && contact.damageMultiplier > 0f)
+                            CreditDamage(contact.caster, ability, removed * (contact.damageMultiplier / orbMultiplier));
+                }
+                else CreditDamage(attacker, ability, removed);
+                if (health.value <= 0f) FlushFlareHits();
+            }
+#endif
             if (incomingDirection.sqrMagnitude < .000001f && attacker)
                 incomingDirection = transform.position - attacker.transform.position;
             match.FumbleStar(this, attacker, incomingDirection.sqrMagnitude < .000001f ? -transform.forward : incomingDirection);
@@ -519,7 +550,9 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
             return;
 
         float contactDamage = BoundaryMath.BlackHoleDamage(elapsed);
-        if (opponentMultiplier > 0f) ServerApplyAbilityDamage(contactDamage * opponentMultiplier, opponent);
+        if (opponentMultiplier > 0f)
+            ServerTryApplyCityHit(opponent, contactDamage * opponentMultiplier, Vector3.zero,
+                AbilityId.BlackThrow, opponentMultiplier);
         if (activeContactDamageMultiplier > 0f) ServerApplyAbilityDamage(contactDamage * activeContactDamageMultiplier, null);
     }
 
@@ -632,12 +665,46 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
         movement.ApplySpiderSurfaceRecoil(velocityChange);
     }
 
-    /// <summary>
-    /// Watches the replicated health of every player on this client and
-    /// reports drops to <see cref="AbilityFeedback"/>, which decides whether
-    /// the local player was the victim or the attacker. This is presentation
-    /// only: it sends nothing and changes no networked state.
-    /// </summary>
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    private void CreditDamage(BoundaryPlayerState attacker, AbilityId? ability, float removed)
+    {
+        if (!IsOpponent(attacker) || attacker.IsCpu || !attacker.owner.HasValue) return;
+        if (ability != AbilityId.Hollow)
+        {
+            NotifyDamageDealt(attacker.owner.Value, ability.HasValue ? (int)ability.Value : -1, removed);
+            return;
+        }
+
+        // Star Flare traces every physics step. Send one total per attacker per health tick.
+        if (pendingFlareHits.Count == 0) flushFlareAt = Time.time + HealthTickSeconds;
+        for (int i = 0; i < pendingFlareHits.Count; i++)
+        {
+            var hit = pendingFlareHits[i];
+            if (hit.attacker != attacker || hit.recipient != attacker.owner.Value) continue;
+            pendingFlareHits[i] = (attacker, hit.recipient, hit.damage + removed);
+            return;
+        }
+        pendingFlareHits.Add((attacker, attacker.owner.Value, removed));
+    }
+
+    private void FlushFlareHits()
+    {
+        foreach (var hit in pendingFlareHits)
+            if (hit.attacker && hit.attacker.isSpawned && hit.attacker.owner == hit.recipient)
+                NotifyDamageDealt(hit.recipient, (int)AbilityId.Hollow, hit.damage);
+        pendingFlareHits.Clear();
+    }
+
+    // Appended on the victim's object. Only the attacker's client receives the actual HP loss.
+    [TargetRpc]
+    private void NotifyDamageDealt(PlayerID recipient, int ability, float damage)
+    {
+        AbilityFeedback.ReportConfirmedDamage(ability, damage, transform);
+        BoundaryDamageNumber.Show(transform, damage);
+    }
+#endif
+
+    // Replicated health still drives victim feedback, body reactions and legacy arenas.
     private void WatchHealthForAbilityFeedback()
     {
         if (Application.isBatchMode)
@@ -657,10 +724,11 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
             return;
         if (current <= 0f && isOwner && BoundarySkyline.IsColiseum) return;
 
-        AbilityFeedback.ReportHealthDrop(isOwner, drop, transform.position);
+        if (isOwner || !ColiseumMap.Selected)
+            AbilityFeedback.ReportHealthDrop(isOwner, drop, transform.position);
         // White flash + flinch on the damaged body for everyone who can see it.
         PlayerHitReaction.ReportHealthDrop(this, drop);
-        if (!isOwner)
+        if (!isOwner && !ColiseumMap.Selected)
             BoundaryDamageNumber.Show(transform, drop);
     }
 
@@ -984,6 +1052,7 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
         {
             if (now - active.lastHitAt <= ConsecutiveDamageGapSeconds)
             {
+                active.startPosition = target.position + Vector3.up * 2.15f;
                 active.AddDamage(damage, now);
                 if (ConsumePendingCrit(key, now))
                     active.SetCrit();
@@ -1055,9 +1124,7 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
     private void SetDamageText()
     {
         if (label != null)
-            label.text = crit
-                ? "<size=44>CRIT!</size>\n-" + Mathf.CeilToInt(totalDamage)
-                : "-" + Mathf.CeilToInt(totalDamage);
+            label.text = (crit ? "<size=44>CRIT!</size>\n-" : "-") + AbilityHitFeedback.FormatDamage(totalDamage);
     }
 
     private void LateUpdate()
@@ -1075,7 +1142,7 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
         if (label != null)
         {
             Color color = crit ? CritColor : Color.white;
-            color.a = 1f - Mathf.SmoothStep(0.7f, LifetimeSeconds, idleTime);
+            color.a = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.7f, LifetimeSeconds, idleTime));
             label.color = color;
             float hitProgress = Mathf.Clamp01((now - lastHitAt) / 0.20f);
             float punch = 1f + Mathf.Sin(hitProgress * Mathf.PI) * (crit ? 0.8f : 0.48f);

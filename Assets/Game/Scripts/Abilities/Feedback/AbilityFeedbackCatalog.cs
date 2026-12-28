@@ -151,13 +151,13 @@ public static class AbilityFeedbackCatalog
             // Deep collapse. BlackHoleKill.AccretionGlow. Stays blameable while
             // the hole lives, so its overlay is held back a little.
             case AbilityId.BlackThrow:
-                return new AbilityFeedbackProfile("BLACK HOLE",
+                return new AbilityFeedbackProfile(ColiseumMap.Selected ? "SINGULARITY ORB" : "BLACK HOLE",
                     new Color(0.62f, 0.10f, 1f, 1f), AbilityHitVoice.Gravity,
                     78f, 2.0f, 0.55f, 0.30f, 0.55f, 6f, 0.75f);
 
             // Inward pull - the sweep rises rather than falls. ForceField.AttractBlue.
             case AbilityId.AttractThrow:
-                return new AbilityFeedbackProfile("ATTRACT",
+                return new AbilityFeedbackProfile(ColiseumMap.Selected ? "GRAVITY WELL" : "ATTRACT",
                     new Color(0.16f, 0.52f, 1f, 1f), AbilityHitVoice.Gravity,
                     150f, 1.5f, 1.70f, 0.28f, 0.34f, 2.5f);
 
@@ -177,7 +177,7 @@ public static class AbilityFeedbackCatalog
             // roar over a detuned core, not a tone. HollowAbility.BrightPurple,
             // normalised out of its HDR range.
             case AbilityId.Hollow:
-                return new AbilityFeedbackProfile("HOLLOW",
+                return new AbilityFeedbackProfile(ColiseumMap.Selected ? "STAR FLARE" : "HOLLOW",
                     new Color(0.72f, 0.30f, 1f, 1f), AbilityHitVoice.EnergyBlast,
                     520f, 1.5f, 0.42f, 0.55f, 0.40f, 3.2f, 0.8f);
 

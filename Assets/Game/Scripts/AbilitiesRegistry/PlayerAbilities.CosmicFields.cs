@@ -288,7 +288,7 @@ public partial class PlayerAbilities
                 for (int i = 0; i < targets.Count; i++)
                     if (fieldCaster.IsOpponent(targets[i]) && CosmicFieldRules.SegmentDistance(
                         targets[i].transform.position, a, b) <= ColiseumCosmicAbility.MagnetarHitRadius)
-                        HitField(targets[i], 22f, aim * 13f);
+                        HitField(targets[i], AbilityId.Magnetar, 22f, aim * 13f);
                 BoundaryMatchController.Instance?.StarImpulse(fieldCaster, a, (b - a).normalized,
                     (b - a).magnitude, ColiseumCosmicAbility.MagnetarStarRadius, 35f);
                 CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Hollow,a,b-a,7f,58f,(b-a).magnitude);
@@ -381,17 +381,17 @@ public partial class PlayerAbilities
         return hit.collider != null;
     }
 
-    private void HitField(BoundaryPlayerState victim, float damage, Vector3 impulse, bool reversed = false)
+    private void HitField(BoundaryPlayerState victim, AbilityId ability, float damage, Vector3 impulse, bool reversed = false)
     {
         var source = reversed ? fieldOpponent : fieldCaster;
-        if (victim == null || source == null || !victim.ServerTryApplyCityHit(source, damage, impulse)) return;
+        if (victim == null || source == null || !victim.ServerTryApplyCityHit(source, damage, impulse, ability)) return;
         victim.RecordOverthrowDisplacement(source, impulse);
         victim.ServerPushOwner(impulse);
     }
 
     private void FixedUpdate()
     {
-        if (!ColiseumMap.Selected || !isSpawned || !ResolveFighters()) return;
+        if (!ColiseumMap.Selected || BoundaryMatchController.GameplayPaused || !isSpawned || !ResolveFighters()) return;
         if (isOwner || isServer)
         {
             TickEcho();
@@ -479,9 +479,9 @@ public partial class PlayerAbilities
                 if (!source.IsOpponent(target)) continue;
                 var offset = target.transform.position - center;
                 if (field.ability == AbilityId.WhiteDwarf && offset.magnitude <= 18f + storedEnergy[key])
-                    HitField(target, 36f + storedEnergy[key], offset.normalized * 38f + Vector3.up * 8f, field.reversed);
+                    HitField(target, field.ability, 36f + storedEnergy[key], offset.normalized * 38f + Vector3.up * 8f, field.reversed);
                 if (field.ability == AbilityId.AccretionJet && CityFractureRules.IsInsideJetRadius(offset))
-                    HitField(target, 38f, Vector3.down * 34f);
+                    HitField(target, field.ability, 38f, Vector3.down * 34f);
             }
             if (field.ability == AbilityId.AccretionJet || field.ability == AbilityId.WhiteDwarf)
             {
@@ -557,7 +557,7 @@ public partial class PlayerAbilities
 
     private void LateUpdate()
     {
-        if (!ColiseumMap.Selected || !isSpawned || !ResolveFighters()) return;
+        if (!ColiseumMap.Selected || BoundaryMatchController.GameplayPaused || !isSpawned || !ResolveFighters()) return;
         if (Application.isBatchMode) return;
         UpdateGravityWellVisual();
         var foe = fieldOpponent != null ? fieldOpponent.transform : null;

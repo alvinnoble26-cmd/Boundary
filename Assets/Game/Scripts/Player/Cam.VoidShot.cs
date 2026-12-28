@@ -39,7 +39,6 @@ public partial class Cam
             abilities.CancelHeldInputForVoidShot();
         firstPersonArm?.SetCinematicHidden(true);
         ShowVoidSkip();
-        HitStopDriver.BeginVoidHold();
     }
 
     private void UpdateVoidShot()
@@ -116,7 +115,6 @@ public partial class Cam
     {
         if (voidSkipOverlay)
         {
-            HitStopDriver.EndVoidHold();
             firstPersonArm?.SetCinematicHidden(false);
             voidSkipOverlay.SetActive(false);
             Destroy(voidSkipOverlay);

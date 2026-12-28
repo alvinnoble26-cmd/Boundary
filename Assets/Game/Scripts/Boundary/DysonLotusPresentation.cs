@@ -148,6 +148,7 @@ internal sealed class DysonLotusPresentation
         var particles = obj.AddComponent<ParticleSystem>();
         particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         var main = particles.main;
+        main.useUnscaledTime = true;
         main.maxParticles = limit;
         main.startLifetime = .62f;
         main.startSpeed = .27f;

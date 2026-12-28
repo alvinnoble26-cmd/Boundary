@@ -141,12 +141,15 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator FlareBlastsDebrisAndGlassFloorClears() => Run("FlareBlastsDebrisAndGlassFloorClears");
     [UnityTest] public IEnumerator GlassOrbitAndBeamCarving() => Run("GlassOrbitAndBeamCarving");
     [UnityTest] public IEnumerator LoadoutAndLiveHud() => Run("LoadoutAndLiveHud");
+    [UnityTest] public IEnumerator GrappleVoidRecoverySurfaces() => Run("GrappleVoidRecoverySurfaces");
     [UnityTest] public IEnumerator GrappleRejectsBeyondArenaEdge() => Run("GrappleRejectsBeyondArenaEdge");
     [UnityTest] public IEnumerator GrappleAcrossTerraces() => Run("GrappleAcrossTerraces");
     [UnityTest] public IEnumerator FallingGrappleRejectsRearAnchor() => Run("FallingGrappleRejectsRearAnchor");
     [UnityTest] public IEnumerator FallingGrappleKeepsConfirmedAnchor() => Run("FallingGrappleKeepsConfirmedAnchor");
     [UnityTest] public IEnumerator GrappleReleaseModes() => Run("GrappleReleaseModes");
     [UnityTest] public IEnumerator PermanentActionsAndIntercept() => Run("PermanentActionsAndIntercept");
+    [UnityTest] public IEnumerator ConfirmedDamageNumbers() => Run("ConfirmedDamageNumbers");
+    [UnityTest] public IEnumerator TeamDamageCredit() => Run("TeamDamageCredit");
     [UnityTest, Ignore("Parry is retired in Coliseum.")] public IEnumerator ParryBreaksStructuresRadially() => Run("ParryBreaksStructuresRadially");
     [UnityTest] public IEnumerator AbilityAudioVoidAndMusic() => Run("AbilityAudioVoidAndMusic");
     [UnityTest] public IEnumerator VoidCutsceneReturnsTheLocalCameraAfterSkipAndTimeout() => Run("VoidCutsceneReturnsTheLocalCameraAfterSkipAndTimeout");

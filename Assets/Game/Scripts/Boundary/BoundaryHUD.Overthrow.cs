@@ -287,7 +287,7 @@ public sealed partial class BoundaryHUD
         shipMarker.gameObject.SetActive(stars.active && !stars.energized);
         int side = match.Side(localState);
         var tutorialStep = match.TutorialStep;
-        float ignitionAge = stars.IgnitionAge(match.NetworkTime);
+        float ignitionAge = stars.IgnitionAge(match.CinematicTime);
         bool absorbing = stars.energized && ignitionAge < StarMatchState.AbsorptionEnd;
         var promptStep = absorbing && tutorialStep != BoundaryMatchController.StarLesson.None
             ? BoundaryMatchController.StarLesson.None : tutorialStep;

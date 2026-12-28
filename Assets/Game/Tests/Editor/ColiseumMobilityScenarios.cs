@@ -13,14 +13,17 @@ public static partial class ColiseumPlayScenarios
     public static IEnumerator VoidRecoveryClimb()
     {
         yield return StartHost();
+        for (int pad = 0; pad < 4; pad++)
         foreach (int side in new[] { 1, -1 })
         {
-            Place(rider, P(45f, 14f, -19f));
+            float angle = 45f + pad * 90f;
+            Place(rider, P(angle, 14f, -19f));
             yield return Until(() => rider.IsStableGrounded, "Missed the inner catch", 3);
-            float exit = 45f + side * 11.25f;
-            yield return JumpTo(P(45f, 23f, -16.5f));
-            yield return JumpTo(P(45f + side * 16f, 32f, -14.5f));
-            yield return JumpTo(P(45f + side * 14f, 42f, -12.5f));
+            float exit = angle + side * 11.25f;
+            yield return JumpTo(P(angle, 23f, -16.5f));
+            yield return JumpTo(P(angle + side * 16f, 32f, -14.5f));
+            yield return JumpTo(P(angle + side * 14f, 42f, -12.5f));
+            if (pad != 0) continue;
             if (side > 0)
             {
                 yield return JumpTo(P(exit, 48f, -11.75f));

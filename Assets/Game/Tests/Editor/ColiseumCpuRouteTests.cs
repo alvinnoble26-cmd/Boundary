@@ -145,6 +145,8 @@ public sealed class ColiseumCpuRouteTests
     [Test]
     public void EachVoidPadHasThreeClearRoofsAndFourRecoveryPlatforms()
     {
+        var footprints = new System.Collections.Generic.HashSet<Vector2>();
+        var directions = new System.Collections.Generic.HashSet<int>();
         void Landing(float angle, float radius, float height)
         {
             Vector3 foot = TestOffset + ColiseumGeometry.Polar(angle, radius, height);
@@ -154,6 +156,12 @@ public sealed class ColiseumCpuRouteTests
             Assert.Greater(hit.normal.y, .99f);
             Assert.IsFalse(Physics.CheckCapsule(foot + Vector3.up * .6f, foot + Vector3.up * 3f, .5f,
                 1 << 3, QueryTriggerInteraction.Ignore), $"Obstructed landing at {angle}°, radius {radius}");
+            if (radius == 23f || radius == 32f)
+            {
+                var size = hit.collider.transform.localScale;
+                Assert.IsTrue(footprints.Add(new Vector2(size.x, size.z)), "Repeated void roof dimensions");
+                directions.Add(Mathf.RoundToInt(Mathf.DeltaAngle(angle, hit.transform.eulerAngles.y)));
+            }
         }
 
         for (int pad = 0; pad < 4; pad++)
@@ -161,6 +169,13 @@ public sealed class ColiseumCpuRouteTests
             float angle = 45f + pad * 90f;
             Landing(angle, 14f, -19f);
             Landing(angle, 23f, -16.5f);
+            if (pad == 0 || pad == 2)
+            {
+                var start = TestOffset + ColiseumGeometry.Polar(angle, 23f, -23f);
+                var body = System.Array.Find(Physics.OverlapSphere(start, .2f, 1 << 3),
+                    c => c is BoxCollider && Vector3.Angle(Vector3.up, c.transform.up) > 16f);
+                Assert.IsNotNull(body, "Missing leaning tower below the flat roof");
+            }
             foreach (int side in new[] { -1, 1 })
             {
                 Landing(angle + side * 16f, 32f, -14.5f);
@@ -170,6 +185,8 @@ public sealed class ColiseumCpuRouteTests
             // Alternating ring slabs have a split ledge. Aim for its inner branch.
             Landing(angle - (pad % 2 == 0 ? 11.25f : 13.5f), 50f, -11f);
         }
+        Assert.AreEqual(12, footprints.Count);
+        Assert.AreEqual(12, directions.Count);
     }
 
     [Test]

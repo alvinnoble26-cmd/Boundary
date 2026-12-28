@@ -25,7 +25,7 @@ public sealed partial class AscentPanel
             if(i==1 && WalletReady && user.dailyGift!=null && user.dailyGift.SecondsRemaining>0 && (user.dailyGift.amount==0 || user.ShopDrop!=null))
             {
                 var badge=Art(face.transform,EZSprites.Rounded,Gold,65,18,60,22);
-                Text(badge.transform,user.ShopDrop==null?"FREE":"OPEN",14,Ink,0,0,56,22);
+                Text(badge.transform,user.ShopDrop==null?"FREE":"SAVED",14,Ink,0,0,56,22);
             }
         }
     }
@@ -249,12 +249,12 @@ public sealed partial class AscentPanel
         var hint=Text(face.transform,drop!=null?"Your reward is saved. Finish opening it.":
             claimed?"Added to your wallet":"Open once a day for a random Shard reward.",23,Mist,x,-49,584,55);
         var clock=Text(face.transform,"Resets at 00:00 UTC",21,IceBlue,x,-215,581,39);
-        bool available=WalletReady && gift!=null && !string.IsNullOrEmpty(gift.id);
+        bool available=CurrentWallet && gift!=null && !string.IsNullOrEmpty(gift.id);
         if(!available)
             hint.text=WalletReady?"Daily rewards need an updated wallet.":WalletStatus;
-        var action=ButtonAt(face.transform,!available?"REFRESH":drop!=null?"RESUME OPENING":"CLAIM FREE CAPSULE",
+        var action=ButtonAt(face.transform,!available?"REFRESH":"OPEN",
             x,-138,481,78,true,()=>{
-                if(snapshot==user && account==AscentClient.Uid) ClaimDaily(modal);
+                if(account==AscentClient.Uid && (snapshot==user || gift?.id==user.dailyGift?.id)) ClaimDaily(modal);
             });
         action.fontSizeMax=30;
         if(claimed)
@@ -295,7 +295,7 @@ public sealed partial class AscentPanel
         var prior=user;
         var gift=prior.dailyGift;
         var pending=prior.ShopDrop;
-        bool current=WalletReady && gift!=null && !string.IsNullOrEmpty(gift.id) && gift.SecondsRemaining>0;
+        bool current=CurrentWallet && gift!=null && !string.IsNullOrEmpty(gift.id) && gift.SecondsRemaining>0;
         Clear(modal.rectTransform);
         void ReturnToDaily()
         {
@@ -304,9 +304,9 @@ public sealed partial class AscentPanel
         if(current && pending!=null) { Reveal(parent,pending,ReturnToDaily); return; }
         bool collect=current && gift.amount==0;
         busy=true;
-        var blocker=Curtain(parent,"EZ Daily request");
-        Text(blocker.transform,collect?"UNLOCKING CAPSULE...":"CHECKING DAILY REWARD...",38,IceBlue,0,0,1200,80);
-        bool ok=await AscentClient.Send(collect?"collect":"read",collect?gift.id:"");
+        var blocker=collect ? OpeningSeal(parent,1) : Curtain(parent,"EZ Daily request");
+        if(!collect) Text(blocker.transform,"CHECKING DAILY REWARD...",38,IceBlue,0,0,1200,80);
+        bool ok=collect ? await AscentClient.Collect(gift.id) : await AscentClient.Send();
         if(!this) return;
         busy=false;
         if(blocker) Clear(blocker.rectTransform);
@@ -315,11 +315,11 @@ public sealed partial class AscentPanel
         Show(tab,selected);
         if(!ok)
         {
-            message.text="Could not confirm the daily reward. Refresh to check your wallet.";
+            message.text=AscentClient.ReadError ?? "Daily capsule unavailable. Check the current day and try again.";
             return;
         }
-        var saved=user.ShopDrop;
-        if(collect && saved!=null && saved.id==gift.id) Reveal(parent,saved,ReturnToDaily,prior);
+        var saved=collect ? Array.Find(user.pending,c=>c.id==gift.id) : null;
+        if(saved!=null) Reveal(parent,saved,ReturnToDaily,prior);
         else ReturnToDaily();
     }
 

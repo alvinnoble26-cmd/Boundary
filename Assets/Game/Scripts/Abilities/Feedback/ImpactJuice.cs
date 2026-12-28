@@ -565,7 +565,7 @@ public sealed class HitStopDriver : MonoBehaviour
     private float currentRequest;
     private bool frozen;
     private bool freezeLocalCamera;
-    private float voidHoldUntil;
+    private float cinematicHoldUntil;
 
     public static bool IsFrozen => instance != null && instance.frozen;
     public static float CurrentRequest => instance != null && instance.frozen ? instance.currentRequest : 0f;
@@ -583,20 +583,20 @@ public sealed class HitStopDriver : MonoBehaviour
     // The stock-break clock is authoritative. Only the presentation is held here.
     public static void PhaseBreak(float seconds) => BeginRequest(seconds, true, 0.4f);
 
-    internal static void BeginVoidHold() =>
-        BeginRequest(Cam.VoidShotDuration, false, Cam.VoidShotDuration, voidHold: true);
+    internal static void BeginCinematicHold(float seconds) =>
+        BeginRequest(seconds, false, seconds, cinematicHold: true);
 
-    internal static void EndVoidHold()
+    internal static void EndCinematicHold()
     {
-        if (instance != null && instance.voidHoldUntil > 0f)
+        if (instance != null && instance.cinematicHoldUntil > 0f)
         {
-            instance.voidHoldUntil = 0f;
+            instance.cinematicHoldUntil = 0f;
             if (Time.unscaledTime >= instance.freezeUntil)
                 instance.EndFreeze();
         }
     }
 
-    private static void BeginRequest(float seconds, bool freezeCamera, float limit, bool voidHold = false)
+    private static void BeginRequest(float seconds, bool freezeCamera, float limit, bool cinematicHold = false)
     {
         if (Application.isBatchMode || seconds <= 0f)
             return;
@@ -616,9 +616,9 @@ public sealed class HitStopDriver : MonoBehaviour
         }
 
         float now = Time.unscaledTime;
-        if (voidHold)
+        if (cinematicHold)
         {
-            instance.voidHoldUntil = now + seconds;
+            instance.cinematicHoldUntil = now + seconds;
         }
         else
         {
@@ -734,7 +734,7 @@ public sealed class HitStopDriver : MonoBehaviour
         frozen = false;
         currentRequest = 0f;
         freezeUntil = 0f;
-        voidHoldUntil = 0f;
+        cinematicHoldUntil = 0f;
         frozenCamera = null;
         freezeLocalCamera = false;
         for (int index = 0; index < visuals.Count; index++)
@@ -770,7 +770,7 @@ public sealed class HitStopDriver : MonoBehaviour
             return;
 
         float now = Time.unscaledTime;
-        if (now >= Mathf.Max(freezeUntil, voidHoldUntil))
+        if (now >= Mathf.Max(freezeUntil, cinematicHoldUntil))
         {
             EndFreeze();
             return;
@@ -790,7 +790,7 @@ public sealed class HitStopDriver : MonoBehaviour
                 entry.visual.SetPositionAndRotation(entry.worldPosition, entry.worldRotation);
         }
 
-        if (frozenCamera != null && now >= voidHoldUntil)
+        if (frozenCamera != null && now >= cinematicHoldUntil)
             frozenCamera.SetPositionAndRotation(frozenCameraPosition, frozenCameraRotation);
     }
 

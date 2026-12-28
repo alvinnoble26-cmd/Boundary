@@ -27,6 +27,7 @@ public sealed class ColiseumGeometry : IDisposable
         internal readonly List<(int first, Vector3 center)> parts = new();
         internal Quaternion frame;
         internal bool suspended;
+        internal Material alloy;
     }
 
     private Tower tower;
@@ -38,10 +39,23 @@ public sealed class ColiseumGeometry : IDisposable
     private readonly FaceBuffer replacedDetails = new(false);
     internal bool DrawFacade => Visuals || buildingTower || OmittingDetails;
 
-    internal void BeginTower(Quaternion frame = default, bool suspended = false)
+    private Material voidAlloy;
+
+    internal void BeginTower(Quaternion frame = default, bool suspended = false, bool atVoid = false)
     {
         if (!Fracture) return;
         tower = new Tower { frame = frame.Equals(default(Quaternion)) ? Quaternion.identity : frame, suspended = suspended };
+        if (renderCity && atVoid)
+        {
+            if (!voidAlloy)
+            {
+                voidAlloy = new Material(Material(ColiseumFinish.Metal)) { name = "Void black alloy" };
+                voidAlloy.SetColor("_BaseColor", new Color32(26, 21, 37, 255));
+                voidAlloy.SetFloat("_ArmorSheen", .16f);
+                lifetime.Own(voidAlloy);
+            }
+            tower.alloy = voidAlloy;
+        }
         towers.Add(tower);
     }
 
@@ -301,6 +315,7 @@ public sealed class ColiseumGeometry : IDisposable
         {
             if (Fracture)
             {
+                if (tower != null && tower.alloy) useFinishMaterial = true;
                 var cells = new Vector3Int(Mathf.CeilToInt(size.x / 14f), Mathf.CeilToInt(size.y / 14f), Mathf.CeilToInt(size.z / 14f));
                 var part = new Vector3(size.x / cells.x, size.y / cells.y, size.z / cells.z);
                 int sector = (center.x >= 0f ? 1 : 0) + (center.z >= 0f ? 2 : 0);
@@ -328,7 +343,7 @@ public sealed class ColiseumGeometry : IDisposable
                         renderer.shadowCastingMode = ShadowCastingMode.Off;
                         if (useFinishMaterial)
                         {
-                            renderer.sharedMaterial = Material(finish);
+                            renderer.sharedMaterial = tower != null && tower.alloy ? tower.alloy : Material(finish);
                             if (renderCity) batchSurfaces.Add(cell);
                         }
                     }

@@ -24,7 +24,7 @@ public sealed partial class BoundaryMatchController
         get
         {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
-            return BoundarySkyline.Enabled && NetworkTime < soulThawTime.value;
+            return BoundarySkyline.Enabled && !StarObjectivesEnabled && NetworkTime < soulThawTime.value;
 #else
             return false;
 #endif

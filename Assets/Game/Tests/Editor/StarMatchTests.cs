@@ -611,12 +611,65 @@ public static partial class ColiseumPlayScenarios
     {
         using var viewport = new PhoneViewport(1950, 900);
         yield return StartHost(liveCombat:true);
+        var local = typeof(FirebaseManager).GetField("localName",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        var priorName = local.GetValue(null);
+        var priorSafe = SafeAreaFitter.SimulatedSafeArea;
+        try
+        {
+            local.SetValue(null,"MidnightMaverick");
+            SafeAreaFitter.SimulatedSafeArea = new Rect(84,28,1782,872);
+            yield return CheckVictoryPerformers();
+        }
+        finally
+        {
+            local.SetValue(null,priorName);
+            SafeAreaFitter.SimulatedSafeArea = priorSafe;
+        }
+    }
+
+    private static IEnumerator CheckVictoryPerformers()
+    {
         var (kit, other, secondKit) = ArrangeFighters();
         var second = other.GetComponent<BoundaryPlayerState>();
         var type = typeof(GameManager).Assembly.GetType("VictoryCinematic");
         var begin = type.GetMethod("TryBegin", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
         var output = System.IO.Path.Combine(Application.dataPath, "../Artifacts/ColiseumCaptures");
         System.IO.Directory.CreateDirectory(output);
+        var cpuName = (string)typeof(GameManager).GetProperty("CpuOpponentName",PrivateInstance).GetValue(GameManager.I) ?? "CPU";
+        void CheckPlate(Transform film, bool right, string username, params string[] art)
+        {
+            var plate = (RectTransform)film.Find(right ? "Winner names/Right winner" : "Winner names/Left winner");
+            var label = plate.Find("Username").GetComponent<TMPro.TMP_Text>();
+            Assert.AreEqual(username,label.text);
+            Assert.IsFalse(label.isTextTruncated || label.raycastTarget);
+            foreach (var item in art) Assert.IsTrue(plate.Find(item),item);
+            Assert.AreEqual(2 + art.Length,plate.childCount,"Unexpected cosmetics");
+            var corners = new Vector3[4];
+            plate.GetWorldCorners(corners);
+            var safe = SafeAreaFitter.SimulatedSafeArea.Value;
+            Assert.That(corners[0].x,Is.GreaterThan(safe.xMin));
+            Assert.That(corners[2].x,Is.LessThan(safe.xMax));
+            Assert.That(corners[2].y,Is.LessThan(safe.yMax));
+            Assert.That(corners[0].y,Is.GreaterThan(Screen.height * .88f));
+            if (right) Assert.Greater(corners[0].x,Screen.width * .7f);
+            else Assert.Less(corners[2].x,Screen.width * .3f);
+        }
+        var solo = (MonoBehaviour)begin.Invoke(null,new object[]{GameManager.I.transform,"beard","Menu",other.transform,null});
+        yield return null;
+        CheckPlate(solo.transform,false,cpuName,"EZ Cup");
+        Assert.IsNull(solo.transform.Find("Winner names/Right winner"));
+        Server(solo,"Cancel");
+        yield return null;
+
+        void Dress(Transform actor, string banner, string emote)
+        {
+            var look = actor.GetComponent<AscentAppearance>() ?? actor.gameObject.AddComponent<AscentAppearance>();
+            Server(look,"Apply",AscentCatalog.Load().Find(banner),false);
+            Server(look,"Apply",AscentCatalog.Load().Find(emote),false);
+        }
+        Dress(rider.transform,"road-200","road-150");
+        Dress(other.transform,"banner-1","emote-2");
         foreach (var pair in new[] { ("burponaut", "solmolt"), ("flipshred", "sun_ducker"), ("turtle", "stripes") })
         {
             Server(kit,"ApplySkinVisual",pair.Item1);
@@ -639,6 +692,8 @@ public static partial class ColiseumPlayScenarios
             Assert.AreEqual(views[0].texture.width / (float)views[0].texture.height, leftCamera.aspect, .001f);
             yield return new WaitForSecondsRealtime(pair.Item1 == "turtle" ? 1.1f : 2.5f);
             yield return new WaitForEndOfFrame();
+            CheckPlate(film.transform,false,"MidnightMaverick","Ascent Skyline banner","Ascent Wave emote");
+            CheckPlate(film.transform,true,cpuName,"Ascent Nova Banner","Ascent Solar Emote");
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(output, "team-victory-"+pair.Item1+".png"));
             if (pair.Item1 == "turtle")
             {
@@ -648,7 +703,9 @@ public static partial class ColiseumPlayScenarios
                 Assert.That(center.y, Is.InRange(.15f,.85f), "Turtle jumped out of the frame");
                 yield return new WaitForSecondsRealtime(3f);
                 Assert.IsTrue(views[0].enabled && views[1].enabled, "The shorter dance ended both shots early");
+                Assert.IsTrue(film.transform.Find("Winner names").gameObject.activeInHierarchy);
                 yield return Until(() => !views[0].enabled && !views[1].enabled, "Shared victory fade never ended", 5);
+                Assert.IsFalse(film.transform.Find("Winner names").gameObject.activeInHierarchy);
                 foreach (var lens in film.GetComponentsInChildren<Camera>()) Assert.IsFalse(lens.enabled);
             }
             Server(film,"Cancel");
@@ -656,6 +713,17 @@ public static partial class ColiseumPlayScenarios
             Assert.IsFalse(film);
             Assert.IsFalse(leftCamera);
         }
+        Server(kit,"ApplySkinVisual","beard");
+        Server(rider.GetComponent<AscentAppearance>(),"Apply",AscentCatalog.Load().Find("pose-1"),false);
+        yield return null;
+        var pose = (MonoBehaviour)begin.Invoke(null,new object[]{GameManager.I.transform,"beard","Menu",rider.transform,null});
+        yield return new WaitForSecondsRealtime(1.2f);
+        CheckPlate(pose.transform,false,"MidnightMaverick","Ascent Skyline banner","Ascent Wave emote");
+        Assert.IsNull(pose.transform.Find("Winner names/Right winner"));
+        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(output, "solo-victory.png"));
+        yield return new WaitForEndOfFrame();
+        Server(pose,"Cancel");
+        yield return null;
     }
 
     private static IEnumerator PlayStarBallRound(string skin)
@@ -1160,6 +1228,29 @@ public static partial class ColiseumPlayScenarios
             movement.SetCpuInput(Vector3.zero,false);
         }
         yield return Until(() => match.PhaseElapsed>2.25f,"Spawn protection did not expire",6);
+        if (rift)
+        {
+            var snapshot = typeof(BoundaryMatchController).GetField("rings", PrivateInstance);
+            var original = match.Rings;
+            var state = original;
+            state.cyan1 = 7;
+            state.cyan2 = 3;
+            state.orange1 = state.orange2 = 0;
+            state.Resolve(match.NetworkTime);
+            snapshot.SetValue(match, state);
+            yield return null;
+            AssertRiftOutline(friend, 1);
+            AssertRiftOutline(rival, -1);
+            AssertRiftOutline(Seat(-2), -1);
+            AssertRiftOutline(me, 0);
+            state.Take(2);
+            state.Resolve(match.NetworkTime);
+            snapshot.SetValue(match, state);
+            yield return null;
+            AssertRiftOutline(friend, 0);
+            AssertRiftOutline(rival, 0);
+            snapshot.SetValue(match, original);
+        }
         Assert.IsFalse(me.ServerTryApplyCityHit(friend,1),"Friendly fire");
         Server(rider.GetComponent<PlayerAbilities>(),"ApplySkinVisual","beard");
         rider.rb.rotation=rider.transform.rotation=Quaternion.Euler(14,65,42);
@@ -1225,6 +1316,26 @@ public static partial class ColiseumPlayScenarios
         Assert.IsTrue(hit.collider.enabled && rider.IsGrounded, "Pickup removed the landing");
     }
 
+    private static void AssertRiftOutline(BoundaryPlayerState fighter, int expectedSide)
+    {
+        var clones = fighter.GetComponentsInChildren<PlayerOutlineCloneMarker>(true);
+        Assert.IsNotEmpty(clones);
+        var outline = clones[0].GetComponent<Renderer>().sharedMaterial;
+        if (expectedSide == 0)
+        {
+            Assert.Zero(outline.GetFloat("_RiftPixels"));
+            Assert.AreEqual(4f, outline.GetFloat("_ZTest"));
+            return;
+        }
+        Assert.IsTrue(System.Array.Exists(clones, clone => clone.gameObject.activeInHierarchy &&
+            clone.GetComponent<Renderer>().enabled));
+        Assert.AreEqual(8f, outline.GetFloat("_ZTest"));
+        Assert.GreaterOrEqual(outline.GetFloat("_RiftPixels"), 2f);
+        Color tint = outline.GetColor("_OutlineColor");
+        Assert.Greater(expectedSide > 0 ? tint.b : tint.r, 1f);
+        Assert.AreEqual(expectedSide > 0, tint.b > tint.r);
+    }
+
     public static IEnumerator RiftRingRound()
     {
         using var viewport = new PhoneViewport(1950,900);
@@ -1272,6 +1383,7 @@ public static partial class ColiseumPlayScenarios
         }
         var field=typeof(BoundaryMatchController).GetField("rings",PrivateInstance);
         var start=match.Rings;
+        AssertRiftOutline(enemy, 0);
         start.opensAt=match.NetworkTime+RiftRound.PreviewSeconds;
         field.SetValue(match,start);
         Place(rider,Quaternion.AngleAxis(4,Vector3.up)*start.site-Vector3.up*1.35f);
@@ -1302,6 +1414,8 @@ public static partial class ColiseumPlayScenarios
         Place(rider,state.site-Vector3.up*1.35f);
         yield return Until(() => match.Rings.leader==1,"No hold at ten",3);
         yield return new WaitForSecondsRealtime(1.4f);
+        AssertRiftOutline(enemy, -1);
+        AssertRiftOutline(owner, 0);
         yield return CaptureRift("rift-hold");
         var objective=GameObject.Find("Rift Rings/Objective").GetComponent<UnityEngine.UI.Text>();
         var dial=objective.transform.parent.Find("Hold dial/Countdown").GetComponent<UnityEngine.UI.Text>();
@@ -1316,6 +1430,7 @@ public static partial class ColiseumPlayScenarios
             yield return Until(()=>match.NetworkTime>=deadline-second,"Hold did not reach "+second,6);
             yield return null;
             Assert.AreEqual(second.ToString(),dial.text);
+            AssertRiftOutline(enemy, -1);
             Assert.Greater(dial.fontSize,regularSize);
             Assert.IsTrue(alarm.isActiveAndEnabled);
             Assert.AreEqual("Rift final alarm",alarm.clip.name);
@@ -1335,6 +1450,7 @@ public static partial class ColiseumPlayScenarios
         Assert.IsFalse(alarm.isPlaying);
         Assert.AreEqual(regularSize,dial.fontSize);
         Assert.AreEqual("=",dial.text);
+        AssertRiftOutline(enemy, 0);
         yield return CaptureRift("rift-tie");
         var position=match.Rings.site;
         Place(rider,Quaternion.AngleAxis(4,Vector3.up)*position-Vector3.up*1.35f);
@@ -1364,6 +1480,8 @@ public static partial class ColiseumPlayScenarios
             field.SetValue(match,state);
             yield return null;
             Assert.AreEqual("STOP THE HOLD",objective.text);
+            AssertRiftOutline(enemy, -1);
+            Assert.AreEqual(5f, enemy.GetComponentInChildren<PlayerOutlineCloneMarker>().GetComponent<Renderer>().sharedMaterial.GetFloat("_RiftPixels"));
             Assert.AreEqual("3",dial.text);
             Assert.AreEqual(Vector3.one,dial.transform.localScale);
             Assert.IsTrue(alarm.isActiveAndEnabled);

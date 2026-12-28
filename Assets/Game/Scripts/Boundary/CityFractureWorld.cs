@@ -2019,7 +2019,7 @@ public sealed class CityFractureWorld : MonoBehaviour
                 // damage at most once per volley, even if multiple shards overlap.
                 int bit = 1 << Mathf.Abs(victim.Seat);
                 if ((volley.hitMask & bit) == 0 && !ShieldBlocks(victim, from) &&
-                    victim.ServerTryApplyCityHit(volley.caster, volley.damage, direction))
+                    victim.ServerTryApplyCityHit(volley.caster, volley.damage, direction, AbilityId.AttractThrow))
                 {
                     volley.hitMask |= bit;
                     Vector3 impulse = direction * Mathf.Lerp(7.5f,18f,Mathf.InverseLerp(18f,54f,volley.damage));

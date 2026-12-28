@@ -273,13 +273,14 @@ public class ControlLayoutEditorUI : MonoBehaviour
             {
                 center = index < 2 ? moveAnchor : ControlLayoutSettings.SafeScreenAnchor(Vector2.right);
                 center += ControlLayoutSettings.BaseControlOffset(index, unit, move.scale * 87.5f) / size;
+                entry.scale = ControlLayoutSettings.DefaultBaseControlScale(index);
             }
             else if (id == "Jump" || id == "A1" || id == "A2" || id == "A3")
             {
                 int slot = id == "Jump" ? -1 : id[1] - '1';
                 var defaults = ControlLayoutSettings.DefaultFanEntry(slot);
                 center = ControlLayoutSettings.SafeScreenAnchor(new Vector2(1 + entry.x - defaults.x, entry.y - defaults.y));
-                center += ControlLayoutSettings.FanCenter(slot, ControlLayoutSettings.FanUnit(unit * 10)) / size;
+                center += ControlLayoutSettings.FanCenter(slot, ControlLayoutSettings.FanUnit(unit * 10), entry.scale / defaults.scale) / size;
             }
             pair.Value.ApplyScreenCenter(center, entry.scale);
         }

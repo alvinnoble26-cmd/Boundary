@@ -2,6 +2,8 @@
 
 Completed online matches use the winners' already-replicated equipped skins. In 2v2, the result notification identifies the winning side. Each client shows both winning players side by side, ordered by seat, with a Cyan or Orange divider. Each performance has its own camera and sound. Both start together, and the shorter performance holds its last pose until the shared fade. If one winner has already left, the remaining winner fills the screen. Each viewer retains their own win or loss. Duels and practice keep their single-winner presentation.
 
+The victory overlay uses the same roster names, equipped banners and animated emotes as the match introduction. A solo winner's nameplate appears in the upper left. Two winners use the outer top corners in the same order as their cameras. A gold cup replaces a missing banner, and an empty emote slot takes no space. The nameplates stay inside the phone safe area and disappear with the shared fade. Online iOS matches leave space for the native Report button on the right.
+
 | Registered skin | Asset used | Main cue | Results transition |
 | --- | --- | --- | --- |
 | Beard (`beard`) | Player prefab capsule and visor | Visor twinkle at 1.90 s | About 3 s |
@@ -27,6 +29,8 @@ Run `tools/cinematics/finish_victory.py FRAMES STEMS Assets/Game/Resources/Victo
 - `Assets/Game/Tests/Editor/VictoryCinematicTests.cs` checks the four bundled imports and fallback mapping. `tools/cinematics/finish_victory.py` reproduces the mix and export.
 
 ## Manual match check
+
+In Unity, run the PlayMode test `TeamVictorySplitScreen` with the Game view visible. Check the solo dance and both sides of each split screen. Then play a 2v2 match on two teams with different banners and emotes. Compare the winning and losing clients. Each name and both equipped items should follow the same dancer, stay clear of the iPhone Report button, and disappear before the rematch.
 
 1. Equip different skins on two clients and complete a normal online match. Check that both see the winner's edit once and that each lands on the correct result card. Repeat until each skin has won and both clients have won at least once.
 2. Select **Play Again** on both sides. After the new round starts, check that gameplay input, music, camera and HUD are active. Finish the next round with a different winner and check that only the new edit plays.

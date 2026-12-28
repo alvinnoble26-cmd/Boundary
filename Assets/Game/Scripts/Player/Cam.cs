@@ -248,7 +248,7 @@ public partial class Cam : NetworkBehaviour
         }
 
         Vector2 lookDelta = Vector2.zero;
-        if (VoidShotActive)
+        if (VoidShotActive || BoundaryMatchController.GameplayPaused)
         {
             if (swipe != null) swipe.ConsumeLookDelta();
         }

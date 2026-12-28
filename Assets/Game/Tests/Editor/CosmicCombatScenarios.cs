@@ -89,6 +89,7 @@ public static partial class ColiseumPlayScenarios
         float hp=foe.CurrentHealth;
         Assert.IsTrue(CastField(kit,AbilityId.Magnetar,1,axis));
         Assert.That(hp-foe.CurrentHealth,Is.EqualTo(22f).Within(0.1f));
+        yield return ExpectDamage("MAGNETAR FLUX", 22f);
     }
 
     public static IEnumerator ReservedFieldsAndWormholeAnchor()

@@ -656,7 +656,7 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                 var presentation=FindFirstObjectByType<DysonObjectiveView>();
                 var disk=presentation ? presentation.transform.Find("Dyson scoring ship") : null;
                 var camera=(host ? first : second).GetComponentInChildren<Camera>();
-                while (match.Stars.IgnitionAge(match.NetworkTime) < 1.8f) yield return null;
+                while (match.Stars.IgnitionAge(match.CinematicTime) < 1.8f) yield return null;
                 yield return new WaitForEndOfFrame();
                 float expectedFov = score == 2 ? 44f : 58f;
                 if (!disk || !camera || disk.GetComponentsInChildren<Collider>().Length != 0 ||

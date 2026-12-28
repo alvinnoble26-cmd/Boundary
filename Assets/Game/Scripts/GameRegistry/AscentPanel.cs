@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -50,7 +51,9 @@ public sealed partial class AscentPanel : MonoBehaviour
     int tab, selected;
     bool busy, confirming, offline;
     string observedUid;
-    bool WalletReady => AscentClient.State!=null && AscentClient.State==user && !offline;
+    // A cached receipt can be reopened during an outage. Purchases still require a fresh wallet.
+    bool CurrentWallet => user!=null && AscentClient.State==user;
+    bool WalletReady => CurrentWallet && !offline;
     string WalletStatus => busy ? "Checking your Shards..." :
         AscentClient.ReadError ?? (AscentClient.Uid==null ? "Sign in to load your Shards." : "Refresh to load your Shards.");
     string GoalStatus => busy ? "Loading your goals..." :
@@ -260,9 +263,15 @@ public sealed partial class AscentPanel : MonoBehaviour
         }
     }
 
-    async System.Threading.Tasks.Task Refresh(bool inventory=false)
+    Task refreshing;
+    Task Refresh(bool inventory=false)
     {
-        if (busy) return;
+        if(busy) return refreshing ?? Task.CompletedTask;
+        return refreshing=RefreshWallet(inventory);
+    }
+
+    async Task RefreshWallet(bool inventory)
+    {
         busy = true;
         var account=AscentClient.Uid;
         bool firstSync = AscentClient.State == null;
@@ -331,6 +340,8 @@ public sealed partial class AscentPanel : MonoBehaviour
     static void Clear(RectTransform target)
     {
         if (!target) return;
+        // Destroy is deferred. A finished capsule must not block the next one this frame.
+        if(target.name==RevealName || target.name==SealName) target.name="EZ Closed reveal";
         target.gameObject.SetActive(false);
         if (Application.isPlaying) Destroy(target.gameObject);
         else DestroyImmediate(target.gameObject);
@@ -425,8 +436,8 @@ public sealed partial class AscentPanel : MonoBehaviour
         Text(page,title,24,Mist,tab==3?-395:-545,278,tab==3?263:416,50,TextAlignmentOptions.Left);
         // Daily and legacy receipts have already paid out. Never mix them with Road claims.
         if(tab==3 && user.pending.Length>0)
-            ButtonAt(page,"OPEN CAPSULE",623,-390,266,53,true,()=>{
-                if(!busy && WalletReady && user.pending.Length>0) Reveal(safe,user.pending[0]);
+            ButtonAt(page,"OPEN",623,-390,266,53,true,()=>{
+                if(CurrentWallet && user.pending.Length>0) Reveal(safe,user.pending[0]);
             });
         if(tab==3 && user.choices>0 && Array.Exists(catalog.choices,x=>!user.Owns(x.id)))
             ButtonAt(page,$"FREE PICKS  /  {user.choices}",-119,278,258,53,true,()=>Show(PickReward,0));
@@ -532,8 +543,8 @@ public sealed partial class AscentPanel : MonoBehaviour
             {
                 r.index.text=AscentClient.State==null ? "—" : $"{Math.Min(item.amount,user.mastery.Count(item.id))} / {item.amount}";
                 r.title.text=item.goal;
-                r.status.text=user.RoadDrop(item.id)!=null ? "RESUME OPENING" : owned ? "CAPSULE COLLECTED" :
-                    ready ? "COLLECT + OPEN" : WalletReady && TrackedGoal==item ? "TRACKING ON HOME" : "MYSTERY CAPSULE";
+                r.status.text=user.RoadDrop(item.id)!=null ? "OPENING SAVED" : owned ? "CAPSULE COLLECTED" :
+                    ready ? "CAPSULE READY" : WalletReady && TrackedGoal==item ? "TRACKING ON HOME" : "MYSTERY CAPSULE";
                 continue;
             }
             if(original>=0)
@@ -564,7 +575,7 @@ public sealed partial class AscentPanel : MonoBehaviour
                     string extra=string.IsNullOrEmpty(item.skin)?"":"BADGE + ";
                     string reward=standalone ? minimum : extra+level.name.ToUpperInvariant()+" CAPSULE";
                     r.status.text=owned ? "COLLECTED" : ready ? "READY   /   "+reward : reward;
-                    if(user.RoadDrop(item.id)!=null) r.status.text="RESUME OPENING";
+                    if(user.RoadDrop(item.id)!=null) r.status.text="OPENING SAVED";
                 }
                 else
                 {
@@ -700,10 +711,10 @@ public sealed partial class AscentPanel : MonoBehaviour
             bool ready=user.Ready(item);
             if(ready || pending!=null)
             {
-                string collectLabel=pending!=null ? "RESUME OPENING" : item.capsule ? "COLLECT + OPEN" : "COLLECT";
-                if(WalletReady)
+                string collectLabel=pending!=null || item.capsule ? "OPEN" : "COLLECT";
+                if(WalletReady || (item.capsule && CurrentWallet))
                     ButtonAt(detail,collectLabel,0,-258,546,72,true,()=>{
-                        if(busy || !WalletReady || tab!=0 || list[selected]!=item) return;
+                        if(!CurrentWallet || tab!=0 || list[selected]!=item) return;
                         if(pending!=null) Reveal(safe,pending);
                         else CollectRoad(item);
                     });
@@ -746,7 +757,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         {
             int count=Math.Min(item.amount,user.mastery.Count(item.id));
             Text(detail,item.goal+"    /    10–500 Shards",23,Snow,0,-149,785,39);
-            if(!WalletReady)
+            if(!CurrentWallet || (offline && !user.Ready(item) && user.RoadDrop(item.id)==null))
             {
                 Text(detail,GoalStatus,22,Mist,0,-211,764,54);
                 if(!busy) ButtonAt(detail,"RETRY",0,-277,388,56,true,()=>_=Refresh());
@@ -755,8 +766,8 @@ public sealed partial class AscentPanel : MonoBehaviour
             ProgressBar((float)count/item.amount,Gold);
             var pending=user.RoadDrop(item.id);
             if(pending!=null || user.Ready(item))
-                ButtonAt(detail,pending!=null ? "RESUME OPENING" : "COLLECT + OPEN",0,-224,502,54,true,()=>{
-                    if(busy) return;
+                ButtonAt(detail,"OPEN",0,-224,502,54,true,()=>{
+                    if(!CurrentWallet || tab!=2 || list[selected]!=item) return;
                     if(pending!=null) Reveal(safe,pending);
                     else CollectRoad(item);
                 });
@@ -1010,12 +1021,15 @@ public sealed partial class AscentPanel : MonoBehaviour
             string pack=AscentClient.Packs[i];
             string price=PackPrice(pack);
             if(string.IsNullOrWhiteSpace(price)) continue;
-            int amount=int.Parse(pack.Split('.').Last());
-            int y=154-available++*121;
-            Art(shop,EZSprites.Rounded,Ink,0,y,665,109);
+            int amount=AscentClient.PackAmounts[i];
+            bool vault=amount==AscentClient.VaultShards;
+            int y=173-available++*94;
+            if(vault) Art(shop,EZSprites.Rounded,Gold,0,y,665,88);
+            Art(shop,EZSprites.Rounded,vault ? NightBlue : Ink,0,y,vault?659:665,84);
             DrawPack(shop,i,y);
-            Text(shop,$"{amount:N0} SHARDS",29,Snow,-104,y,242,60,TextAlignmentOptions.Left);
-            ButtonAt(shop,"BUY   /   "+price,191,y,235,65,true,()=>{
+            Text(shop,$"{amount:N0} SHARDS",29,vault?Gold:Snow,-83,y+(vault?12:0),280,43,TextAlignmentOptions.Left);
+            if(vault) Text(shop,"SHARD VAULT",17,IceBlue,-83,y-20,280,26,TextAlignmentOptions.Left);
+            ButtonAt(shop,"BUY   /   "+price,185,y,244,61,true,()=>{
                 if(source && wallet==source && PackPrice(pack)==price) ConfirmPack(pack,price);
             });
         }
@@ -1066,8 +1080,10 @@ public sealed partial class AscentPanel : MonoBehaviour
         var card=Art(wallet,EZSprites.Rounded,Panel,0,0,842,602).rectTransform;
         var account=AscentClient.Uid;
         var snapshot=user;
-        int amount=int.Parse(pack.Split('.').Last());
-        AscentShopArt.Draw(card,AscentShopArt.Design.Shard,Blue,0,212,90,108);
+        int index=Array.IndexOf(AscentClient.Packs,pack);
+        int amount=AscentClient.PackAmounts[index];
+        if(amount==AscentClient.VaultShards) DrawPack(card,index,211,true);
+        else AscentShopArt.Draw(card,AscentShopArt.Design.Shard,Blue,0,212,90,108);
         Text(card,$"{amount:N0} SHARDS",45,Gold,0,112,740,75);
         Text(card,user.sandboxStore ? $"Sandbox test    /    {price}    /    No real charge" : $"One-time payment of {price}",28,Snow,0,40,750,62);
         Text(card,$"Your balance     {user.Balance:N0}    →    {user.Balance+amount:N0} Shards",24,Mist,0,-25,750,58);
@@ -1084,34 +1100,53 @@ public sealed partial class AscentPanel : MonoBehaviour
         ButtonAt(card,"CANCEL",0,-214,400,62,false,OpenWallet);
     }
 
+    // Older wallets paid these exact milestones directly. Animate only a verified
+    // transition. There is no pending receipt to acknowledge on those builds.
+    static int PreviousGrant(int at) => at switch {
+        5=>50, 30=>100, 125=>150, 300 or 450=>200, 700=>300,
+        >=1250 and <20000 => (at%1000) switch {250=>50,750=>100,_=>0},
+        _=>0
+    };
+
     async void CollectRoad(Item item)
     {
-        if(busy || !WalletReady || !user.Ready(item)) return;
+        bool capsule=item.capsule || !string.IsNullOrEmpty(item.goal);
+        if(!CurrentWallet || !user.Ready(item) || !safe || safe.Find(SealName)) return;
+        bool syncing=refreshing is { IsCompleted:false };
+        if((!capsule && !WalletReady) || (busy && !(capsule && syncing))) return;
         string account=AscentClient.Uid;
         var current=overlay;
         var before=user;
+        var seal=capsule ? OpeningSeal(safe,item.dots) : null;
+        if(syncing)
+        {
+            await refreshing;
+            if(!this || !overlay || current!=overlay || account!=AscentClient.Uid) return;
+        }
         busy=true;
-        message.text=tab==2 ? "Collecting capsule..." : "Collecting "+item.Label+"...";
-        bool ok=await AscentClient.Send("collect",item.id);
+        if(!capsule) message.text="Collecting "+item.Label+"...";
+        bool ok=user.Claimed(item) || await AscentClient.Collect(item.id);
         if(!this) return;
         busy=false;
+        if(seal) Clear(seal.rectTransform);
         if(!overlay || current!=overlay || account!=AscentClient.Uid) return;
         bool same=(tab==0 || tab==2) && list[selected]==item;
         Show(tab,selected);
-        if(!same) return;
+        if(!same && !capsule) return;
         if(!ok || !user.Claimed(item))
         {
-            message.text="Could not confirm collection. Refresh or try again.";
+            message.text=AscentClient.ReadError ?? "This reward isn’t available from the wallet yet. Try again later.";
             return;
         }
         var drop=user.RoadDrop(item.id);
         if(drop!=null) Reveal(safe,drop,prior:before);
-        else if(item.capsule && user.Balance>before.Balance)
+        else if(capsule)
         {
-            // A previous wallet build can still settle the original fixed grant.
-            Cue(page,"Shards");
-            StartCoroutine(WalletFlow(page,walletLabel,new Vector2(341,40),new Vector2(457,380),before.Balance,user.Balance));
-            message.text=$"{user.Balance-before.Balance:N0} Shards collected";
+            int grant=PreviousGrant(item.at);
+            if(grant>0 && before.token==user.token && user.earned-before.earned==grant &&
+                before.paid==user.paid && before.boxes==user.boxes)
+                PlayOpening(safe,new AscentProgress.Capsule{id=item.id,shards=grant,tier=item.dots-1},null,before,false);
+            else message.text="Already opened on this account.";
         }
         else
         {

@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -17,7 +19,7 @@ using UnityEngine.UI;
 public sealed class AbilityHitFeedback : MonoBehaviour
 {
     private const float TakenDuration = 0.52f;
-    private const float DealtDuration = 0.40f;
+    private const float DealtDuration = 0.75f;
     private const float AttackFraction = 0.16f;
 
     /// <summary>
@@ -35,7 +37,9 @@ public sealed class AbilityHitFeedback : MonoBehaviour
     private const int DealtSortingOrder = 31750;
 
     private static AbilityHitFeedback activeTaken;
-    private static AbilityHitFeedback activeDealt;
+    private static readonly List<AbilityHitFeedback> ActiveDealt = new(4);
+    private int victimId;
+    private string sourceName;
     private static Texture2D vignetteTexture;
     private static Texture2D softBarTexture;
     private static Texture2D tickTexture;
@@ -90,20 +94,27 @@ public sealed class AbilityHitFeedback : MonoBehaviour
     }
 
     /// <summary>Shown to the player whose ability landed.</summary>
-    public static void ShowDealt(AbilityFeedbackProfile profile, float damage, bool critical = false)
+    public static void ShowDealt(AbilityFeedbackProfile profile, float damage, bool critical = false,
+        int targetId = 0)
     {
         if (IsHeadless())
             return;
 
-        if (activeDealt != null)
+        // Keep simultaneous abilities and separate opponents out of each other's totals.
+        foreach (var marker in ActiveDealt)
         {
-            activeDealt.Refresh(profile, damage, null, critical);
+            if (marker.victimId != targetId || (targetId != 0 && marker.sourceName != profile.DisplayName))
+                continue;
+            marker.Refresh(profile, damage, null, critical);
             return;
         }
 
         GameObject host = new GameObject("Ability Hit Dealt");
-        activeDealt = host.AddComponent<AbilityHitFeedback>();
-        activeDealt.BuildDealt(profile, damage, critical);
+        var dealt = host.AddComponent<AbilityHitFeedback>();
+        dealt.victimId = targetId;
+        dealt.sourceName = profile.DisplayName;
+        ActiveDealt.Add(dealt);
+        dealt.BuildDealt(profile, damage, critical);
     }
 
     private void ApplyProminence(AbilityFeedbackProfile profile)
@@ -171,9 +182,9 @@ public sealed class AbilityHitFeedback : MonoBehaviour
     {
         isDealt = true;
         isCritical = critical;
-        duration = DealtDuration;
+        duration = victimId != 0 ? DealtDuration : 0.40f;
         ApplyProminence(profile);
-        peakAlpha = DealtPeakAlpha * alphaScale;
+        peakAlpha = victimId != 0 ? .95f : DealtPeakAlpha * alphaScale;
         Canvas canvas = CreateCanvas(DealtSortingOrder);
 
         Color accent = isCritical ? CriticalColor : profile.Accent;
@@ -191,13 +202,20 @@ public sealed class AbilityHitFeedback : MonoBehaviour
         }
 
         titleText = CreateText(canvas.transform, isCritical ? CriticalCallout : profile.DisplayName,
-            Scaled(isCritical ? 17 : 14), accent);
+            victimId != 0 ? 18 : Scaled(isCritical ? 17 : 14),
+            victimId != 0 ? Color.Lerp(accent, Color.white, .35f) : accent);
         SetRect(titleText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -62f * sizeScale),
-            new Vector2(240f, 20f) * sizeScale);
+            new Vector2(260f, 24f));
 
-        damageText = CreateText(canvas.transform, FormatDamage(damage), Scaled(isCritical ? 26 : 22), accent);
+        damageText = CreateText(canvas.transform, FormatDamage(damage),
+            victimId != 0 ? 30 : Scaled(isCritical ? 26 : 22), victimId != 0 ? Color.white : accent);
         SetRect(damageText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 60f * sizeScale),
-            new Vector2(240f, 28f) * sizeScale);
+            new Vector2(240f, 38f));
+        if (victimId != 0)
+        {
+            titleText.gameObject.AddComponent<Outline>();
+            damageText.gameObject.AddComponent<Outline>();
+        }
 
         accumulatedDamage = damage;
         startedAt = Time.unscaledTime;
@@ -218,6 +236,13 @@ public sealed class AbilityHitFeedback : MonoBehaviour
             isCritical = true;
 
         accumulatedDamage += damage;
+        if (victimId != 0)
+        {
+            // Confirmed rows keep their ability and colour for the full hit sequence.
+            damageText.text = FormatDamage(accumulatedDamage);
+            startedAt = Time.unscaledTime - duration * AttackFraction;
+            return;
+        }
         startedAt = Time.unscaledTime;
 
         // A refresh can come from a different ability than the one that opened
@@ -308,7 +333,13 @@ public sealed class AbilityHitFeedback : MonoBehaviour
                     ticks[index].anchoredPosition = direction * punch;
                 }
 
-                if (damageText != null)
+                if (victimId != 0)
+                {
+                    float y = 58f + ActiveDealt.IndexOf(this) * 62f;
+                    titleText.rectTransform.anchoredPosition = new Vector2(0f, y);
+                    damageText.rectTransform.anchoredPosition = new Vector2(0f, y + 28f);
+                }
+                else if (damageText != null)
                     damageText.rectTransform.anchoredPosition =
                         new Vector2(0f, Mathf.Lerp(60f, 80f, progress) * sizeScale);
             }
@@ -316,13 +347,14 @@ public sealed class AbilityHitFeedback : MonoBehaviour
             yield return null;
         }
 
+        ActiveDealt.Remove(this);
         Destroy(gameObject);
     }
 
     private void OnDestroy()
     {
         if (activeTaken == this) activeTaken = null;
-        if (activeDealt == this) activeDealt = null;
+        ActiveDealt.Remove(this);
     }
 
     private void PointArrowAt(Vector3? sourcePosition)
@@ -373,11 +405,12 @@ public sealed class AbilityHitFeedback : MonoBehaviour
         return canvas;
     }
 
-    private static string FormatDamage(float damage)
+    internal static string FormatDamage(float damage)
     {
         // Knockback-only abilities deal no health damage; showing "0" would
         // read as a failed hit, so the tag carries the name alone.
-        return damage >= 0.5f ? Mathf.RoundToInt(damage).ToString() : string.Empty;
+        if (damage <= 0f) return string.Empty;
+        return damage < 0.05f ? "<0.1" : damage.ToString("0.#", CultureInfo.InvariantCulture);
     }
 
     private static Image CreateImage(Transform parent, string imageName, Texture2D texture, Color color)

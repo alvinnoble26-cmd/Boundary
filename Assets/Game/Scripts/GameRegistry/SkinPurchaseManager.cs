@@ -170,8 +170,8 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     internal string CheapestTopUp(int gap,string[] offers)
     {
         if (gap<=0 || controller==null) return "";
-        var costs=new decimal[3];
-        for(int i=0;i<3;i++)
+        var costs=new decimal[AscentClient.Packs.Length];
+        for(int i=0;i<costs.Length;i++)
         {
             string id=AscentClient.Packs[i];
             if(Array.IndexOf(offers,id)<0) continue;
@@ -180,27 +180,39 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         }
         var count=LowestCost(gap,costs);
         var lines=new List<string>();
-        for(int i=0;i<3;i++)
+        for(int i=0;i<costs.Length;i++)
             if(count[i]>0) lines.Add(count[i]+" x "+PriceForProduct(AscentClient.Packs[i]));
         return lines.Count==0 ? "" : "Lowest cost   "+string.Join(" + ",lines);
     }
 
     public static int[] LowestCost(int gap,decimal[] prices)
     {
-        var best=decimal.MaxValue;
-        var count=new int[3];
-        for(int a=0;a<=(gap+499)/500;a++)
-        for(int b=0;b<=(gap+2599)/2600;b++)
-        for(int c=0;c<=(gap+5299)/5300;c++)
-        {
-            if ((a>0 && prices[0]<=0) || (b>0 && prices[1]<=0) || (c>0 && prices[2]<=0)) continue;
-            int total=a*500+b*2600+c*5300;
-            decimal cost=a*prices[0]+b*prices[1]+c*prices[2];
-            if(total<gap || cost>=best) continue;
-            best=cost;
-            count[0]=a; count[1]=b; count[2]=c;
-        }
+        // A storefront may only return a subset. Never suggest an unpriced pack.
+        var amounts=AscentClient.PackAmounts;
+        var count=new int[prices.Length];
+        var candidate=new int[prices.Length];
+        decimal best=decimal.MaxValue;
+        Search(Math.Min(amounts.Length,prices.Length)-1,gap,0);
         return count;
+
+        void Search(int i,int remaining,decimal cost)
+        {
+            if(cost>=best) return;
+            if(remaining<=0)
+            {
+                best=cost;
+                Array.Copy(candidate,count,count.Length);
+                return;
+            }
+            if(i<0) return;
+            int limit=prices[i]>0 ? (remaining+amounts[i]-1)/amounts[i] : 0;
+            for(int n=limit;n>=0;n--)
+            {
+                candidate[i]=n;
+                Search(i-1,remaining-n*amounts[i],cost+n*prices[i]);
+            }
+            candidate[i]=0;
+        }
     }
 
     internal async void PurchaseShards(string productId,string price)

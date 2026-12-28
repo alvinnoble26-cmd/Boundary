@@ -303,7 +303,7 @@ public partial class PlayerAbilities : NetworkBehaviour
     private float serverHollowStartedAt;
     private Vector3 serverVoidPosition;
     private int serverVoidSeed;
-    private float serverVoidStartedAt;
+    private float serverVoidStartedAt, serverVoidOpeningAt;
     private readonly Dictionary<int, ServerBullseyePresentationState> serverBullseyePresentations =
         new Dictionary<int, ServerBullseyePresentationState>();
     private bool serverChargePresentationActive;
@@ -373,7 +373,8 @@ protected override void OnObserverAdded(PlayerID player)
     {
         ReconstructAbilityPresentation(player, AbilityId.Void, serverVoidSeed, 0,
             serverVoidPosition, Vector3.zero, null, false,
-            Mathf.Max(0f, now - serverVoidStartedAt));
+            Mathf.Max(0f, now - serverVoidStartedAt) + (ColiseumMap.Selected
+                ? Mathf.Clamp(Time.unscaledTime - serverVoidOpeningAt, 0f, Cam.VoidShotDuration) : 0f));
     }
 
     List<int> expiredBullseyes = null;
@@ -1455,7 +1456,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
                         float damage=SpiderAbility.DamageForStrike(strikeNumber);
                         if (BoundarySkyline.Enabled)
                         {
-                            if (!victim.ServerTryApplyCityHit(casterState,damage,direction)) yield break;
+                            if (!victim.ServerTryApplyCityHit(casterState,damage,direction, AbilityId.Spider)) yield break;
                         }
                         else victim.ServerApplyAbilityDamage(damage);
                         PlayerAbilities victimAbilities = victim.GetComponent<PlayerAbilities>();
@@ -1880,7 +1881,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
                 {
                     if (!CityShotAim.HasExposure(Physics.defaultPhysicsScene, center, player.transform.position))
                         continue;
-                    if (!player.ServerTryApplyCityHit(attacker, damage, playerCenter - center)) continue;
+                    if (!player.ServerTryApplyCityHit(attacker, damage, playerCenter - center, AbilityId.Charge)) continue;
                 }
                 else player.ServerApplyAbilityDamage(damage);
                 player.ServerPushOwner(AbilityKnockback.Charge(center, playerCenter,
@@ -2294,6 +2295,9 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         serverVoidPosition = groundPosition;
         serverVoidSeed = seed;
         serverVoidStartedAt = Time.time;
+        serverVoidOpeningAt = Time.unscaledTime;
+        if (ColiseumMap.Selected && BoundaryMatchController.Instance is { } director)
+            director.ServerHoldCinematic(director.CinematicTime + Cam.VoidShotDuration);
         ObserversBeginVoid(groundPosition, seed);
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Attract,
@@ -2482,11 +2486,12 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         var movement = BoundarySkyline.Enabled && !movable ? GetComponent<PlayerMovement>() : null;
         Vector3 approachAxis = Vector3.zero;
         float visibleUntil = Time.time + 0.14f;
-        while (!CityCastLocked && !GrappleAbility.HasTimedOut(activatedAt, Time.time) && (movable
+        while ((BoundaryMatchController.GameplayPaused || !CityCastLocked) && !GrappleAbility.HasTimedOut(activatedAt, Time.time) && (movable
             ? targetBody != null && (Time.time < visibleUntil || Vector3.Distance(targetBody.position, transform.position) > 1.5f)
             : playerBody != null && (Time.time < visibleUntil || Vector3.Distance(playerBody.worldCenterOfMass, staticAnchor) > GrappleAbility.ReleaseDistance)))
         {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+            if (BoundaryMatchController.GameplayPaused) { yield return CityPhysicsStep; continue; }
             if (ColiseumMap.Selected &&
                 (!grappleAttachment.value.TryResolve(transform, null, out staticAnchor) ||
                  !GrappleAbility.IsColiseumAnchor(staticAnchor)))
@@ -2516,14 +2521,23 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
                     }
                 }
                 float clearance=GrappleAbility.ReleaseDistance+playerBody.linearVelocity.magnitude*Time.fixedDeltaTime;
-                // Detach on the first fly-by, including a swing that passes beside the anchor.
-                if(approachAxis==Vector3.zero) approachAxis=delta.normalized;
-                if (Vector3.Dot(delta,approachAxis)<=clearance) break;
                 bool catchTick = cityGrapplePull == null;
+                // Arrival clearance prevents overshoot on a swing. Inside that
+                // clearance a new hook still needs one pull before it releases.
+                bool closeCatch = catchTick && ColiseumMap.Selected && delta.sqrMagnitude <= clearance * clearance;
+                if(approachAxis==Vector3.zero) approachAxis=delta.normalized;
+                if (!closeCatch && Vector3.Dot(delta,approachAxis)<=clearance) break;
                 if (catchTick)
                 {
                     cityGrapplePull = movement;
                     movement.SetMovementSuppressed(true, GrappleAbility.MaximumTraversalSpeed, false);
+                }
+                if (closeCatch)
+                {
+                    playerBody.linearVelocity = GrappleAbility.CloseCatchVelocity(playerBody.linearVelocity, delta);
+                    ReleaseCityGrapplePull();
+                    while (Time.time < visibleUntil) yield return CityPhysicsStep;
+                    break;
                 }
                 playerBody.linearVelocity = GrappleAbility.CalculateTraversalVelocity(
                     playerBody.linearVelocity, delta, Time.fixedDeltaTime, catchTick, GrappleAbility.SwingInput(movement));
@@ -2637,6 +2651,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         var match = BoundaryMatchController.Instance;
         var initialPhase = match != null ? match.Phase : BoundaryPhase.Waiting;
         yield return new WaitForSeconds(TeleportAbility.WindupDuration);
+        while (BoundaryMatchController.GameplayPaused) yield return null;
         bool phaseValid = !BoundarySkyline.Enabled || (match != null && match.Phase == initialPhase && !CityCastLocked);
         cityWindingTeleport?.EndCityWindupMotion();
         cityWindingTeleport = null;
@@ -3083,7 +3098,8 @@ private IEnumerator HideChargeStaffAfterBallCharge()
     localChargeReleaseRoutine = null;
 }
 
-internal bool VoidShotActive => localCameraController && localCameraController.VoidShotActive;
+internal bool VoidShotActive => BoundaryMatchController.GameplayPaused ||
+    (localCameraController && localCameraController.VoidShotActive);
 
 internal void CancelHeldInputForVoidShot()
 {
@@ -3329,6 +3345,7 @@ void UseSlot(int slotIndex)
 
 private void Update()
 {
+    if (BoundaryMatchController.GameplayPaused) return;
     if (characterModel) UpdateCharacterModel();
     if (!isOwner || registry == null || VictoryCinematic.BlocksMatchInput)
         return;

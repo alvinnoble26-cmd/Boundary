@@ -221,7 +221,7 @@ public partial class PlayerAbilities
             {
                 Vector3 previous=position;
                 position+=dir*targetDistance;
-                if (!CityFractureWorld.ShieldBlocks(target,previous) && target.ServerTryApplyCityHit(actor,damage,dir))
+                if (!CityFractureWorld.ShieldBlocks(target,previous) && target.ServerTryApplyCityHit(actor,damage,dir, AbilityId.Bullseye))
                 {
                     target.ServerPushOwner(AbilityKnockback.Bullseye(dir,critical));
                     target.GetComponent<PlayerAbilities>()?.ServerNotifyBullseyeVictim();

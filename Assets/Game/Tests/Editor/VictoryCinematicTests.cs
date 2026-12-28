@@ -8,6 +8,32 @@ public sealed class VictoryCinematicTests
     private static MethodInfo AccentPath => typeof(GameManager).Assembly.GetType("VictoryCinematic")
         .GetMethod("AccentPath", BindingFlags.Static | BindingFlags.NonPublic);
 
+    [TestCase(1136,640,2)]
+    [TestCase(2556,1179,3)]
+    [TestCase(2048,1536,2)]
+    public void OnlyTheOnlineRightNameplateReservesTheNativeReportButton(int width, int height, int pixelsPerPoint)
+    {
+        var anchor = typeof(GameManager).Assembly.GetType("VictoryCinematic")
+            .GetMethod("AnchorNameplate", BindingFlags.Static | BindingFlags.NonPublic);
+        var plate = new GameObject("Nameplate",typeof(RectTransform)).GetComponent<RectTransform>();
+        try
+        {
+            float Inset(bool right, bool report)
+            {
+                anchor.Invoke(null,new object[]{plate,right,report,new Vector2(width,height)});
+                return Mathf.Abs(plate.anchoredPosition.x);
+            }
+            float normal = Inset(false,false);
+            Assert.AreEqual(normal,Inset(false,true));
+            Assert.AreEqual(normal,Inset(true,false));
+            float online = Inset(true,true);
+            Assert.Greater(online,52 * pixelsPerPoint);
+            Assert.Less(online + 428 * plate.localScale.x,width * .5f);
+            Assert.Less(64 * plate.localScale.y,height * .08f);
+        }
+        finally { Object.DestroyImmediate(plate.gameObject); }
+    }
+
     [TestCase("beard", "Glint")]
     [TestCase("sun_ducker", "Blade")]
     [TestCase("turtle", "Landing")]

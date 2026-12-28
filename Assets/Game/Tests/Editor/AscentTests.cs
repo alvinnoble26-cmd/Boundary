@@ -168,6 +168,22 @@ public class AscentTests
     }
 
     [Test]
+    public void VaultIsAConsumableAndUsesActualStorePrices()
+    {
+        Assert.IsTrue(SkinPurchaseManager.IsSupportedProduct("com.alvin.entropy.shards.25000"));
+        Assert.IsFalse(SkinPurchaseManager.IsSupportedProduct("com.alvin.entropy.shards.25001"));
+        decimal[] prices={.49m,2.49m,4.99m,19.99m};
+        CollectionAssert.AreEqual(new[]{0,0,0,1},SkinPurchaseManager.LowestCost(24750,prices));
+        CollectionAssert.AreEqual(new[]{0,0,0,1},SkinPurchaseManager.LowestCost(25000,prices));
+        CollectionAssert.AreEqual(new[]{1,0,0,1},SkinPurchaseManager.LowestCost(25001,prices));
+        CollectionAssert.AreEqual(new[]{0,0,4,0},SkinPurchaseManager.LowestCost(21200,prices));
+        prices[3]=0;
+        Assert.AreEqual(0,SkinPurchaseManager.LowestCost(25000,prices)[3]);
+        prices[3]=29.99m;
+        Assert.AreEqual(0,SkinPurchaseManager.LowestCost(25000,prices)[3]);
+    }
+
+    [Test]
     public void EveryThresholdAdvancesOnceAndStopsAfterTheSummit()
     {
         var c=AscentCatalog.Load();
@@ -273,7 +289,8 @@ public class AscentTests
         Assert.AreEqual(611670,capsules.Sum(x=>x.Level.odds.Select((p,i)=>p*c.capsuleLevels[i].shards).Sum()));
         Assert.AreEqual(5,c.road.Last().dots);
         Assert.IsTrue(capsules.Where(x=>x.name=="Capsule").All(x=>x.Label==x.Level.name+" capsule"));
-        Assert.AreEqual(35300,c.shop.Sum(x=>x.amount));
+        Assert.AreEqual(52950,c.shop.Sum(x=>x.amount));
+        Assert.AreEqual(77250,c.skins.Sum(x=>x.amount));
         Assert.AreEqual(183,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
         Assert.AreEqual(AscentCatalog.Chapters.Length,AscentCatalog.Thresholds.Length);
         for (int i=0;i<AscentCatalog.Thresholds.Length;i++) Assert.AreEqual(i,AscentCatalog.Chapter(AscentCatalog.Thresholds[i]));
@@ -283,7 +300,7 @@ public class AscentTests
             Assert.IsNull(c.Find(hero.id),"Original characters must not use the procedural suit renderer");
             if(hero.at>0)
             {
-                Assert.AreEqual(hero.id=="turtle"?1500:15000,hero.amount);
+                Assert.AreEqual(hero.id=="turtle"?2250:22500,hero.amount);
                 Assert.AreEqual(hero.id,c.road.Single(x=>x.at==hero.at).skin);
             }
         }
@@ -291,7 +308,7 @@ public class AscentTests
         Assert.AreEqual(50000,c.Character("solmolt").at);
         Assert.AreEqual(6,c.skins.Count(x=>x.amount>0));
         Assert.AreEqual(0,c.Character("beard").amount);
-        CollectionAssert.AreEqual(new[]{5000,5000,10000,15000},
+        CollectionAssert.AreEqual(new[]{7500,7500,15000,22500},
             new[]{"sun_ducker","stripes","burponaut","flipshred"}.Select(id=>c.Character(id).amount));
         CollectionAssert.AreEqual(new[]{3,3,5},c.mastery.Select(x=>x.amount));
         foreach(var crest in c.mastery) Assert.AreSame(crest,c.Find(crest.id));
@@ -302,7 +319,7 @@ public class AscentTests
     {
         var catalog=AscentCatalog.Load();
         var stock=catalog.skins.Concat(catalog.shop).Where(x=>x.amount>0).ToDictionary(x=>x.id);
-        var totals=new Dictionary<string,int>{{"solar",8000},{"nova",5500},{"tidal",5500},{"void",1100}};
+        var totals=new Dictionary<string,int>{{"solar",12000},{"nova",8250},{"tidal",8250},{"void",1650}};
         CollectionAssert.AreEquivalent(totals.Keys,catalog.bundles.Select(x=>x.id));
         foreach(var set in catalog.bundles)
         {

@@ -10,7 +10,7 @@ public class DashAbility : MonoBehaviour, IAbility
     private float activeSpeed;
     private bool StandingStill => pm && pm.moveInput.sqrMagnitude < .0001f &&
         Vector3.ProjectOnPlane(pm.WorldVelocity, Vector3.up).sqrMagnitude < .25f;
-    public const float ColiseumCooldownSeconds = 3.125f;
+    public const float ColiseumCooldownSeconds = 3.90625f;
     public float CooldownDuration => coliseum ? ColiseumCooldownSeconds : cooldownSeconds;
     public bool IsActive => active;
     public float TravelDistance => Mathf.Min(BurstSpeed, dashSpeedCap) * BurstDuration;

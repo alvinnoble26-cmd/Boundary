@@ -320,11 +320,23 @@ public sealed class BoundaryMathTests
     }
 
     [Test]
-    public void GrappleRejectsAnchorsBelowTheCentralVoidLip()
+    public void GrappleIncludesRecoverySurfacesBelowTheCentralVoidLip()
     {
-        Assert.IsFalse(GrappleAbility.IsOutsideCentralVoid(new Vector3(20f, -14f, 10f)));
-        Assert.IsTrue(GrappleAbility.IsOutsideCentralVoid(new Vector3(20f, 4f, 10f)));
-        Assert.IsTrue(GrappleAbility.IsOutsideCentralVoid(new Vector3(0f, -14f, 55f)));
+        Assert.IsTrue(GrappleAbility.IsColiseumAnchor(new Vector3(20f, -14f, 10f)));
+        Assert.IsTrue(GrappleAbility.IsColiseumAnchor(new Vector3(20f, 4f, 10f)));
+        Assert.IsTrue(GrappleAbility.IsColiseumAnchor(new Vector3(0f, -14f, 55f)));
+    }
+
+    [Test]
+    public void GrappleCloseCatchPullsOnceWithoutStackingSpeed()
+    {
+        var offset = Vector3.forward * 2f;
+        var pull = GrappleAbility.CloseCatchVelocity(Vector3.right * 3f, offset);
+        Assert.AreEqual(3f, pull.x);
+        Assert.That(pull.z, Is.InRange(10f, 20f));
+        var approach = Vector3.forward * 40f;
+        Assert.AreEqual(approach, GrappleAbility.CloseCatchVelocity(approach, offset));
+        Assert.AreEqual(Vector3.zero, GrappleAbility.CloseCatchVelocity(Vector3.zero, Vector3.zero));
     }
 
     [TestCase(217f, 0f, false)]
@@ -1090,10 +1102,22 @@ public sealed class BoundaryMathTests
             SafeAreaFitter.SimulatedSafeArea = new Rect(40, 16, Screen.width - 80, Screen.height - 16);
             bar.Find("Move barButton").GetComponent<Button>().onClick.Invoke();
             var area = (RectTransform)root.transform.Find("ControlLayoutEditor/ControlWorkspace");
+            typeof(ControlLayoutEditorUI).GetMethod("ResetToDefaults", flags).Invoke(editor, null);
             EditableControlWidget Widget(string id) => area.Find(id).GetComponent<EditableControlWidget>();
             var move = Widget("Move");
             var dash = Widget("Dash");
             var grapple = Widget("Grapple");
+            Assert.AreEqual(1.15f, dash.Scale);
+            Assert.AreEqual(dash.Scale, grapple.Scale);
+            foreach (string id in new[] { "A1", "A2", "A3" })
+                Assert.AreEqual(1.1f, Widget(id).Scale);
+            var moveRect = (RectTransform)move.transform;
+            var safe = SafeAreaFitter.SimulatedSafeArea.Value;
+            Vector2 anchor = Rect.PointToNormalized(safe, moveRect.anchorMin * new Vector2(Screen.width, Screen.height));
+            Assert.That(anchor.x, Is.InRange(.119f, .141f));
+            Assert.That(anchor.y, Is.EqualTo(.205f).Within(.001f));
+            Assert.Greater(dash.transform.localPosition.y - move.transform.localPosition.y,
+                moveRect.rect.height * .5f + area.rect.height * .17f);
             var before = dash.transform.position;
             void Drag(EditableControlWidget widget, Vector2 target)
             {
@@ -1109,13 +1133,13 @@ public sealed class BoundaryMathTests
             Assert.AreEqual(before, dash.transform.position);
             var grappleBefore = grapple.transform.position;
             dash.ResizeFromPointerDelta(Vector2.right * 30);
-            Assert.Greater(dash.Scale, 1);
-            Assert.AreEqual(1f, grapple.Scale);
+            Assert.Greater(dash.Scale, 1.15f);
+            Assert.AreEqual(1.15f, grapple.Scale);
             Drag(dash, new Vector2(500, 400));
             Assert.AreNotEqual(before, dash.transform.position);
             Assert.AreEqual(grappleBefore, grapple.transform.position);
             grapple.ResizeFromPointerDelta(Vector2.left * 30);
-            Assert.Less(grapple.Scale, 1f);
+            Assert.Less(grapple.Scale, 1.15f);
             var jump = Widget("Jump");
             Drag(jump, new Vector2(5000, -5000));
             var arc = jump.GetComponentInChildren<ColiseumTouchArc>();
@@ -1260,7 +1284,8 @@ public sealed class BoundaryMathTests
             float unit = rect.rect.height * .112f;
             var face = jump.GetComponentInChildren<ColiseumTouchArc>();
             float bottom = jump.localPosition.y - face.outer;
-            Assert.That(bottom - rect.rect.yMin, Is.GreaterThan(.5f * unit));
+            Assert.That(bottom - rect.rect.yMin, Is.InRange(.1f * unit, .15f * unit));
+            Assert.That(rect.rect.xMax - jump.localPosition.x - face.outer, Is.InRange(.1f * unit, .15f * unit));
             Assert.That(widget.Capture().x, Is.EqualTo(defaults.x).Within(.0001f));
             Assert.That(widget.Capture().y, Is.EqualTo(defaults.y).Within(.0001f));
             Assert.That(widget.Capture().scale, Is.EqualTo(defaults.scale).Within(.0001f));

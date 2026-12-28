@@ -141,7 +141,10 @@ internal static class AscentClient
         }
     }
     internal static AscentProgress State => Uid != null && owner == Uid ? state : null;
-    internal static readonly string[] Packs = {"com.alvin.entropy.shards.500","com.alvin.entropy.shards.2600","com.alvin.entropy.shards.5300"};
+    internal const int VaultShards = 25000;
+    internal static readonly int[] PackAmounts = {500,2600,5300,VaultShards};
+    internal static readonly string[] Packs = Array.ConvertAll(PackAmounts,
+        amount => "com.alvin.entropy.shards."+amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
     internal static bool Pack(string id) => Array.IndexOf(Packs,id) >= 0;
     [Serializable] class Request
     {
@@ -170,7 +173,28 @@ internal static class AscentClient
         return task;
     }
 
-    static async Task<bool> Exchange(string uid,int ticket,string action,string id,int price,string jws)
+    // Collect is idempotent by account and exact milestone/UTC gift ID. A timed-out
+    // write may have committed, so look for its receipt before retrying the same ID.
+    internal static async Task<bool> Collect(string id)
+    {
+        var uid=Uid;
+        if(uid==null || string.IsNullOrEmpty(id)) return false;
+        bool Confirmed() => State is { } p && (p.Pending(id) ||
+            Array.IndexOf(p.roadClaims ?? Array.Empty<string>(),id)>=0 ||
+            Array.IndexOf(p.goalClaims ?? Array.Empty<string>(),id)>=0 ||
+            (p.dailyGift?.id==id && p.dailyGift.amount>0));
+        if(await Send("collect",id) && uid==Uid && Confirmed()) return true;
+        if(uid!=Uid) return false;
+        // Force a fresh, bounded read. A cached request might predate the tap.
+        bool synced=await Exchange(uid,++sequence,"read","",0,null,checkingClaim:true);
+        if(uid!=Uid) return false;
+        if(synced && Confirmed()) return true;
+        if(synced && id.StartsWith("DailyCapsule",StringComparison.Ordinal) && State?.dailyGift?.id!=id)
+            return false;
+        return await Send("collect",id) && uid==Uid && Confirmed();
+    }
+
+    static async Task<bool> Exchange(string uid,int ticket,string action,string id,int price,string jws,bool checkingClaim=false)
     {
         bool Fail(string message)
         {
@@ -195,7 +219,7 @@ internal static class AscentClient
                 using var req = new UnityWebRequest("https://us-central1-entropy-7c113.cloudfunctions.net/ascentAccount","POST");
                 req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
                 req.downloadHandler = new DownloadHandlerBuffer();
-                req.timeout = action == "verify" ? 35 : 15;
+                req.timeout = checkingClaim ? 5 : action == "verify" ? 35 : action == "collect" ? 8 : 15;
                 req.SetRequestHeader("Authorization","Bearer "+token);
                 req.SetRequestHeader("Content-Type","application/json");
                 // Unity throws on HTTP errors when awaiting the operation directly.
@@ -205,12 +229,12 @@ internal static class AscentClient
                 if (req.result != UnityWebRequest.Result.Success)
                 {
                     long status = req.responseCode;
-                    if (action == "read" && attempt == 0 && ticket == sequence &&
-                        (status == 401 || status == 0 || status >= 500))
+                    if ((action == "read" || action == "opened") && attempt == 0 && ticket == sequence &&
+                        (status == 401 || (!checkingClaim && (status == 0 || status >= 500))))
                     {
                         if (status == 401) token = await FirebaseManager.I.CurrentUser.TokenAsync(true);
                         else await Task.Delay(800);
-                        if (ticket != sequence) return State != null;
+                        if (ticket != sequence) return action == "read" && State != null;
                         continue;
                     }
                     return Fail(status switch {

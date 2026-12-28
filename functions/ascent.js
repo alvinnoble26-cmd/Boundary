@@ -3,7 +3,7 @@
 const {randomInt, randomUUID, createHash} = require("node:crypto");
 const {road, shop, choices, skins, mastery, bundles, capsuleLevels} = require("./ascent.json");
 const teams = require("./team-match");
-const packs = new Map([500,2600,5300].map(n => ["com.alvin.entropy.shards." + n,n]));
+const packs = new Map([500,2600,5300,25000].map(n => ["com.alvin.entropy.shards." + n,n]));
 const wallet = (db,uid) => db.collection("ascentPlayers").doc(uid);
 const dayOf = ms => new Date(ms).toISOString().slice(0,10);
 const pair = (db,players,day) => db.collection("ascentPairs").doc(day + "-" +
@@ -111,8 +111,8 @@ function crossed(from,to) {
   return rewards;
 }
 
-function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned}={}) {
-  const trophies = Math.max(0,Math.min(won ? 10 : 3,maxTrophies-p.trophies));
+function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned,findMatch=true}={}) {
+  const trophies = findMatch ? Math.max(0,Math.min(won ? 10 : 3,maxTrophies-p.trophies)) : 0;
   // Older builds still settle milestones until the account opts into manual claims.
   const nodes = p.roadClaims ? [] : crossed(p.trophies,p.trophies+trophies);
   const grants = nodes.map(x => x.id);
@@ -214,6 +214,9 @@ async function settle(db,body,key,now=Date.now()) {
       /^[a-f0-9]{48}$/.test(s.seats[0]) && ["dyson","rift"].includes(s.mode));
     // Trust only the allocator's signed-seat reservation. Neither a local
     // practice game nor a caller-supplied CPU identity can enter this path.
+    // Only a server-created public search can advance the Road. A missing marker
+    // is not proof of matchmaking, even when both seats and the result are valid.
+    const findMatch = s.ascentFindMatch === true && !s.lobby && !s.room && !s.code;
     const rankedCpu = s.rankedCpu === true;
     if (rankedCpu) {
       check(s.players.length === 1 && s.players[0] !== "cpu" && s.seats[1] === "cpu" &&
@@ -242,7 +245,7 @@ async function settle(db,body,key,now=Date.now()) {
     // Only a free draw needs to look up the user's separately restored Apple inventory.
     const known = await Promise.all(players.map((p,i) =>
       !reason && (rounds[i]===3 ||
-        crossed(p.trophies,p.trophies+10).some(x => x.name==="Capsule"))
+        (findMatch && crossed(p.trophies,p.trophies+10).some(x => x.name==="Capsule")))
         ? readSkins(tx,db,s.players[i]) : null));
     if (counter && !reason) tx.set(counter,{count:used+1});
     for (const [i,r] of refs.entries()) {
@@ -250,7 +253,7 @@ async function settle(db,body,key,now=Date.now()) {
       migrate(tx,db,r,p,now);
       const round = rounds[i];
       const delta = reason ? {trophies:0,shards:0,drops:[],grants:[]} :
-        award(p,side === (i ? -1 : 1),round,randomInt,{mode:s.mode,slot,
+        award(p,side === (i ? -1 : 1),round,randomInt,{mode:s.mode,slot,findMatch,
           recovery:!!(recoveries & (1 << i)),alreadyOwned:known[i] || new Set()});
       if (!reason) tx.set(days[i],{count:round});
       p.last = {slot,ended,reason,...delta,left:rankedCpu ? -1 : 10-used-(reason ? 0 : 1)};
@@ -265,7 +268,7 @@ async function settle(db,body,key,now=Date.now()) {
           tx.create(r.collection("unlocks").doc(grant),{version:1,slot,ended});
       }
       tx.set(r,p);
-      tx.create(r.collection("ledger").doc(slot),{...p.last,version:1,day,mode:s.mode,source:"duel"});
+      tx.create(r.collection("ledger").doc(slot),{...p.last,version:1,day,mode:s.mode,source:"duel",ascentFindMatch:findMatch});
     }
     tx.update(ref,{ascentSettled:true});
     return {ok:true};

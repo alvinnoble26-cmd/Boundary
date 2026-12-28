@@ -186,33 +186,33 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         RequestLocalFeedback();
 
         System.Random random = new System.Random(seed);
-        float startedAt = Time.unscaledTime - Mathf.Min(elapsedAtStart, DurationSeconds);
-        float nextSlashAt = elapsedAtStart >= DarkTransitionSeconds
-            ? Time.unscaledTime + SlashIntervalSeconds
-            : startedAt + DarkTransitionSeconds;
-        while (Time.unscaledTime - startedAt < DurationSeconds)
+        // Only the opening can advance during its own hold. An existing
+        // domain keeps its remaining lifetime through a score or another cast.
+        float intro = ColiseumMap.Selected ? Cam.VoidShotDuration : 0f;
+        float elapsed = elapsedAtStart;
+        float nextSlashAt = elapsed >= DarkTransitionSeconds ? elapsed + SlashIntervalSeconds : DarkTransitionSeconds;
+        while (elapsed < DurationSeconds + intro)
         {
-            if (BoundarySkyline.Enabled && BoundaryMatchController.Instance?.PhaseBreakFrozen == true)
+            if ((BoundarySkyline.Enabled && BoundaryMatchController.Instance?.PhaseBreakFrozen == true) ||
+                (BoundaryMatchController.GameplayPaused && elapsed >= intro))
             {
-                startedAt += Time.unscaledDeltaTime;
-                nextSlashAt += Time.unscaledDeltaTime;
                 yield return null;
                 continue;
             }
-            float elapsed = Time.unscaledTime - startedAt;
             SampleExpansion(elapsed);
             UpdateLighting(elapsed);
             UpdateBlackHole(elapsed);
             UpdatePullStream(blackHolePosition);
             UpdateStarfield(elapsed);
             UpdateEnemyHighlight(elapsed);
-            if (Time.unscaledTime >= nextSlashAt)
+            if (elapsed >= nextSlashAt)
             {
                 SpawnSlashBurst(ResolveArenaCenter(groundPosition), random);
                 nextSlashAt += SlashIntervalSeconds;
             }
             UpdateSlashBursts();
             yield return null;
+            elapsed += elapsed < intro || !ColiseumMap.Selected ? Time.unscaledDeltaTime : Time.deltaTime;
         }
 
         SfxManager.PlayVoidEnd(blackHolePosition);
@@ -447,11 +447,11 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         }
 
         float radius = 4.25f * reveal;
-        float shimmer = 1f + Mathf.Sin(Time.unscaledTime * 9f) * 0.04f;
+        float shimmer = 1f + Mathf.Sin(elapsed * 9f) * 0.04f;
         for (int point = 0; point < photonRing.positionCount; point++)
         {
             float angle = point / (float)photonRing.positionCount * Mathf.PI * 2f;
-            float wobble = Mathf.Sin(angle * 5f + Time.unscaledTime * 3.1f) * 0.06f;
+            float wobble = Mathf.Sin(angle * 5f + elapsed * 3.1f) * 0.06f;
             photonRing.SetPosition(point, new Vector3(Mathf.Cos(angle) * (radius + wobble),
                 Mathf.Sin(angle) * (radius + wobble), 0f));
         }
@@ -615,8 +615,8 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
             starfield.position = camera.transform.position;
 
         float fadeIn = SkyTakeoverProgress(elapsed, ColiseumMap.Selected);
-        float fadeOut = Mathf.Clamp01((DurationSeconds - elapsed) / 1f);
-        float twinkle = 0.85f + 0.15f * Mathf.Sin(Time.unscaledTime * 2.3f);
+        float fadeOut = Mathf.Clamp01(DurationSeconds + (ColiseumMap.Selected ? Cam.VoidShotDuration : 0f) - elapsed);
+        float twinkle = 0.85f + 0.15f * Mathf.Sin(elapsed * 2.3f);
         if (starMaterial != null)
         {
             Color color = new Color(1f, 1f, 1f, fadeIn * fadeOut * twinkle);
@@ -718,11 +718,11 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
             if (ring == null)
                 continue;
             float radius = (4.6f + ringIndex * 0.68f) * reveal;
-            float phase = Time.unscaledTime * (0.7f + ringIndex * 0.16f) * (ringIndex % 2 == 0 ? 1f : -1f);
+            float phase = elapsed * (0.7f + ringIndex * 0.16f) * (ringIndex % 2 == 0 ? 1f : -1f);
             for (int point = 0; point < ring.positionCount; point++)
             {
                 float angle = point / (float)ring.positionCount * Mathf.PI * 2f + phase;
-                float turbulence = Mathf.Sin(angle * (3f + ringIndex % 3) + Time.unscaledTime * 2.1f) * 0.24f;
+                float turbulence = Mathf.Sin(angle * (3f + ringIndex % 3) + elapsed * 2.1f) * 0.24f;
                 ring.SetPosition(point, new Vector3(
                     Mathf.Cos(angle) * (radius + turbulence),
                     Mathf.Sin(angle * 2f + ringIndex) * (0.22f + ringIndex * 0.055f),
@@ -733,12 +733,12 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         for (int tendrilIndex = 0; tendrils != null && tendrilIndex < tendrils.Length; tendrilIndex++)
         {
             LineRenderer tendril = tendrils[tendrilIndex];
-            float baseAngle = tendrilIndex / (float)tendrils.Length * Mathf.PI * 2f + Time.unscaledTime * 0.22f;
+            float baseAngle = tendrilIndex / (float)tendrils.Length * Mathf.PI * 2f + elapsed * 0.22f;
             for (int point = 0; point < tendril.positionCount; point++)
             {
                 float t = point / (float)(tendril.positionCount - 1);
                 float radius = Mathf.Lerp(4.2f, 16f, t);
-                float angle = baseAngle + t * 1.8f + Mathf.Sin(Time.unscaledTime * 1.7f + t * 7f) * 0.14f;
+                float angle = baseAngle + t * 1.8f + Mathf.Sin(elapsed * 1.7f + t * 7f) * 0.14f;
                 tendril.SetPosition(point, new Vector3(Mathf.Cos(angle) * radius,
                     Mathf.Sin(t * Mathf.PI) * 2.2f - t * 1.4f,
                     Mathf.Sin(angle) * radius * 0.62f));
@@ -846,7 +846,7 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
             variants = variants,
             baseWidths = baseWidths,
             light = slashLight,
-            startedAt = Time.unscaledTime,
+            startedAt = Time.time,
             lastVariant = 0
         });
         SfxManager.PlayVoidSlash(root.transform.position);
@@ -942,7 +942,7 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         for (int index = slashBursts.Count - 1; index >= 0; index--)
         {
             SlashBurst burst = slashBursts[index];
-            float age = Time.unscaledTime - burst.startedAt;
+            float age = Time.time - burst.startedAt;
             if (age >= SlashLifetimeSeconds || burst.root == null)
             {
                 if (burst.root != null)

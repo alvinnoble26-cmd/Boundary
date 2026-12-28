@@ -290,7 +290,7 @@ public partial class PlayerAbilities
                 box.anchorMin=box.anchorMax=left && move ? move.anchorMin :
                     ControlLayoutSettings.SafeScreenAnchor(left ? new Vector2(.15f,.266f) : new Vector2(1,0));
                 box.anchoredPosition = ControlLayoutSettings.BaseControlOffset(i, u, move ? move.rect.height * .5f : u);
-                box.sizeDelta = Vector2.one * ControlLayoutSettings.BaseControlDiameter(i, u);
+                box.sizeDelta = Vector2.one * ControlLayoutSettings.BaseControlDiameter(i, u) * ControlLayoutSettings.DefaultBaseControlScale(i);
             }
         }
 

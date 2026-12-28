@@ -3,9 +3,8 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// Highlights opposing third-person skins with their team color. Normal shells
-/// use the depth buffer; Void can temporarily make the opponent shell brighter
-/// and visible through arena geometry on the caster's client.
+/// Normal shells use depth. Void reveals an opponent to the caster, while
+/// a Rift hold reveals every other active fighter on each player's client.
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class PlayerOutlinePresentation : MonoBehaviour
@@ -25,6 +24,11 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
     private int highlight;
     private bool voidReveal;
     private bool bullseyeTargetReveal;
+    private int riftSide;
+    private bool pulseRift;
+    private static readonly int RiftPixels = Shader.PropertyToID("_RiftPixels");
+    private static readonly int RiftCenter = Shader.PropertyToID("_RiftCenter");
+    private static readonly int OutlineColor = Shader.PropertyToID("_OutlineColor");
     private Color voidRevealColor = new Color(15.75f, 0.015f, 0.01f, 1f);
 
     private void Awake()
@@ -47,14 +51,43 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
 
     private void Update()
     {
-        if (fighter && fighter.Seat != 0 && !Application.isBatchMode)
+        if (Application.isBatchMode || !outlineMaterial) return;
+        var match = BoundaryMatchController.Instance;
+        var rings = match ? match.Rings : default;
+        double remaining = rings.active ? rings.endsAt - match.NetworkTime : 0;
+        int side = 0;
+        if (IsRiftHold(rings, remaining) && fighter && fighter.isSpawned && !fighter.Respawning &&
+            (fighter.IsCpu || !fighter.isOwner) && match.gameObject.scene == gameObject.scene)
+            side = System.Math.Sign(match.RingSeat(fighter));
+
+        if (side != riftSide)
+        {
+            riftSide = side;
+            for (int i = 0; i < outlineObjects.Count; i++)
+                if (outlineObjects[i]) outlineObjects[i].GetComponent<Renderer>().allowOcclusionWhenDynamic = side == 0;
+            pulseRift = side != 0 && SettingsMenu.ScreenFlashesEnabled && EZTheme.MotionEnabled;
+            ApplyMode();
+        }
+        if (riftSide != 0)
+        {
+            // Both teams pulse on the same clock, including mid-hold joins.
+            float beat = pulseRift ? .5f + .5f * Mathf.Cos((float)remaining * 3f * Mathf.PI) : 1f;
+            Color tint = riftSide > 0 ? new Color(.025f, .82f, 1f) : new Color(1f, .29f, .012f);
+            Color glow = Color.Lerp(tint, Color.white, .12f * beat) * Mathf.Lerp(1.55f, 5.5f, beat);
+            glow.a = Mathf.Lerp(.72f, 1f, beat);
+            outlineMaterial.SetColor(OutlineColor, glow);
+            outlineMaterial.SetFloat(RiftPixels, Mathf.Lerp(2.5f, 5f, beat));
+            outlineMaterial.SetVector(RiftCenter, transform.position);
+            return;
+        }
+        if (fighter && fighter.Seat != 0)
         {
             if (!viewer || !viewer.isOwner) viewer = BoundaryPlayerState.LocalHuman(gameObject.scene);
             int next = TeamHighlight(viewer, fighter);
             if (next != highlight) { highlight = next; ApplyMode(); }
             if (highlight == 2) return;
         }
-        if (!voidReveal || outlineMaterial == null)
+        if (!voidReveal)
             return;
         float elapsed = Time.unscaledTime;
         float pulse = 0.76f + Mathf.Sin(elapsed * VoidPulseFrequency) * 0.24f;
@@ -65,6 +98,10 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
             voidRevealColor.a));
         outlineMaterial.SetFloat("_OutlineWidth", VoidOutlineWidthAt(elapsed));
     }
+
+    public static bool IsRiftHold(RiftRound rings, double remaining) =>
+        rings.active && rings.leader != 0 && rings.winner == 0 &&
+        remaining > 0 && remaining <= RiftRound.HoldSeconds;
 
     public static float VoidOutlineWidthAt(float elapsed)
     {
@@ -112,7 +149,7 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
             color.g,
             color.b,
             color.a);
-        if (outlineMaterial != null)
+        if (outlineMaterial != null && riftSide == 0)
             outlineMaterial.SetColor("_OutlineColor", voidRevealColor);
     }
 
@@ -192,6 +229,7 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
             materials[index] = outlineMaterial;
         outlineRenderer.sharedMaterials = materials;
         outlineRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        outlineRenderer.allowOcclusionWhenDynamic = riftSide == 0;
         outlineRenderer.receiveShadows = false;
         outlineRenderer.lightProbeUsage = LightProbeUsage.Off;
         outlineRenderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
@@ -203,13 +241,19 @@ public sealed class PlayerOutlinePresentation : MonoBehaviour
     {
         if (outlineMaterial == null)
             return;
+        bool rift = riftSide != 0;
+        outlineMaterial.SetShaderPassEnabled("SRPDefaultUnlit", rift);
+        outlineMaterial.SetFloat("_MaskTest", (float)(rift ? CompareFunction.NotEqual : CompareFunction.Always));
+        outlineMaterial.renderQueue = rift ? (int)RenderQueue.Overlay + 40 : -1;
+        outlineMaterial.SetFloat("_ZTest", rift || voidReveal ? DepthAlways : DepthLessEqual);
+        if (rift) return;
+        outlineMaterial.SetFloat(RiftPixels, 0f);
         if (highlight == 2)
         {
             outlineMaterial.SetFloat("_OutlineWidth", 0);
             outlineMaterial.SetColor("_OutlineColor", Color.clear);
             return;
         }
-        outlineMaterial.SetFloat("_ZTest", voidReveal ? DepthAlways : DepthLessEqual);
         outlineMaterial.SetFloat("_OutlineWidth", voidReveal
             ? VoidWidth
             : bullseyeTargetReveal ? BullseyeWidth : NormalWidth);

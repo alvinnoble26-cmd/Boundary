@@ -4,19 +4,8 @@ using UnityEngine;
 /// <summary>
 /// Routes ability hits to the local player's screen and speakers.
 ///
-/// Deliberately client-only: it adds no RPCs and changes no networked state, so
-/// the network surface - and therefore the published dedicated-server image -
-/// is untouched. It works from signals both clients already receive:
-/// <list type="bullet">
-/// <item>the observer RPCs every ability already sends when it is cast or
-/// lands, which identify the ability and its caster;</item>
-/// <item>the replicated health SyncVar on each
-/// <see cref="BoundaryPlayerState"/>, which supplies the damage number;</item>
-/// <item>the networked projectiles themselves, which exist on both clients and
-/// can therefore be located, measured and blamed locally.</item>
-/// </list>
-/// Because a match is one-versus-one, "the player who was not hit" is the
-/// attacker, which is what lets both sides be shown without new messages.
+/// Coliseum attackers receive server-confirmed hits. Victim and legacy feedback
+/// use local cast records, world sources and replicated health.
 /// </summary>
 public static class AbilityFeedback
 {
@@ -162,13 +151,18 @@ public static class AbilityFeedback
         return byLocalPlayer;
     }
 
-    /// <summary>
-    /// A confirmed hit the local player landed. The damage number arrives
-    /// separately from the victim's replicated health, so this opens the marker
-    /// and <see cref="ReportHealthDrop"/> fills in the number.
-    /// </summary>
+    internal static void ReportConfirmedDamage(int ability, float amount, Transform victim)
+    {
+        if (ability < 0)
+            AbilityHitFeedback.ShowDealt(AbilityFeedbackCatalog.Unattributed, amount, targetId: victim.GetInstanceID());
+        else
+            Show((AbilityId)ability, false, amount, victim.position, victim.GetInstanceID());
+    }
+
+    /// <summary>Legacy hit notice. Coliseum sends a single confirmation including damage.</summary>
     public static void ReportDealt(AbilityId id, Vector3 victimPosition)
     {
+        if (ColiseumMap.Selected) return;
         Store(id, true, victimPosition, null, 0f, -1f);
         Show(id, false, 0f, victimPosition);
     }
@@ -248,7 +242,7 @@ public static class AbilityFeedback
         Show(id, false, 0f, victimPosition);
     }
 
-    private static void Show(AbilityId id, bool victimIsLocalPlayer, float amount, Vector3 otherPosition)
+    private static void Show(AbilityId id, bool victimIsLocalPlayer, float amount, Vector3 otherPosition, int targetId = 0)
     {
         AbilityFeedbackProfile profile = AbilityFeedbackCatalog.Get(id);
         // Hit-stop and the victim's screen punch, presentation only.
@@ -259,9 +253,6 @@ public static class AbilityFeedback
         bool allowSound = !generatedImpactAudioDisabled && !HasAuthoredImpactAudio(id) &&
             allowImpactVisual;
 
-        // Only the health-drop-triggered call carries the real damage amount
-        // (the RPC-triggered call that opens the panel reports 0 first), so
-        // this only ever fires once per hit - exactly when it is knowable.
         bool bullseyeCenterHit = id == AbilityId.Bullseye && amount >= BullseyeCenterHitDamageThreshold;
         if (id == AbilityId.BlackThrow && amount > 0f && allowImpactVisual)
             AbilitySfx.PlayBlackHoleContact(victimIsLocalPlayer);
@@ -285,7 +276,7 @@ public static class AbilityFeedback
         }
         else
         {
-            AbilityHitFeedback.ShowDealt(profile, amount, bullseyeCenterHit);
+            AbilityHitFeedback.ShowDealt(profile, amount, bullseyeCenterHit, targetId);
             if (allowSound)
                 AbilitySfx.PlayDealt(id);
             if (bullseyeCenterHit && !generatedImpactAudioDisabled)
