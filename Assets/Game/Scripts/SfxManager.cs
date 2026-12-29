@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-public class SfxManager : MonoBehaviour
+public partial class SfxManager : MonoBehaviour
 {
     public const float AbilitySoundMaxDistance = 60f;
     public const float JumpVolume = 0.32f;
@@ -74,10 +74,12 @@ public class SfxManager : MonoBehaviour
     private void OnDisable()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
+        StopArenaSounds();
     }
 
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        StopArenaSounds();
         if (scene.name == "Menu")
             StartCoroutine(BindMenuButtonsNextFrame(scene));
     }
@@ -93,10 +95,8 @@ public class SfxManager : MonoBehaviour
                 continue;
 
             // The Ascent binds its dynamic controls when created. Avoid duplicate clicks.
-            if (button.GetComponentInParent<AscentPanel>(true) || button.GetComponent<SkinShopUI>() ||
-                button.name == "EZ Duel rewards") continue;
-            button.onClick.RemoveListener(PlayMenuButton);
-            button.onClick.AddListener(PlayMenuButton);
+            if (button.name == "EZ Duel rewards") continue;
+            BindButton(button);
         }
     }
 
@@ -159,7 +159,7 @@ public class SfxManager : MonoBehaviour
     }
 
     public static void PlayRescueArrival(Vector3 position) =>
-        I?.PlayWorld(I.teleport,position,.36f,-1f,32f);
+        At(Fx.Rescue, position, .52f, 34);
 
     public static void PlayTeleport(Vector3 position) =>
         I?.PlayWorld(I.teleport, position, 1f, -1f, AbilitySoundMaxDistance);
@@ -175,7 +175,7 @@ public class SfxManager : MonoBehaviour
         I?.PlayWorld(I.slide, position, 0.72f, 0.5f, AbilitySoundMaxDistance);
     public static void PlayRepelThrow(Vector3 position) =>
         I?.PlayWorld(I.repelThrow, position, 1f, -1f, AbilitySoundMaxDistance);
-    public static void PlayWin() => I?.Play(I.dash18);
+    public static void PlayWin() => Cue(Fx.Win, .56f);
     public static void PlaySkinPurchase()
     {
         if (I) I.PlayShopClip(I.skinPurchase);
@@ -235,14 +235,8 @@ public class SfxManager : MonoBehaviour
         source.PlayOneShot(clip,gain);
     }
 
-    // Every navigation control uses the same clip, source and master volume as Play.
-    internal static void PlayAscentClick() { if (I) I.PlayMenuButton(); }
-    internal static void PlayAscentBrowse() => PlayAscentClick();
-
-    internal static void PlayAscentEquip()
-    {
-        if (I) I.PlayShopClip(Resources.Load<AudioClip>("Boundary/RingCollect"));
-    }
-
-    private void PlayMenuButton() => PlayShopClip(menuButton);
+    // Gallery controls already own their click. Preserve the shared shop voice.
+    internal static void PlayAscentClick() { if (Audible) I.PlayShopClip(I.Effect(Fx.Tap) ?? I.menuButton, .38f); }
+    internal static void PlayAscentBrowse() { if (Audible) I.PlayShopClip(I.Effect(Fx.Browse), .34f); }
+    internal static void PlayAscentEquip() => Cue(Fx.Equip);
 }

@@ -91,6 +91,7 @@ public sealed partial class BoundaryHUD : MonoBehaviour
         if (localState == null)
             localState = FindLocalState();
 
+        UpdateArenaAudio();
         UpdateActionHint();
         UpdateLastSighting();
         bool ready = match != null;
@@ -699,7 +700,13 @@ public sealed partial class BoundaryHUD : MonoBehaviour
         BoundaryKnockoutState knockout = localState != null ? localState.State : BoundaryKnockoutState.Grounded;
         if ((knockout == BoundaryKnockoutState.EventHorizon || knockout == BoundaryKnockoutState.OutOfBounds) &&
             previousKnockout != knockout)
-            Play(horizonCue, 0.52f);
+        {
+            if (knockout == BoundaryKnockoutState.EventHorizon) Play(horizonCue, .52f);
+            else SfxManager.Cue(Fx.Bounds, .56f);
+        }
+        if ((previousKnockout == BoundaryKnockoutState.EventHorizon || previousKnockout == BoundaryKnockoutState.OutOfBounds)
+            && knockout == BoundaryKnockoutState.Grounded && localState && !localState.Respawning)
+            SfxManager.Cue(Fx.Safe);
         previousKnockout = knockout;
     }
 

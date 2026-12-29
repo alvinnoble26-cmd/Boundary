@@ -118,6 +118,8 @@ public sealed class FirstPersonArmPresentation : MonoBehaviour
         material.color = skinId == "turtle" ? new Color(.16f,.55f,.20f) :
             skinId == "burponaut" ? new Color(1f,.49f,.08f) :
             skinId == "flipshred" ? new Color(.98f,.94f,.84f) :
+            skinId == "nova" ? new Color(.38f,.16f,.78f) :
+            skinId == "ember" ? new Color(.98f,.25f,.055f) :
             skinId == "solmolt" ? new Color(.075f,.066f,.15f) :
             skinId == "sun_ducker" ? Color.black : Color.white;
         material.mainTexture = skinId == "stripes" ? SkinAssetCatalog.Load()?.stripesBodyMaterial?.mainTexture : null;

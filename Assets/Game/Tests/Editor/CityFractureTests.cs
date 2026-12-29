@@ -60,10 +60,10 @@ public sealed class CityFractureTests
 #if !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
     [TestCase(-2f, 12.000000f)]
     [TestCase(0f, 12.000000f)]
-    [TestCase(1f, 12.886353f)]
-    [TestCase(2.5f, 15.948395f)]
-    [TestCase(4f, 24.066382f)]
-    [TestCase(5f, 36.000000f)]
+    [TestCase(2f, 12.886353f)]
+    [TestCase(5f, 15.948395f)]
+    [TestCase(8f, 24.066382f)]
+    [TestCase(10f, 36.000000f)]
     [TestCase(12f, 36.000000f)]
     public void GravityWellHoldFollowsExponentialCurveAndCaps(float seconds, float previousDamage)
     {

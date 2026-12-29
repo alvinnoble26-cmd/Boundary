@@ -67,11 +67,11 @@ public partial class PlayerAbilities
     private const float GravityWellAimRange = 120f;
     private const float GravityWellAnchorRange = 24f;
     private const float GravityWellOrbSpeed = 64f;
-    private const float GravityWellMaxHold = 5f;
+    private const float GravityWellMaxHold = 10f;
     private Vector3 gravityWellTarget;
     private double nextWellCapture;
     private int gravityWellEquippedSlot = -1;
-    private bool suppressWellRelease;
+    private bool wellRecastHeld, awaitingWellDeployment;
     private CosmicFieldVisual gravityWellVisual;
 
     private Vector3 LocalWellAimDirection()
@@ -93,19 +93,33 @@ public partial class PlayerAbilities
 
     private void PressGravityWell(int slot)
     {
-        suppressWellRelease = cosmicFields.TryGetValue(GravityWellSlot, out var well) && !well.launched;
-        // Still let the server see a press if the deploy acknowledgement is in flight.
-        RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimTarget(), true);
+        // Latch the gesture so an auto-fired orb cannot turn a late finger-up
+        // into a new deployment, even after its flight has ended.
+        wellRecastHeld = cosmicFields.ContainsKey(GravityWellSlot) || awaitingWellDeployment;
     }
 
     private void ReleaseGravityWell(int slot)
     {
-        if (!suppressWellRelease && !cosmicFields.ContainsKey(GravityWellSlot))
-            RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimDirection(), false);
-        suppressWellRelease = false;
+        bool recast = wellRecastHeld;
+        wellRecastHeld = false;
+        if (TryGetGravityWell(out var well))
+        {
+            awaitingWellDeployment = false;
+            if (!well.launched)
+                RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimTarget(), true);
+            return;
+        }
+        if (recast && !awaitingWellDeployment) return;
+
+        // A rapid second tap can beat replication. Send the release target
+        // first, then let the server deploy only if the first cast was rejected.
+        if (awaitingWellDeployment)
+            RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimTarget(), true);
+        awaitingWellDeployment = !isServer;
+        RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimDirection(), false);
     }
 
-    private bool ServerGravityWell(int slot, Vector3 input, bool press)
+    private bool ServerGravityWell(int slot, Vector3 input, bool fire)
     {
         if (slot < 0) return false; // Discard obsolete charge-time aim updates.
         if (!isServer || !isSpawned || !ColiseumMap.Selected || CityCastLocked ||
@@ -117,14 +131,14 @@ public partial class PlayerAbilities
         double now = FieldTime;
         if (cosmicFields.TryGetValue(GravityWellSlot, out var well))
         {
-            if (!press || well.launched || slot != gravityWellEquippedSlot ||
+            if (!fire || well.launched || slot != gravityWellEquippedSlot ||
                 !ValidateGravityWellTarget(input, well.direction, out gravityWellTarget)) return false;
             LaunchGravityWell(well, now);
             return true;
         }
 
         float lengthSquared = input.sqrMagnitude;
-        if (press || lengthSquared < .01f || lengthSquared > 1.01f ||
+        if (fire || lengthSquared < .01f || lengthSquared > 1.01f ||
             !TryConsumeServerAbilityCooldown(AbilityId.AttractThrow)) return false;
         Vector3 aim = input.normalized;
         Vector3 eye = GravityWellEye(aim);
@@ -589,6 +603,7 @@ public partial class PlayerAbilities
         if (!gravityWellVisual)
             gravityWellVisual = CosmicFieldVisual.Create(transform, new CosmicFieldState { ability = AbilityId.AttractThrow });
         bool active = TryGetGravityWell(out var well);
+        if (active) awaitingWellDeployment = false;
         if (gravityWellVisual.gameObject.activeSelf != active)
             gravityWellVisual.gameObject.SetActive(active);
         if (active) gravityWellVisual.DrawGravityWell(well, FieldTime);
@@ -626,7 +641,7 @@ public partial class PlayerAbilities
             string name = choice.Value switch
             {
                 AbilityId.AttractThrow => TryGetGravityWell(out var well) && !well.launched
-                    ? "Press to fire" : "Well", AbilityId.RepelThrow => "Parry",
+                    ? (wellRecastHeld ? "Release to fire" : "Hold to aim") : "Well", AbilityId.RepelThrow => "Parry",
                 AbilityId.Hollow => "Flare", AbilityId.BlackThrow => "Orb",
                 AbilityId.Base => "Platform", AbilityId.Teleport => "Wormhole",
                 AbilityId.Void => "Void", AbilityId.WhiteDwarf => "Dwarf",
@@ -663,7 +678,7 @@ public partial class PlayerAbilities
     private void ClearCosmicFields()
     {
         objectiveWellUntil = 0;
-        suppressWellRelease = false;
+        wellRecastHeld = awaitingWellDeployment = false;
         if (gravityWellVisual) gravityWellVisual.gameObject.SetActive(false);
         ClearEcho();
         if (isServer && fieldCaster) CityFractureWorld.InScene(gameObject.scene)?.ClearGravityWell(fieldCaster);

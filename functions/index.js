@@ -56,6 +56,8 @@ const SKIN_PRODUCTS = Object.freeze({
   "com.alvin.entropy.skin.burponaut": "burponaut",
   "com.alvin.entropy.skin.flipshred": "flipshred",
   "com.alvin.entropy.skin.solmolt": "solmolt",
+  "com.alvin.entropy.skin.nova": "nova",
+  "com.alvin.entropy.skin.ember": "ember",
 });
 
 function sendJson(res, status, body) {
@@ -384,8 +386,14 @@ exports.verifyAppleSkinPurchase = onRequest({
     }
     if (jws) {
       const transaction = await verifyAppleJws(jws);
+      if ((skinId === "nova" || skinId === "ember") && transaction.environment !== "Sandbox")
+        throw new Error("This skin is sandbox only");
       if (transaction.bundleId !== APPLE_BUNDLE_ID) throw new Error("Transaction bundle ID does not match");
       if (transaction.productId !== productId) throw new Error("Transaction product ID does not match");
+      // Older receipts may omit type. The allowlist still requires an exact
+      // skin product, and a signed consumable must never count as a skin.
+      if (transaction.type != null && transaction.type !== "Non-Consumable")
+        throw new Error("Expected a non-consumable skin");
       if (!transaction.transactionId) throw new Error("Transaction ID is missing");
       const transactionId = String(transaction.originalTransactionId || transaction.transactionId);
       if (transaction.revocationDate) {
@@ -410,19 +418,27 @@ exports.verifyAppleSkinPurchase = onRequest({
     if (!unityReceipt || unityReceipt.Store !== "AppleAppStore" || !unityReceipt.Payload)
       throw new Error("A StoreKit 2 transaction JWS is required");
     const verification = await verifyAppleReceipt(unityReceipt.Payload);
+    if ((skinId === "nova" || skinId === "ember") && verification.environment !== "Sandbox")
+      throw new Error("This skin is sandbox only");
     if (verification.status !== 0) throw new Error(`Apple receipt status ${verification.status}`);
     const receipt = verification.receipt || {};
     if (receipt.bundle_id !== APPLE_BUNDLE_ID) throw new Error("Receipt bundle ID does not match");
     const purchases = Array.isArray(receipt.in_app) ? receipt.in_app : [];
     const skinPurchases = purchases.filter((item) => item.product_id === productId);
-    const purchase = skinPurchases.filter((item) =>
-      !item.cancellation_date).sort((a, b) =>
+    // A legacy app receipt can describe the same original purchase more
+    // than once. A cancelled original must not survive as an older copy.
+    const original = item => String(item.original_transaction_id || item.transaction_id || "");
+    const cancelled = skinPurchases.filter(item => item.cancellation_date ||
+      item.cancellation_date_ms || item.cancellation_date_pst);
+    const cancelledIds = new Set(cancelled.map(original));
+    const purchase = skinPurchases.filter(item =>
+      item.transaction_id && !cancelledIds.has(original(item))).sort((a, b) =>
       Number(b.purchase_date_ms || 0) - Number(a.purchase_date_ms || 0))[0];
 
     // A refund removes only the Apple entitlement. A separate earned unlock survives.
     if (!purchase || !purchase.transaction_id) {
-      if (skinPurchases.some((item) => item.cancellation_date)) {
-        const ids = skinPurchases.filter(x => x.cancellation_date)
+      if (cancelled.length) {
+        const ids = skinPurchases.filter(x => cancelledIds.has(original(x)))
           .flatMap(x => [x.transaction_id,x.original_transaction_id]).filter(Boolean).map(String);
         const owned = await revokeAppleSkin(caller.uid,skinId,ids);
         return sendJson(res,200,{owned,skinId,revoked:!owned});

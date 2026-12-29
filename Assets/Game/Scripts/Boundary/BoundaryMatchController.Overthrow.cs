@@ -267,8 +267,9 @@ public sealed partial class BoundaryMatchController
         {
             if (isBall && Vector3.Dot(velocity, hit.normal) <= -StarBankMinimumImpactSpeed)
                 decisive.Impact();
-            if (isBall && isClient && Vector3.Dot(velocity, hit.normal) <= -StarBankMinimumImpactSpeed)
-                ColiseumAudio.Play(ColiseumAudio.Bank.platformBank, hit.point, 0.75f, transform);
+            if (isBall && isClient && Vector3.Dot(velocity, hit.normal) <= -StarBankMinimumImpactSpeed &&
+                hit.collider && hit.collider.TryGetComponent<CityBaseScreen>(out _))
+                ColiseumAudio.Play(ColiseumAudio.Bank.platformBank, hit.point, .65f, transform);
             if (isBall && Vector3.Dot(velocity, hit.normal) < -4f)
                 CityFractureWorld.InScene(gameObject.scene)?.Flagship?.Hit(this, hit.collider, hit.point, velocity.magnitude);
             position += step.normalized * Mathf.Clamp(hit.distance-.005f,0,distance);
@@ -678,6 +679,9 @@ public sealed partial class BoundaryMatchController
         var me = BoundaryPlayerState.LocalHuman(gameObject.scene);
         if (!me || !GameManager.I) return;
         bool won = Side(me) == winningSide;
+        // The confirmed result describes a team play, with no individual credit.
+        if (won && summary != null && summary.EndsWith(DecisivePlay.WinningPass, System.StringComparison.Ordinal))
+            SfxManager.Cue(Fx.Assist,.36f);
         BoundaryPlayerState winner = won ? me : null;
         if (!won)
         {

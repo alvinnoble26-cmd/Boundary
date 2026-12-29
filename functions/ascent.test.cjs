@@ -26,13 +26,13 @@ async function duel(players,extra={},ended=Date.now()) {
 test("one schedule, unique references and exact road budgets",()=>{
   assert.deepEqual(catalog,require("../Assets/Game/Resources/Ascent.json"));
   const {road,shop,choices,mastery,skins} = catalog;
-  assert.equal(new Set([...road,...shop,...choices,...mastery,...skins].map(x=>x.id)).size,183);
+  assert.equal(new Set([...road,...shop,...choices,...mastery,...skins].map(x=>x.id)).size,185);
   assert.ok(road.every((x,i)=>x.at>(road[i-1]?.at||0) && x.id==="road-"+x.at));
   assert.equal(shop.reduce((n,x)=>n+x.amount,0),52950);
   const stock=[...shop,...skins].filter(x=>x.amount>0);
   const prior={icon:100,emote:200,banner:300,tint:500,trail:1000,pose:1500,rare:2500,epic:5000,
-    turtle:1500,sun_ducker:5000,stripes:5000,burponaut:10000,flipshred:15000,solmolt:15000};
-  assert.equal(stock.length,45);
+    turtle:1500,sun_ducker:5000,stripes:5000,burponaut:10000,flipshred:15000,solmolt:15000,nova:10000,ember:10000};
+  assert.equal(stock.length,47);
   for(const item of stock) assert.equal(item.amount,prior[item.id.split("-")[0]]*1.5,item.id);
   assert.ok(choices.every(x=>x.amount===0) && skins.find(x=>x.id==="beard").amount===0);
   const p=a.fresh();
@@ -54,7 +54,7 @@ test("first session, round 20/21, and a 30 day economy",()=>{
   const p=a.fresh();
   for(let i=1;i<=3;i++) a.award(p,false,i);
   assert.equal(p.trophies,9);
-  assert.ok(p.earned>=105 && p.earned<=1045);
+  assert.ok(p.earned>=105 && p.earned<=645);
   const floor=a.fresh();
   for(let i=1;i<=10;i++) a.award(floor,false,i,()=>12);
   assert.equal(floor.earned,150);
@@ -64,7 +64,62 @@ test("first session, round 20/21, and a 30 day economy",()=>{
   const q=a.fresh();
   for(let d=0;d<30;d++) for(let r=1;r<=10;r++) a.award(q,r%2===0,r);
   assert.deepEqual([q.trophies,q.boxes,q.choices],[1950,45,4]);
-  assert.ok(q.earned>=3695 && q.earned<=25500);
+  assert.ok(q.earned>=3695 && q.earned<=13500);
+});
+
+test("third eligible duel caps only its own capsule at 100 across all tickets",()=>{
+  const counts=new Map();
+  let total=0;
+  for(let ticket=0;ticket<100;ticket++) {
+    const p={...a.fresh(),roadClaims:[],boxes:9};
+    const stream=[ticket,0,0,0,0];
+    const r=a.award(p,false,3,()=>stream.shift());
+    const [drop]=r.capsules;
+    assert.equal(r.capsules.length,1);
+    assert.deepEqual(r.drops,[drop.shards]);
+    assert.equal(r.shards,5+drop.shards);
+    assert.equal(p.earned,r.shards);
+    assert.equal(drop.skin,"sun_ducker");
+    assert.equal(drop.crest,"mastery-1");
+    assert.equal(r.choiceCredits,1);
+    assert.equal(drop.shards,Math.min(100,catalog.capsuleLevels[drop.tier].shards));
+    counts.set(drop.shards,(counts.get(drop.shards)||0)+1);
+    total+=drop.shards;
+  }
+  assert.deepEqual([...counts],[[10,55],[20,27],[50,12],[100,6]]);
+  assert.equal(total,2290);
+  const p={...a.fresh(),roadClaims:[],trophies:50000};
+  for(let round=1;round<=21;round++) {
+    const r=a.award(p,true,round,()=>99);
+    assert.deepEqual(r.drops,round===3?[100]:[]);
+  }
+  assert.equal(p.earned,310);
+});
+
+test("third duel preserves a simultaneous Road jackpot and audits legacy payouts",()=>{
+  const audit=require("./ascent-audit.cjs"), p=a.fresh(), ledger=[];
+  for(let round=1;round<=3;round++) {
+    const slot="match"+round;
+    const result=a.award(p,true,round,()=>99,{slot});
+    ledger.push({source:"duel",version:1,eventId:slot,slot,ended:round,...result});
+  }
+  const third=ledger[2];
+  assert.deepEqual(third.drops,[100,500]);
+  assert.equal(third.shards,609);
+  audit({snapshot:p,ledger});
+  function adjust(receipt,i,amount) {
+    const delta=amount-receipt.drops[i];
+    receipt.capsules[i].shards=receipt.drops[i]=amount;
+    receipt.shards+=delta;
+    p.earned+=delta;
+  }
+  adjust(third,0,500); // Pre-cap third duel.
+  audit({snapshot:p,ledger});
+  adjust(third,1,100);
+  assert.throws(()=>audit({snapshot:p,ledger}));
+  adjust(third,1,500);
+  adjust(ledger[0],0,100);
+  assert.throws(()=>audit({snapshot:p,ledger}));
 });
 
 test("every free draw ticket, independent skin odds and duplicate protection",()=>{
@@ -273,7 +328,7 @@ test("pack excess boundary, exact coverage and no spendable catalog",()=>{
   p.earned++;
   assert.equal(a.allowed(p,500),false);
   p.earned=0;
-  p.owned=[...catalog.shop,...catalog.skins].map(x=>x.id);
+  p.owned=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins].map(x=>x.id);
   assert.equal(a.allowed(p,500),false);
 });
 
@@ -312,7 +367,7 @@ integration("25,000-Shard Vault requires a current offer and settles exactly onc
 
 integration("Vault honors the 499-Shard cap and pending reservations across devices",async()=>{
   const uid=id(),ref=wallet(uid),productId="com.alvin.entropy.shards.25000";
-  const stock=[...catalog.shop,...catalog.skins].reduce((sum,x)=>sum+x.amount,0);
+  const stock=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins].reduce((sum,x)=>sum+x.amount,0);
   const request=action=>a.account(db,uid,{action,id:productId,manualRoad:true},true,true,true);
   await ref.set({...a.fresh(),sandboxTester:true,earned:stock-24500});
   assert.ok(!(await request("read")).offers.includes(productId));
@@ -357,6 +412,10 @@ integration("audit reconstructs both buckets and catches drift and repeated rece
   const ledger=(await wallet(uid).collection("ledger").get()).docs.map(d=>({...d.data(),eventId:d.id}));
   const audit=require("./ascent-audit.cjs");
   assert.ok(audit({snapshot,ledger}).icon<=10);
+  const active=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins.filter(x=>x.amount)];
+  const complete=audit({snapshot:{...snapshot,owned:active.map(x=>x.id)},ledger});
+  assert.equal(complete.shopOwned,41);
+  assert.equal(complete.covered,true);
   const old=ledger.map(e=>e.source==="buy" ? {...e,earned:-100} : e);
   audit({snapshot:{...snapshot,earned:snapshot.earned+50},ledger:old});
   assert.throws(()=>audit({snapshot:{...snapshot,earned:snapshot.earned+49},
@@ -366,7 +425,7 @@ integration("audit reconstructs both buckets and catches drift and repeated rece
 });
 
 test("yearly budgets at the common drop floor and trophy cap",()=>{
-  const stock=[...catalog.shop,...catalog.skins].reduce((s,item)=>s+item.amount,0);
+  const stock=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins].reduce((s,item)=>s+item.amount,0);
   assert.equal(stock,130200);
   for(const [rounds,wins,boxes,total] of [[10,5,451,42565],[20,12,478,73000],[20,20,478,84680]]) {
     const p=a.fresh();
@@ -461,7 +520,7 @@ integration("character purchases require exact Shard quotes and never consume a 
   const uid=id(),p=a.fresh();
   p.earned=85000; p.paid=50000; p.choices=10;
   await wallet(uid).create(p);
-  for (const [id,price] of [["stripes",7500],["burponaut",15000],["flipshred",22500]]) {
+  for (const [id,price] of [["stripes",7500],["burponaut",15000],["flipshred",22500],["nova",15000],["ember",15000]]) {
     for (const stale of [0,price/2,price*2/3])
       await assert.rejects(a.account(db,uid,{action:"buy",id,price:stale,version:1}));
     await assert.rejects(a.account(db,uid,{action:"choose",id,price,version:1}));
@@ -469,9 +528,9 @@ integration("character purchases require exact Shard quotes and never consume a 
   }
   const snapshot=await a.account(db,uid,{action:"read"},true,true);
   assert.deepEqual(snapshot.offers,[]);
-  assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices],[40000,50000,10]);
-  assert.deepEqual(snapshot.owned,["stripes","burponaut","flipshred"]);
-  assert.equal((await wallet(uid).collection("ledger").get()).size,3);
+  assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices],[10000,50000,10]);
+  assert.deepEqual(snapshot.owned,["stripes","burponaut","flipshred","nova","ember"]);
+  assert.equal((await wallet(uid).collection("ledger").get()).size,5);
   const legacy=id();
   await wallet(legacy).create({...a.fresh(),owned:["stripes","burponaut","flipshred"]});
   assert.deepEqual((await read(legacy)).owned,["stripes","burponaut","flipshred"]);
@@ -582,7 +641,7 @@ integration("concurrent top-ups reserve inventory and stale holds expire without
   assert.equal(q.paid,500);
   assert.deepEqual(q.offers,[]);
   const owner=id(), other=a.fresh();
-  other.earned=52949;
+  other.earned=catalog.shop.filter(x=>!x.name.endsWith(" skin")).reduce((sum,x)=>sum+x.amount,0)-1;
   await wallet(owner).create(other);
   const skins=db.collection("players").doc(owner).collection("skins");
   for (const x of catalog.skins.filter(x=>x.amount)) await skins.doc(x.id).create({owned:true});
@@ -833,6 +892,9 @@ integration("old paid nodes and pending low rolls remain settled while inserted 
     source:"duel",trophies:10,match:0,daily:0,milestones:0,drops:[],shards:0}));
   ledger.push(prior,{...prior,eventId:roll.id,id:roll.id,earned:10,drop:roll});
   audit({snapshot:p,ledger});
+  prior.eventId="pre-reset-road-5";
+  assert.throws(()=>audit({snapshot:p,ledger}),"Regular accounts cannot have owner reset receipts");
+  prior.eventId=prior.id;
   prior.earned=51;
   assert.throws(()=>audit({snapshot:{...p,earned:61},ledger}));
 });
@@ -867,6 +929,14 @@ integration("QA reset preserves previous purchases, full trophies and wallet acc
   assert.equal((await inventory.doc("turtle").get()).get("transactionId"),"existing-turtle");
   assert(after.roadReveals.every(x=>!x.skin));
   audit({snapshot:after,ledger:past.concat(receipts.docs.map(x=>({eventId:x.id,...x.data()})))});
+  const archived={eventId:"pre-reset-road-5",id:"road-5",version:1,time:now+3,
+    source:"road",earned:50,choiceCredits:0,drop:null};
+  const combined=[...past,archived,...receipts.docs.map(x=>({eventId:x.id,...x.data()}))];
+  const withCredit={...after,earned:after.earned+50};
+  audit({snapshot:withCredit,ledger:combined});
+  assert.throws(()=>audit({snapshot:after,ledger:combined}));
+  archived.eventId="pre-reset-road-30";
+  assert.throws(()=>audit({snapshot:withCredit,ledger:combined}));
 });
 
 test("two Road crests and a duplicate-protected 10% bonus pool independent of Shards",()=>{

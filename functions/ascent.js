@@ -34,7 +34,9 @@ function loadout(p) {
 const originals = skins.filter(x => x.amount > 0);
 // A Shard price alone never makes a character eligible for a free capsule.
 const capsuleSkins = originals.filter(x => x.id === "sun_ducker");
+// Honor quotes from older clients, but never offer a top-up for retired suits.
 const priced = [...shop,...originals];
+const visibleStock = priced.filter(x=>!x.name.endsWith(" skin"));
 const maxTrophies = road.at(-1).at;
 const defaults = () => ({earned:0,paid:0,trophies:0,boxes:0,choices:0,owned:[],equipped:"",
   remaining:[5,3,1,1],lots:[],review:false,mastery:{dyson:0,rift:0,recovery:0}});
@@ -121,13 +123,15 @@ function award(p,won,round,random=randomInt,{mode,recovery,slot="",alreadyOwned,
   const milestones = 0; // Kept in match receipts for existing clients.
   const capsules = [];
   const priorChoices = p.choices;
-  function capsule(dots=1) {
+  function capsule(dots=1,shardCap=Infinity) {
     const result = draw(p,random,alreadyOwned,slot+"-"+capsules.length,dots);
+    result.shards = Math.min(result.shards,shardCap);
     capsules.push(result);
     if (result.skin) grants.push(result.skin);
     if (result.crest) grants.push(result.crest);
   }
-  if (round === 3) capsule();
+  // Limit only the daily duel bonus. A Road drop in this same receipt pays in full.
+  if (round === 3) capsule(1,100);
   for (const item of nodes) {
     if (item.name !== "Capsule" && !p.owned.includes(item.id)) p.owned.push(item.id);
     if (item.capsule) capsule(item.dots);
@@ -283,7 +287,7 @@ function allowed(p,amount,known=new Set(),now=Date.now()) {
     const intent = p.intents?.[n];
     if (intent?.holdUntil > now) reserved += n * intent.held;
   }
-  const need = priced.reduce((n,x) => n+(p.owned.includes(x.id) || known.has(x.id) || (x.at && p.trophies>=x.at) ? 0 : x.amount),0)
+  const need = visibleStock.reduce((n,x) => n+(p.owned.includes(x.id) || known.has(x.id) || (x.at && p.trophies>=x.at) ? 0 : x.amount),0)
     -p.earned-p.paid-reserved;
   return !p.review && need > 0 && amount-need <= 499;
 }

@@ -20,9 +20,10 @@ at 54 units per second before collisions or carried momentum. Dash has a 3.90625
 63.75 units with a 4.6875-second base cooldown. Solid surfaces inside the arena
 include the recovery towers and platforms below the void rim. A hook that catches
 inside the normal release distance gives one shorter pull scaled to the gap.
-The server still checks the actual ray hit, facing, range and cooldown. Gravity Well fires
-on the second press using that press’s validated aim. Only the time between
-deployment and firing counts toward damage. These rules require matching
+The server still checks the actual ray hit, facing, range and cooldown. The first release
+deploys Gravity Well and starts a ten-second charge. Hold again and drag to aim, then
+release to fire at the crosshair. At ten seconds the server fires automatically along
+the original aim. Damage builds from 18 to 54 over this window. These rules require matching
 client and server builds. The RPC signatures and replicated fields are unchanged.
 
 The orbital and station express routes each run three coaches a third of a cycle apart.

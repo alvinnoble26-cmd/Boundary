@@ -385,6 +385,11 @@ public class DashAbility : MonoBehaviour, IAbility
 
     private void SpawnEndBurst()
     {
+        if (coliseum && !StandingStill && SfxManager.Audible)
+        {
+            bool wall = Physics.Raycast(transform.position, dashDir, .92f, 1 << 3, QueryTriggerInteraction.Ignore);
+            SfxManager.At(wall ? Fx.DashStop : Fx.DashTail, transform.position, wall ? .36f : .135f, 23);
+        }
         if (skinTrail) return;
         Material material = CreateDashFlashMaterial();
         if (material == null)

@@ -44,6 +44,7 @@ public sealed class EntropyMusic : MonoBehaviour
         source.volume = musicLevel;
         source.clip = Resources.Load<AudioClip>("Entropy Cinematic Intro");
         source.ignoreListenerPause = true;
+        source.ignoreListenerVolume = true;
         source.loop = true;
         SceneManager.activeSceneChanged += OnSceneChanged;
         OnSceneChanged(default, SceneManager.GetActiveScene());
@@ -54,7 +55,10 @@ public sealed class EntropyMusic : MonoBehaviour
         if (next.name == "Game")
             source.Stop();
         else if (source.clip && !source.isPlaying)
+        {
+            if (previous.name == "Game") source.volume = 0;
             source.Play();
+        }
     }
 
     internal static AudioSource PlayDuelCue(GameObject preview, bool rift)
@@ -63,6 +67,7 @@ public sealed class EntropyMusic : MonoBehaviour
         var cue = preview.AddComponent<AudioSource>();
         cue.playOnAwake = false;
         cue.ignoreListenerPause = true;
+        cue.ignoreListenerVolume = true;
         cue.spatialBlend = 0f;
         cue.volume = active.musicLevel;
         cue.clip = Resources.Load<AudioClip>(rift ? "Boundary/RiftRingsDuel" : "Boundary/DysonDuel");

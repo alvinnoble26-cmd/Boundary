@@ -72,8 +72,8 @@ public sealed class PracticeModePanel : MonoBehaviour
                 primary ? EZRestyle.Variant.Primary : EZRestyle.Variant.Secondary, click);
 
         Add("Back", "BACK", CloseAndRestoreSource);
-        dyson = Add("Dyson", "DYSON", () => SelectMode(false));
-        rift = Add("Grab", "RIFT RINGS", () => SelectMode(true));
+        dyson = Add("Dyson", "DYSON", () => ChooseMode(false));
+        rift = Add("Grab", "RIFT RINGS", () => ChooseMode(true));
         duel = Add("CPU", "1v1 vs CPU", () => StartPractice(true), true);
         teams = Add("CPU 2v2", "2v2 vs CPU", () => StartPractice(true, teams: true), true);
         MatchMenuGlyph.SetQueue(duel, false);
@@ -92,6 +92,12 @@ public sealed class PracticeModePanel : MonoBehaviour
     {
         if (playground)
             EZLayouts.Practice((RectTransform)transform, dyson, rift, duel, teams, playground, tutorial);
+    }
+
+    private void ChooseMode(bool rings)
+    {
+        if (riftSelected != rings) SfxManager.Cue(rings ? Fx.Rift : Fx.Dyson);
+        SelectMode(rings);
     }
 
     private void SelectMode(bool rings)
@@ -115,6 +121,7 @@ public sealed class PracticeModePanel : MonoBehaviour
         if (selectionInProgress || GameManager.I == null)
             return;
         selectionInProgress = true;
+        SfxManager.Cue(teams ? Fx.Pair : Fx.Open);
         SetButtonsInteractable(false);
         if (tutorial)
             GameManager.I.PlayStarTutorial(extended: true);

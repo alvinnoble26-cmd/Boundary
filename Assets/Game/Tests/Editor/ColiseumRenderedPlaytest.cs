@@ -310,8 +310,20 @@ public static partial class ColiseumPlayScenarios
             var pod=GameObject.Find("Alien rematerializer");
             Assert.NotNull(pod);
             Assert.IsFalse(pod.GetComponentsInChildren<Collider>(true).Any(c=>c.enabled));
+            var rebuild=pod.GetComponentsInChildren<AudioSource>().SingleOrDefault(s=>s.clip && s.clip.name=="Reassembly");
+            if(AudioListener.volume>0)
+            {
+                Assert.IsTrue(rebuild && rebuild.isPlaying,"Missing reconstruction during the scan");
+                Assert.IsFalse(rebuild.loop || rebuild.ignoreListenerVolume);
+                Assert.AreEqual(1f,rebuild.spatialBlend);
+                Assert.That(rebuild.clip.length,Is.EqualTo(1.25f).Within(.02f));
+                Assert.That(rebuild.clip.length-rebuild.time,Is.EqualTo(victim.RespawnRemaining).Within(.2f));
+            }
+            else Assert.IsFalse(rebuild && rebuild.isPlaying);
             if(body==rider) yield return Photograph(fall ? "void-respawn" : "eliminated-respawn");
             yield return Until(()=>!victim.Respawning,"Fighter stayed locked",1);
+            yield return new WaitForEndOfFrame();
+            Assert.IsFalse(rebuild && rebuild.isPlaying,"Scan continued past release");
             Assert.That(match.NetworkTime-deadline,Is.InRange(-.025,.10));
             Assert.That(victim.CurrentHealth,Is.EqualTo(victim.MaximumHealth));
             AssertFlagshipRespawn(match, body.rb);

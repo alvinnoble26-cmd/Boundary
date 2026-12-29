@@ -37,7 +37,13 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     public bool StoreReady => controller != null &&
                               controller.GetProductById(SunDuckerProductId) != null &&
                               controller.GetProductById(TurtleProductId) != null;
-    public bool PurchaseBusy { get; private set; }
+    private bool purchasing;
+    public bool PurchaseBusy => purchasing || requestedRecovery;
+    private string recoveryAccount;
+    private string recoveryMessage;
+    private float recoveryUntil;
+    internal string RestoreMessage => recoveryAccount == AscentClient.Uid &&
+        (requestedRecovery || Time.unscaledTime < recoveryUntil) ? recoveryMessage : null;
     public string StatusMessage { get; private set; } = "";
 
     private StoreController controller;
@@ -113,7 +119,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     {
         controller = UnityIAPServices.StoreController();
         // Process fetched pending orders here as well as new callbacks, so
-        // Recover Owned Skins can retry verification in the same session.
+        // Restore Purchases can retry verification in the same session.
         controller.ProcessPendingOrdersOnPurchasesFetched(false);
         controller.OnStoreDisconnected += OnStoreDisconnected;
         controller.OnProductsFetched += OnProductsFetched;
@@ -224,11 +230,11 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             account==null || wallet?.offers==null || Array.IndexOf(wallet.offers,productId)<0 ||
             string.IsNullOrEmpty(price) || AvailablePrice(productId)!=price) return;
         if (pendingSkinOrders.TryGetValue(productId, out var pending)) { VerifyAndFinishAsync(pending); return; }
-        PurchaseBusy = true;
+        purchasing = true;
         SetStatus("CHECKING PURCHASE...",productId);
         Changed?.Invoke();
         var ok = await AscentClient.Send("intent",productId);
-        PurchaseBusy = verifyingProducts.Count>0;
+        purchasing = verifyingProducts.Count>0;
         if (!ok || PurchaseBusy || account!=AscentClient.Uid || wallet.token!=AscentClient.State?.token ||
             !Guid.TryParse(wallet.token,out var token) || AvailablePrice(productId)!=price ||
             controller?.AppleStoreExtendedService==null)
@@ -244,7 +250,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         }
         catch (Exception)
         {
-            PurchaseBusy = verifyingProducts.Count > 0;
+            purchasing = verifyingProducts.Count > 0;
             SetStatus("COULD NOT OPEN APP STORE — TRY AGAIN",productId);
             Changed?.Invoke();
         }
@@ -287,38 +293,63 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     private void BeginPurchase(Product product)
     {
         if (PurchaseBusy || product == null || !product.availableToPurchase) return;
-        PurchaseBusy = true;
+        purchasing = true;
+        SfxManager.Cue(Fx.Pending);
         SetStatus("PURCHASING...", product.definition.id);
         Changed?.Invoke();
         try { controller.PurchaseProduct(product); }
         catch (Exception)
         {
-            PurchaseBusy = verifyingProducts.Count > 0;
+            purchasing = verifyingProducts.Count > 0;
             SetStatus("COULD NOT OPEN APP STORE — TRY AGAIN",product.definition.id);
             Changed?.Invoke();
         }
     }
 
+    private bool requestedRecovery, fetchingOrders;
+    private void FinishRecovery(string message, Fx cue)
+    {
+        requestedRecovery = false;
+        recoveryMessage = message;
+        recoveryUntil = Time.unscaledTime + 7f;
+        SfxManager.Cue(cue);
+        Changed?.Invoke();
+        StartCoroutine(ClearRecoveryMessage(recoveryUntil));
+    }
+
+    private System.Collections.IEnumerator ClearRecoveryMessage(float until)
+    {
+        yield return new WaitForSecondsRealtime(7f);
+        if (requestedRecovery || recoveryUntil != until) yield break;
+        recoveryMessage = null;
+        Changed?.Invoke();
+    }
+
     public void RestorePurchases()
     {
+        if (PurchaseBusy) return;
+        recoveryAccount = AscentClient.Uid;
 #if UNITY_IOS && !UNITY_EDITOR
-        if (controller == null)
+        if (controller == null || fetchingOrders || recoveryAccount == null ||
+            controller.GetConnectionState() != UnityEngine.Purchasing.ConnectionState.Connected)
         {
-            SetStatus("APP STORE IS STILL LOADING — TRY AGAIN");
-            Changed?.Invoke();
+            FinishRecovery("Store or account still loading. Try again.", Fx.Reject);
+            RefreshPrices();
             return;
         }
-        SetStatus("RECOVERING PURCHASES...");
+        requestedRecovery = true;
+        recoveryMessage = "Checking App Store purchases...";
+        SfxManager.Cue(Fx.Pending);
         Changed?.Invoke();
+        // Unity IAP 5 calls FetchPurchases itself on success. The callback
+        // only reports the sync, not whether any skin was actually restored.
         controller.RestoreTransactions((success, error) =>
         {
-            Debug.Log("[SkinShop] Recover owned skins: " + success + " " + error);
-            SetStatus(success ? "CHECKING OWNED SKINS..." : "RECOVERY FAILED — TRY AGAIN");
-            Changed?.Invoke();
-            if (success) controller.FetchPurchases();
+            if (!success && requestedRecovery)
+                FinishRecovery("Could not restore purchases. Try again.", Fx.Reject);
         });
 #else
-        Debug.LogWarning("[SkinShop] Recover Owned Skins is available in the iOS build.");
+        FinishRecovery("Open the iOS app to restore purchases.", Fx.Reject);
 #endif
     }
 
@@ -335,8 +366,9 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             }
         }
         // A price refresh need not replay every restored skin transaction.
-        if (!ordersRequested || pendingSkinOrders.Count > 0)
+        if (!requestedRecovery && !fetchingOrders && (!ordersRequested || pendingSkinOrders.Count > 0))
         {
+            fetchingOrders = true;
             ordersRequested = true;
             controller.FetchPurchases();
         }
@@ -355,7 +387,8 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     private void OnStoreDisconnected(StoreConnectionFailureDescription failure)
     {
         localizedPrices.Clear();
-        ordersRequested = false;
+        fetchingOrders = ordersRequested = false;
+        if (requestedRecovery) FinishRecovery("App Store disconnected. Try again.", Fx.Reject);
         SetStatus("APP STORE CONNECTION FAILED — TRY AGAIN");
         Debug.LogWarning("[SkinShop] Store disconnected: " + failure);
         Changed?.Invoke();
@@ -363,22 +396,58 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private void OnPurchasesFetchFailed(PurchasesFetchFailureDescription failure)
     {
-        ordersRequested = false;
+        fetchingOrders = ordersRequested = false;
+        if (requestedRecovery) FinishRecovery("Could not check purchases. Try again.", Fx.Reject);
         SetStatus("RECOVERY FAILED — TRY AGAIN");
         Debug.LogWarning("[SkinShop] Purchase recovery fetch failed: " + failure);
         Changed?.Invoke();
     }
 
-    private void OnPurchasesFetched(Orders orders)
+    private static bool RestorableSkin(string productId, bool nonConsumable) =>
+        nonConsumable && SkinAssetCatalog.SkinForProduct(productId) != null;
+
+    private static string RecoverySummary(int verified, int failed)
     {
-        SetStatus("");
-        Changed?.Invoke();
+        if (failed > 0) return verified > 0 ? $"{verified} verified. Try again for the rest." :
+            "Could not verify purchases. Try again.";
+        if (verified == 0) return "No App Store skin purchases found.";
+        return verified == 1 ? "1 App Store skin verified." : $"{verified} App Store skins verified.";
+    }
+
+    private async void OnPurchasesFetched(Orders orders)
+    {
+        fetchingOrders = false;
+        bool manual = requestedRecovery;
+        string account = manual ? recoveryAccount : AscentClient.Uid;
+        // Unfinished transactions are deliveries, not restorations. A pending
+        // Shard order still goes through the wallet's transaction-ID check.
         foreach (PendingOrder order in orders.PendingOrders)
             OnPurchasePending(order);
+
+        var skins = new Dictionary<string, ConfirmedOrder>();
         foreach (ConfirmedOrder order in orders.ConfirmedOrders)
         {
-            if (GetSupportedProductId(order) is string id && !AscentClient.Pack(id)) VerifyRestoredOrderAsync(order);
+            foreach (var entry in order.CartOrdered.Items())
+            {
+                var definition = entry?.Product?.definition;
+                if (definition != null && RestorableSkin(definition.id, definition.type == ProductType.NonConsumable))
+                    skins.TryAdd(definition.id, order);
+            }
         }
+        int verified = 0;
+        foreach (var pair in skins)
+        {
+            if (account != null && account != AscentClient.Uid) break;
+            if (await VerifyRestoredOrderAsync(pair.Value, pair.Key, account)) verified++;
+            if (!this) return;
+        }
+        if (!manual || !requestedRecovery || recoveryAccount != account) return;
+        int failed = skins.Count - verified;
+        if (account != AscentClient.Uid)
+            FinishRecovery("Account changed. Restore again.", Fx.Reject);
+        else
+            FinishRecovery(RecoverySummary(verified, failed),
+                failed > 0 ? Fx.Reject : verified > 0 ? Fx.Confirm : Fx.Empty);
     }
 
     private void OnPurchasePending(PendingOrder order)
@@ -395,7 +464,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         if (productId == null) return;
         string key = AscentClient.Pack(productId) ? productId + "/" + order.Info.TransactionID : productId;
         if (!verifyingProducts.Add(key)) return;
-        PurchaseBusy = true;
+        purchasing = true;
         SetStatus("SAVING PURCHASE...", productId);
         Changed?.Invoke();
         try
@@ -420,43 +489,36 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             {
                 SetStatus("PURCHASE NEEDS RECOVERY", productId);
                 Debug.LogError("[SkinShop] The transaction completed, but secure verification " +
-                               "did not finish. Recover Owned Skins will retry it.");
+                               "did not finish. Restore Purchases will retry it.");
             }
         }
         catch (Exception e)
         {
             SetStatus("PURCHASE NEEDS RECOVERY", productId);
             Debug.LogError("[SkinShop] Secure purchase verification failed: " + e.Message +
-                           ". Recover Owned Skins will retry it.");
+                           ". Restore Purchases will retry it.");
         }
         finally
         {
             verifyingProducts.Remove(key);
-            PurchaseBusy = verifyingProducts.Count > 0;
+            purchasing = verifyingProducts.Count > 0;
             Changed?.Invoke();
         }
     }
 
-    private async void VerifyRestoredOrderAsync(ConfirmedOrder order)
+    private static async Task<bool> VerifyRestoredOrderAsync(ConfirmedOrder order, string productId, string account)
     {
-        string productId = GetSupportedProductId(order);
-        if (productId == null) return;
         try
         {
             FirebaseManager firebase = await WaitForFirebaseAsync();
-            bool granted = firebase != null && await firebase.VerifyAppleSkinPurchaseAsync(
+            if (firebase == null || (account != null && firebase.CurrentUser?.UserId != account)) return false;
+            return await firebase.VerifyAppleSkinPurchaseAsync(
                 order.Info.Receipt, productId, order.Info.Apple?.jwsRepresentation);
-            SetStatus(granted ? "OWNED" : "PURCHASE NEEDS RECOVERY", productId);
-            if (!granted)
-                Debug.LogWarning("[SkinShop] Restored transaction could not be verified for " + productId);
         }
         catch (Exception e)
         {
-            Debug.LogError("[SkinShop] Restored purchase verification failed: " + e.Message);
-        }
-        finally
-        {
-            Changed?.Invoke();
+            Debug.LogWarning("[SkinShop] Unable to verify restored skin: " + e.Message);
+            return false;
         }
     }
 
@@ -479,7 +541,8 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private void OnPurchaseFailed(FailedOrder order)
     {
-        PurchaseBusy = verifyingProducts.Count > 0;
+        purchasing = verifyingProducts.Count > 0;
+        SfxManager.Cue(Fx.Reject);
         SetStatus("PURCHASE CANCELLED OR FAILED — TRY AGAIN", GetSupportedProductId(order));
         Debug.LogWarning("[SkinShop] Purchase failed: " + order.FailureReason + " " + order.Details);
         Changed?.Invoke();
@@ -487,7 +550,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private void OnPurchaseDeferred(DeferredOrder order)
     {
-        PurchaseBusy = verifyingProducts.Count > 0;
+        purchasing = verifyingProducts.Count > 0;
         SetStatus("WAITING FOR PURCHASE APPROVAL", GetSupportedProductId(order));
         Debug.Log("[SkinShop] Purchase is waiting for approval.");
         Changed?.Invoke();

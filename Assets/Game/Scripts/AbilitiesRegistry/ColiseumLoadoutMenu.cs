@@ -67,7 +67,16 @@ public sealed class ColiseumLoadoutMenu : MonoBehaviour
             select.targetGraphic=cards[i];
             select.onClick.AddListener(() =>
             {
-                LoadoutManager.I?.Toggle(entry.Id);
+                var loadout = LoadoutManager.I;
+                if (loadout)
+                {
+                    bool before = loadout.IsSelected(entry.Id);
+                    loadout.Toggle(entry.Id);
+                    bool equipped = loadout.IsSelected(entry.Id);
+                    int slot = System.Array.IndexOf(loadout.GetSelectedAbilities(), entry.Id);
+                    SfxManager.Cue(equipped == before ? Fx.Reject : equipped ? Fx.Equip : Fx.Remove,
+                        .44f, 1f + .07f * (slot + 1));
+                }
                 StarTutorialWalkthrough.InspectAbility(entry.Name, entry.Tactics);
             });
             var sigil=Rect(card,"Icon",new Vector2(0.025f,0.54f),new Vector2(0.13f,0.93f)).gameObject.AddComponent<CosmicSigil>();

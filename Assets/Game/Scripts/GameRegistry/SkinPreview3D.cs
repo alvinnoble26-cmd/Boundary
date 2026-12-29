@@ -15,6 +15,7 @@ public sealed partial class SkinPreview3D : MonoBehaviour, IPointerDownHandler, 
     private GameObject modelPivot;
     private Camera previewCamera;
     private bool dragging, reducedMotion;
+    private Fx previewCue;
     private int pose;
     private float elapsed;
     private float yaw = 18f;
@@ -48,6 +49,13 @@ public sealed partial class SkinPreview3D : MonoBehaviour, IPointerDownHandler, 
         SetLayer(modelPivot);
 
         var reward = AscentCatalog.Load().Find(skinId);
+        previewCue = skinId switch
+        {
+            "nova" => Fx.NovaSpin, "ember" => Fx.EmberLeap,
+            "road-250" => Fx.Clasp, "road-1000" => Fx.Cable, "road-50" => Fx.Swatch,
+            _ when skinId != null && skinId.StartsWith("tint-", System.StringComparison.Ordinal) => Fx.Swatch,
+            _ => reward?.Skin == true ? AscentPanel.ItemSound(skinId) : Fx.Spin
+        };
         reducedMotion = (inAscent || reward != null) && !AscentPanel.GalleryMotion;
         pose = AscentStyle.Pose(skinId);
         if (pose>0) BuildBeard();
@@ -83,7 +91,7 @@ public sealed partial class SkinPreview3D : MonoBehaviour, IPointerDownHandler, 
         if (character)
         {
             // Give the wing and scarf tips room without shrinking the older skins.
-            float width = skinId == "solmolt" ? 2.82f : skinId == "flipshred" ? 2.32f : 2.06f;
+            float width = skinId == "nova" || skinId == "ember" ? 2.32f : skinId == "solmolt" ? 2.82f : skinId == "flipshred" ? 2.32f : 2.06f;
             previewCamera.transform.localPosition = new Vector3(0, .10f, 5f);
             previewCamera.transform.localRotation = Quaternion.Euler(0, 180, 0);
             previewCamera.fieldOfView = 2f * Mathf.Atan(width / (10f * texture.width / texture.height)) * Mathf.Rad2Deg;
@@ -131,6 +139,8 @@ public sealed partial class SkinPreview3D : MonoBehaviour, IPointerDownHandler, 
 
     public void OnPointerUp(PointerEventData eventData)
     {
+        if (dragging && !reactor && (eventData.position - eventData.pressPosition).sqrMagnitude > 6400)
+            SfxManager.Cue(previewCue,.26f);
         dragging = false;
     }
 

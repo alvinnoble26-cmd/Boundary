@@ -109,6 +109,7 @@ internal sealed class AlienRematerialization : MonoBehaviour
     private LineRenderer scan,baseRing;
     private readonly LineRenderer[] lattice=new LineRenderer[6];
     private bool opening;
+    private AudioSource reassembly;
     private LineRenderer Beam(string label,bool loop,int count,float width,Color color)
     {
         var go=new GameObject(label);
@@ -215,6 +216,7 @@ internal sealed class AlienRematerialization : MonoBehaviour
         if(progress>0 && waiting && !opening)
         {
             opening=true;
+            SfxManager.PlayReassembly(ref reassembly,transform,remaining);
             ImpactJuice.Sparks(site+Vector3.up*bottom,Vector3.up,Color.cyan,Color.white,18,2,5,.12f,.38f);
         }
         for(int i=0;scan.enabled && i<32;i++)
@@ -222,8 +224,12 @@ internal sealed class AlienRematerialization : MonoBehaviour
             float a=i*Mathf.PI/16;
             scan.SetPosition(i,new Vector3(Mathf.Sin(a)*.92f,plane,Mathf.Cos(a)*.92f));
         }
-        if(!waiting && image && scan.enabled && remaining>-.08f && scan.startColor!=Color.white)
-        { scan.startColor=Color.white; SfxManager.PlayRescueArrival(site); }
+        if(!waiting && opening)
+        {
+            opening=false;
+            if(reassembly) reassembly.Stop();
+            if(scan.enabled) { scan.startColor=Color.white; SfxManager.PlayRescueArrival(site); }
+        }
         if(waiting) scan.startColor=Color.cyan;
     }
     private void OnDestroy(){foreach(var mesh in baked) Destroy(mesh);foreach(var mat in skins) Destroy(mat);}

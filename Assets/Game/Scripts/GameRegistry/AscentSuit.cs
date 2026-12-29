@@ -48,6 +48,8 @@ internal sealed class AscentSuit : MonoBehaviour
 
     void Build()
     {
+        if(style=="nova") { Nova(); return; }
+        if(style=="ember") { Ember(); return; }
         var shell=new Shape();
         var ornament=new Shape();
         var glow=new Shape();
@@ -205,6 +207,134 @@ internal sealed class AscentSuit : MonoBehaviour
         lights=Finish(glow,2,"Optics",new Vector3(0,faceY,.54f));
     }
 
+    // Nova floats in a split mantle. The halo orbits independently behind the crown.
+    void Nova()
+    {
+        var armor=new Shape();
+        var halo=new Shape();
+        var eyes=new Shape();
+        var violet=Paint(0x6332c9);
+        var rim=Paint(0xb891ff);
+        var shadow=Paint(0x281450);
+        var star=Paint(0xffca68,true);
+        var plasma=Paint(0x4ffff9,true);
+        var pink=Paint(0xff65fc,true);
+        var center=new Vector3(0,.22f,-.32f);
+        halo.Ring(rim,center,.771f,.032f);
+        halo.Ring(plasma,center,.70f,.013f);
+        for(int j=0;j<8;j++)
+        {
+            float a=j*PI/4;
+            var dir=new Vector3(Cos(a),Sin(a),0);
+            var pos=center+.77f*dir;
+            float r=j%2==0?.115f:.057f;
+            halo.Pod(j%2==0?star:pink,pos.x,pos.y,pos.z,r,r,.044f,.47f,45);
+            halo.Fin(White,pos,pos+dir*r*1.87f,r*.46f);
+        }
+        armor.Pod(shadow,0,-.24f,0,.29f,.44f,.26f);
+        armor.Pod(violet,0,-.155f,0,.397f,.23f,.325f,.72f);
+        armor.Pod(rim,0,-.35f,0,.301f,.054f,.28f,.57f);
+        armor.Pod(Ink,0,-.384f,0,.261f,.052f,.25f);
+        armor.Pod(violet,0,.345f,0,.488f,.478f,.434f,.76f);
+        armor.Pod(rim,0,.315f,.241f,.476f,.328f,.273f,.75f);
+        armor.Pod(shadow,0,.31f,.277f,.461f,.314f,.268f,.75f);
+        armor.Pod(Ink,0,.293f,.325f,.441f,.265f,.252f,.77f);
+        // Woven gold and amethyst on the back, visible while dragging the preview.
+        armor.Pod(shadow,0,.38f,-.424f,.264f,.265f,.035f,.67f,45);
+        armor.Ring(star,new(0,.38f,-.467f),.172f,.018f);
+        armor.Pod(plasma,0,.38f,-.471f,.068f,.068f,.032f,.45f,45);
+        for(int s=-1;s<=1;s+=2)
+        {
+            armor.Fin(violet,new(s*.134f,-.41f,0),new(s*.419f,-.984f,-.09f),.194f);
+            armor.Fin(rim,new(s*.208f,-.45f,.076f),new(s*.42f,-.982f,-.076f),.085f);
+            armor.Fin(plasma,new(s*.123f,-.46f,.075f),new(s*.176f,-.857f,.04f),.048f);
+            armor.Fin(shadow,new(s*.19f,-.034f,-.20f),new(s*.58f,-.832f,-.49f),.217f);
+            armor.Fin(pink,new(s*.179f,-.064f,-.297f),new(s*.565f,-.801f,-.515f),.053f);
+            armor.Pod(violet,s*.548f,-.278f,.07f,.165f,.216f,.195f,.58f,s*19);
+            armor.Pod(shadow,s*.57f,-.367f,.112f,.151f,.117f,.179f,.6f,s*19);
+            armor.Pod(star,s*.554f,-.224f,.257f,.06f,.06f,.018f,.49f,45);
+            armor.Fin(rim,new(s*.255f,-.076f,.16f),new(s*.69f,.093f,-.086f),.136f);
+            armor.Fin(star,new(s*.089f,.548f,.491f),new(s*.558f,.918f,.066f),.129f);
+            armor.Fin(rim,new(s*.269f,.594f,.41f),new(s*.599f,1.011f,.104f),.097f);
+            armor.Fin(violet,new(s*.39f,.253f,.16f),new(s*.625f,.672f,-.071f),.136f);
+            armor.Pod(pink,s*.472f,.269f,.115f,.058f,.117f,.084f,.58f,-s*16);
+            eyes.Pod(plasma,s*.158f,.302f,.57f,.053f,.097f,.029f,.68f,-s*19);
+            eyes.Pod(White,s*.149f,.332f,.596f,.021f,.037f,.009f);
+            armor.Pod(pink,s*.242f,.169f,.523f,.065f,.012f,.021f,.57f,s*19);
+        }
+        armor.Pod(shadow,0,.68f,.39f,.156f,.156f,.065f,.37f,45);
+        armor.Pod(star,0,.687f,.45f,.108f,.108f,.037f,.39f,45);
+        armor.Fin(star,new(0,.72f,.43f),new(0,1.026f,.249f),.075f);
+        armor.Pod(pink,0,.69f,.489f,.056f,.056f,.021f,.44f,45);
+        armor.Pod(Ink,0,-.144f,.31f,.163f,.163f,.054f,.48f,45);
+        armor.Pod(plasma,0,-.144f,.367f,.102f,.102f,.024f,.46f,45);
+        armor.Pod(White,0,-.144f,.393f,.041f,.041f,.012f,.44f,45);
+        Finish(armor,0,"Chassis",Vector3.zero);
+        gear=Finish(halo,1,"Crest",center);
+        lights=Finish(eyes,2,"Optics",new Vector3(0,.302f,.57f));
+    }
+
+    // Ember has a broad fox muzzle, compact paws and a curling plume behind the hip.
+    void Ember()
+    {
+        var fox=new Shape();
+        var plume=new Shape();
+        var eyes=new Shape();
+        var fur=Paint(0xef471b);
+        var rust=Paint(0x9c2330);
+        var coal=Paint(0x34182a);
+        var cream=Paint(0xffdea1);
+        var flame=Paint(0xff9523,true);
+        var heart=Paint(0xffef72,true);
+        var hip=new Vector3(-.21f,-.59f,-.215f);
+        plume.Rod(rust,hip,new(-.63f,-.577f,-.509f),.155f);
+        plume.Pod(fur,-.731f,-.37f,-.51f,.236f,.37f,.235f,.89f,-32);
+        plume.Pod(flame,-.845f,-.14f,-.523f,.192f,.306f,.192f,1,-10);
+        plume.Fin(flame,new(-.85f,-.102f,-.535f),new(-.782f,.437f,-.529f),.172f);
+        plume.Fin(heart,new(-.915f,-.206f,-.396f),new(-1.037f,.207f,-.396f),.1f);
+        plume.Fin(heart,new(-.899f,-.15f,-.645f),new(-.803f,.321f,-.628f),.088f);
+        fox.Pod(coal,0,-.438f,0,.426f,.442f,.366f,.71f);
+        fox.Pod(rust,0,-.374f,0,.444f,.288f,.374f,.68f);
+        fox.Pod(fur,0,.261f,0,.562f,.504f,.482f,.82f);
+        fox.Pod(cream,0,.106f,.346f,.449f,.212f,.204f);
+        fox.Pod(coal,0,.05f,.542f,.119f,.058f,.031f);
+        fox.Pod(rust,0,-.156f,0,.53f,.135f,.417f);
+        fox.Pod(flame,0,-.198f,0,.509f,.062f,.415f);
+        fox.Pod(coal,0,-.355f,.373f,.164f,.164f,.033f,.62f,45);
+        fox.Fin(flame,new(0,-.436f,.416f),new(.032f,-.187f,.413f),.106f);
+        fox.Pod(heart,0,-.407f,.435f,.054f,.063f,.015f);
+        for(int s=-1;s<=1;s+=2)
+        {
+            fox.Pod(coal,s*.22f,-.786f,.045f,.211f,.20f,.326f,.66f);
+            fox.Pod(fur,s*.234f,-.807f,.176f,.195f,.121f,.245f,.61f);
+            fox.Pod(flame,s*.23f,-.902f,.153f,.19f,.031f,.236f,.54f);
+            fox.Pod(fur,s*.473f,-.31f,-.008f,.177f,.205f,.203f,.74f,s*26);
+            fox.Pod(coal,s*.53f,-.466f,.12f,.204f,.227f,.247f,.57f,s*27);
+            fox.Pod(flame,s*.53f,-.411f,.118f,.213f,.04f,.254f,.58f,s*27);
+            for(int j=-1;j<=1;j++)
+                fox.Pod(cream,s*.553f+j*.074f,-.548f,.358f,.023f,.051f,.021f,.61f,s*18);
+            fox.Fin(coal,new(s*.314f,.514f,-.004f),new(s*.562f,1.046f,-.068f),.255f);
+            fox.Fin(fur,new(s*.311f,.513f,.091f),new(s*.541f,.986f,.017f),.204f);
+            fox.Fin(flame,new(s*.337f,.6f,.164f),new(s*.506f,.888f,.093f),.116f);
+            fox.Fin(fur,new(s*.403f,.216f,.02f),new(s*.742f,.385f,-.16f),.175f);
+            fox.Fin(cream,new(s*.286f,.145f,.37f),new(s*.655f,.224f,.211f),.123f);
+            fox.Pod(coal,s*.198f,.334f,.438f,.142f,.111f,.059f,.72f,s*22);
+            eyes.Pod(heart,s*.195f,.324f,.491f,.071f,.085f,.021f,.7f,s*22);
+            eyes.Pod(Ink,s*.188f,.332f,.513f,.026f,.061f,.012f);
+            eyes.Pod(White,s*.165f,.363f,.525f,.015f,.018f,.006f);
+            fox.Fin(rust,new(s*.083f,.415f,.473f),new(s*.389f,.536f,.338f),.056f);
+            fox.Pod(cream,s*.092f,.121f,.503f,.125f,.079f,.097f);
+            fox.Fin(cream,new(s*.125f,.066f,.566f),new(s*.118f,-.027f,.551f),.032f);
+        }
+        fox.Pod(coal,0,.184f,.582f,.086f,.056f,.064f,.8f);
+        fox.Pod(White,-.02f,.202f,.638f,.031f,.012f,.007f);
+        fox.Fin(flame,new(0,.599f,.248f),new(.098f,.928f,-.065f),.126f);
+        fox.Fin(heart,new(0,.635f,.333f),new(-.068f,.817f,.079f),.064f);
+        Finish(fox,0,"Chassis",Vector3.zero);
+        gear=Finish(plume,1,"Crest",hip);
+        lights=Finish(eyes,2,"Optics",new Vector3(0,.324f,.49f));
+    }
+
     void Update()
     {
         if(animate) Sample(clock+=Time.unscaledDeltaTime);
@@ -216,6 +346,8 @@ internal sealed class AscentSuit : MonoBehaviour
         float blink=SmoothStep(.09f,1,Abs(Repeat(t,3.9f)-3.52f)*11);
         lights.localScale=new Vector3(1,blink,1);
         gear.localRotation=style switch {
+            "nova"=>Quaternion.Euler(8*wave,9*Sin(2*t),-33*t),
+            "ember"=>Quaternion.Euler(4*wave,14*Sin(2.7f*t),6*Sin(4.1f*t)),
             "road-250"=>Quaternion.Euler(0,0,9*Sin(5*t)),
             "road-1000"=>Quaternion.Euler(7*wave,0,0),
             "rare-1"=>Quaternion.Euler(0,0,9*Pow(Max(0,Sin(t*4)),8)),
@@ -225,6 +357,7 @@ internal sealed class AscentSuit : MonoBehaviour
             "epic-1"=>Quaternion.Euler(0,15*wave,-36*t),
             _=>Quaternion.Euler(0,0,10*wave)
         };
+        if(style=="ember") gear.localScale=new Vector3(1,1+.045f*Sin(8*t)+.027f*Sin(13*t),1);
         if(style=="rare-4") gear.localScale=new Vector3(1,1+.08f*Sin(9*t)+.035f*Sin(19*t),1);
         if(style=="epic-2") gear.localPosition=new Vector3(0,.953f+.044f*wave,-.03f);
     }

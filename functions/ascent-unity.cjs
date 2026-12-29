@@ -49,9 +49,10 @@ async function main() {
     }
   }
   assert.deepEqual(grants,road.map(x=>x.id));
-  for(const item of shop) await record("buy",item);
+  const visible = shop.filter(x=>!x.name.endsWith(" skin"));
+  for(const item of visible) await record("buy",item);
   for(const item of choices) await record("choose",item);
-  for(const item of [...road.filter(x=>!["Shards","Capsule"].includes(x.name)),...shop,...choices,...mastery])
+  for(const item of [...road.filter(x=>!["Shards","Capsule"].includes(x.name)),...visible,...choices,...mastery])
     await record("equip",item);
   await record("unequip",{id:mastery.at(-1).id,amount:0});
   const snapshot=await record();
@@ -63,7 +64,7 @@ async function main() {
   assert.equal(snapshot.boxes,613);
   assert.equal(snapshot.choices,0);
   assert.ok(snapshot.owned.includes("solmolt") && snapshot.owned.includes("turtle"));
-  assert.equal(snapshot.owned.filter(id=>!skins.some(x=>x.id===id)).length,89);
+  assert.equal(snapshot.owned.filter(id=>!skins.some(x=>x.id===id)).length,83);
   console.error(summary);
   // Manual clients must animate every capsule, even when older reveals are still saved.
   const manual=[], tester="manual-road";

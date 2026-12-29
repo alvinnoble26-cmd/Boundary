@@ -418,6 +418,265 @@ public static partial class ColiseumPlayScenarios
         }
     }
 
+    public static IEnumerator ResumeAfterTransportLoss()
+    {
+        if (Application.isBatchMode) Assert.Ignore("Requires the graphical practice host.");
+        yield return EnterPracticeMenu();
+        var game = GameManager.I;
+        var net = PurrNet.NetworkManager.main;
+        void Pause(bool paused) => game.SendMessage("OnApplicationPause", paused, SendMessageOptions.DontRequireReceiver);
+        void Resume()
+        {
+            Pause(false);
+            game.SendMessage("OnApplicationFocus", true, SendMessageOptions.DontRequireReceiver);
+        }
+        bool InMenu() => SceneManager.GetActiveScene().name == "Menu" &&
+            game.State == GameManager.GameState.Menu && !game.IsPracticeMode;
+
+        // A failed connection can restore Boot even after the connection
+        // routine has already reported a failure and reset its own state.
+        Pause(true);
+        yield return SceneManager.LoadSceneAsync("Boot");
+        Resume();
+        yield return Until(InMenu, "A second Boot never advanced to Menu", 8);
+        Assert.AreSame(game, GameManager.I);
+
+        // Lose the outbound connection before any server assigns a game scene.
+        // A focus notification on the first frame must not cancel a new attempt.
+        game.ConnectClientToServer("127.0.0.1", 49983);
+        Resume();
+        yield return Until(() => net.clientState == PurrNet.Transports.ConnectionState.Connecting,
+            "Foreground callback cancelled a fresh connection", 3);
+        Pause(true);
+        net.StopClient();
+        Resume();
+        yield return Until(InMenu, "Interrupted connection kept the menu locked", 7);
+
+        // Interrupt the paused opening, leaving only the local server alive.
+        startedPractice = true;
+        game.PlayCpuPractice();
+        yield return Until(() => game.State == GameManager.GameState.Playing &&
+            net.isHost && Time.timeScale == 0f, "Missing paused round startup", 30);
+        Pause(true);
+        net.StopClient();
+        Resume();
+        yield return Until(InMenu, "Interrupted opening did not release its host", 12);
+        Assert.IsTrue(net.isOffline);
+        Assert.AreEqual(1f, Time.timeScale);
+
+        Pause(true);
+        Resume();
+        yield return StartHost(liveCombat: true);
+        var firstRider = rider;
+        Pause(true);
+        Resume();
+        yield return null;
+        Assert.IsTrue(net.isHost && rider && rider.isSpawned, "A healthy match must survive resume");
+
+        // Let PurrNet run its real scene cleanup, without the normal Exit button.
+        Pause(true);
+        net.StopClient();
+        net.StopServer();
+        Resume();
+        yield return Until(InMenu, "Transport cleanup left the client stranded on Boot", 12);
+        Assert.AreSame(game, GameManager.I);
+        Assert.AreEqual(1f, Time.timeScale);
+        Assert.AreEqual(GameManager.MatchResult.None, game.lastMatchResult);
+        Assert.IsTrue(net.isOffline);
+
+        yield return StartHost(liveCombat: true);
+        Assert.AreNotSame(firstRider, rider);
+        Assert.AreEqual(2, Object.FindObjectsByType<PlayerMovement>(FindObjectsSortMode.None).Length);
+    }
+
+    public static IEnumerator OrbitEffectsAndMute()
+    {
+        if (Application.isBatchMode) Assert.Ignore("Requires graphical audio playback.");
+        yield return EnterPracticeMenu();
+        yield return new WaitForSecondsRealtime(.8f);
+        var music = Object.FindFirstObjectByType<EntropyMusic>().GetComponent<AudioSource>();
+        bool oldMute = music.mute;
+        float oldVolume = AudioListener.volume;
+        var host = new GameObject("Transient loop owner", typeof(RectTransform));
+        var manager = typeof(SfxManager);
+        var ids = manager.Assembly.GetType("Fx", true);
+        var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+        var cue = manager.GetMethod("Cue", flags);
+        var at = manager.GetMethod("At", flags);
+        var sustain = manager.GetMethod("Sustain", flags);
+        var buttons = manager.GetMethod("BindButton", flags);
+        var clips = Resources.LoadAll<AudioClip>("Boundary/OrbitFX");
+        try
+        {
+            music.mute = true;
+            AudioListener.volume = .2f;
+            Assert.AreEqual((int)Enum.Parse(ids,"Count"), clips.Length);
+            int loops = 0;
+            foreach (var clip in clips)
+            {
+                Assert.AreEqual(1, clip.channels, clip.name);
+                Assert.That(clip.length, Is.InRange(.035f, 4f), clip.name);
+                var id = Enum.Parse(ids, clip.name);
+                if (clip.name.EndsWith("Loop",StringComparison.Ordinal))
+                {
+                    var args = new object[] { null, host.transform, id, .15f, 30f, 1f };
+                    sustain.Invoke(null, args);
+                    var source = (AudioSource)args[0];
+                    Assert.AreSame(clip, source.clip);
+                    Assert.IsTrue(source.loop && source.isPlaying && !source.ignoreListenerVolume,clip.name);
+                    args[3] = 0f;
+                    sustain.Invoke(null, args);
+                    Assert.IsFalse(source.isPlaying);
+                    loops++;
+                }
+                else
+                {
+                    cue.Invoke(null,new object[]{id,.24f,1f});
+                    var source = Array.Find(SfxManager.I.GetComponentsInChildren<AudioSource>(),
+                        s => s.isPlaying && s.clip == clip);
+                    Assert.IsNotNull(source,clip.name);
+                    Assert.IsFalse(source.ignoreListenerVolume || source.loop,clip.name);
+                    source.Stop();
+                }
+            }
+            Debug.Log($"[OrbitFX] Played {clips.Length} clips including {loops} loops");
+            yield return new WaitForSecondsRealtime(.25f);
+            var button = host.AddComponent<Button>();
+            host.name = "Back";
+            buttons.Invoke(null,new object[]{button});
+            buttons.Invoke(null,new object[]{button});
+            button.onClick.Invoke();
+            var voices = SfxManager.I.GetComponentsInChildren<AudioSource>();
+            Assert.AreEqual(1,Array.FindAll(voices,s=>s.isPlaying && s.clip && s.clip.name=="Back").Length);
+            object stone = Enum.Parse(ids,"Stone");
+            at.Invoke(null,new object[]{stone,Vector3.one,.4f,24f,1f});
+            var world = Array.Find(SfxManager.I.GetComponentsInChildren<AudioSource>(),
+                s => s.isPlaying && s.clip && s.clip.name=="Stone");
+            Assert.IsNotNull(world);
+            Assert.AreEqual(1,world.spatialBlend);
+            Assert.IsFalse(world.ignoreListenerVolume);
+            world.Stop();
+            AudioListener.volume = 0;
+            yield return new WaitForSecondsRealtime(.12f);
+            at.Invoke(null,new object[]{stone,Vector3.one,.4f,24f,1f});
+            Assert.IsFalse(Array.Exists(SfxManager.I.GetComponentsInChildren<AudioSource>(),
+                s => s.isPlaying && s.clip && s.clip.name=="Stone"));
+            Assert.IsTrue(music.ignoreListenerVolume && music.isPlaying);
+        }
+        finally
+        {
+            AudioListener.volume = oldVolume;
+            music.mute = oldMute;
+            Object.Destroy(host);
+        }
+    }
+
+    public static IEnumerator IndependentAudioSliders()
+    {
+        if (Application.isBatchMode) Assert.Ignore("Requires graphical audio playback.");
+        using var viewport = new PhoneViewport(1530,875);
+        yield return EnterPracticeMenu();
+        var soundtrack = Object.FindFirstObjectByType<EntropyMusic>().GetComponent<AudioSource>();
+        Assert.IsTrue(soundtrack.ignoreListenerVolume);
+        var oldEffects = PlayerPrefs.GetFloat("settings.effectsPercent", -1);
+        var oldMusic = PlayerPrefs.GetFloat("settings.volumePercent", -1);
+        var oldVolume = AudioListener.volume;
+        var oldMute = soundtrack.mute;
+        soundtrack.mute = true;
+        var device = InputSystem.AddDevice<Touchscreen>();
+        var settings = InputSystem.settings;
+        var focus = settings.editorInputBehaviorInPlayMode;
+        var background = settings.backgroundBehavior;
+        try
+        {
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            if (!device.enabled) InputSystem.EnableDevice(device);
+            yield return TapMenu(device, "Canvas/MainMenu/OptionsButton");
+            yield return Until(() => GameObject.Find("Canvas/OptionsMenu/EffectsSlider"), "Missing effects slider", 5);
+            yield return new WaitForSecondsRealtime(.8f);
+            var panel = GameObject.Find("Canvas/OptionsMenu").transform;
+            var fx = panel.Find("EffectsSlider").GetComponent<Slider>();
+            var music = panel.Find("Slider").GetComponent<Slider>();
+            Assert.Greater(fx.transform.position.y, music.transform.position.y);
+            Assert.IsTrue(fx.handleRect.GetComponent<Image>().enabled);
+            Assert.IsTrue(music.handleRect.GetComponent<Image>().enabled);
+            Assert.AreEqual(oldVolume, fx.value / 100f, .01f);
+            var initialMusic = music.value;
+            fx.value = 0;
+            Assert.AreEqual(0, AudioListener.volume);
+            Assert.AreEqual(initialMusic, music.value);
+            yield return Tap(device, (RectTransform)fx.transform);
+            Assert.That(fx.value, Is.InRange(48f, 52f));
+            Assert.AreEqual(fx.value / 100f, AudioListener.volume, .001f);
+            Assert.AreEqual(initialMusic, SettingsMenu.GetSavedVolume());
+            fx.value = 37;
+            music.value = 0;
+            yield return new WaitForSecondsRealtime(.5f);
+            Assert.AreEqual(0, soundtrack.volume);
+            Assert.AreEqual(.37f, AudioListener.volume, .001f);
+            Assert.AreEqual(37, PlayerPrefs.GetFloat("settings.effectsPercent"));
+            Assert.AreEqual("37%", panel.Find("EffectsLabel/EZ Effects percent").GetComponent<TMPro.TMP_Text>().text);
+            fx.value = 100;
+            Assert.AreEqual(1, AudioListener.volume);
+            Assert.AreEqual(0, music.value);
+            music.value = initialMusic;
+            fx.value = oldVolume * 100f;
+            yield return TapMenu(device, "Canvas/OptionsMenu/BackButton");
+            yield return Until(() => !panel.gameObject.activeInHierarchy, "Options did not close", 3);
+        }
+        finally
+        {
+            InputSystem.RemoveDevice(device);
+            settings.editorInputBehaviorInPlayMode = focus;
+            settings.backgroundBehavior = background;
+            if (oldEffects < 0) PlayerPrefs.DeleteKey("settings.effectsPercent");
+            else PlayerPrefs.SetFloat("settings.effectsPercent", oldEffects);
+            if (oldMusic < 0) PlayerPrefs.DeleteKey("settings.volumePercent");
+            else PlayerPrefs.SetFloat("settings.volumePercent", oldMusic);
+            PlayerPrefs.Save();
+            AudioListener.volume = oldVolume;
+            if (soundtrack) soundtrack.mute = oldMute;
+        }
+    }
+
+    public static IEnumerator MatchIntroMusic()
+    {
+        if (Application.isBatchMode) Assert.Ignore("Requires graphical audio playback.");
+        yield return EnterPracticeMenu();
+        var menu = Object.FindFirstObjectByType<EntropyMusic>().GetComponent<AudioSource>();
+        foreach (bool teams in new[] { false, true })
+        foreach (bool rift in new[] { false, true })
+        {
+            Assert.IsTrue(menu.isPlaying);
+            startedPractice = true;
+            typeof(GameManager).GetMethod("PlayCpuMatch", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).Invoke(GameManager.I, new object[] { rift, teams });
+            yield return Until(() => GameObject.Find("Orbital duel"), "Missing match preview", 45);
+            var preview = GameObject.Find("Orbital duel");
+            var cues = preview.GetComponentsInChildren<AudioSource>();
+            Assert.AreEqual(1, cues.Length);
+            var cue = cues[0];
+            Assert.AreSame(Resources.Load<AudioClip>(rift ? "Boundary/RiftRingsDuel" : "Boundary/DysonDuel"), cue.clip);
+            Assert.AreEqual(4f, cue.clip.length, .01f);
+            Assert.IsTrue(cue.ignoreListenerVolume);
+            Assert.IsFalse(cue.loop);
+            Assert.AreEqual(SettingsMenu.GetSavedVolume() / 100f, cue.volume, .01f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Assert.AreEqual(teams ? 4 : 2, preview.GetComponentsInChildren<SkinPreview3D>().Length);
+            Assert.AreEqual(0f, Time.timeScale);
+            Assert.IsFalse(menu.isPlaying);
+            Assert.IsTrue(cue.isPlaying);
+            Assert.Greater(cue.timeSamples, 0);
+            Debug.Log($"[Intro check] {cue.clip.name} teams={teams} samples={cue.timeSamples} volume={cue.volume}");
+            yield return Until(() => Time.timeScale > 0f && !preview, "Preview did not end", 6);
+            Assert.IsTrue(!cue);
+            Assert.IsFalse(menu.isPlaying);
+            yield return CleanUp();
+            Assert.IsTrue(menu.isPlaying);
+        }
+    }
+
     private static IEnumerator StartHost(bool photograph = false, bool liveCombat = false, AbilityId[] tactical = null, bool autonomous=false, bool fromTouchMenu=false, bool tutorial=false, bool rift=false, bool teams=false, bool quickLesson=false)
     {
         if (Application.isBatchMode) Assert.Ignore("CPU Practice uses the graphical Boot → Menu → Game host.");

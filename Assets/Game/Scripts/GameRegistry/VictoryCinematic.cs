@@ -26,7 +26,8 @@ internal sealed class VictoryCinematic : MonoBehaviour
         "beard" => "Boundary/VictoryGlint", "turtle" => "Boundary/VictoryLanding",
         "sun_ducker" => "Boundary/VictoryBlade", "stripes" => "Boundary/VictoryNova",
         "burponaut" => "Boundary/VictoryBurponaut", "flipshred" => "Boundary/VictoryFlipshred",
-        "solmolt" => "Boundary/VictorySolmolt", _ => null
+        "solmolt" => "Boundary/VictorySolmolt", "nova" => "Boundary/OrbitFX/NovaSettle",
+        "ember" => "Boundary/OrbitFX/EmberLand", _ => null
     };
 
     internal static string SkinFor(BoundaryPlayerState winner)
@@ -257,7 +258,7 @@ internal sealed class VictoryCinematic : MonoBehaviour
             if (side < 0) picture.rectTransform.anchorMax = new Vector2(.5f,1);
             if (side > 0) picture.rectTransform.anchorMin = new Vector2(.5f,0);
             Duration = 3.55f;
-            accentAt = skin=="beard" ? 1.46f : 1.95f;
+            accentAt = skin switch { "beard" => 1.46f, "ember" => 1.63f, _ => 1.95f };
             bool rewardPose = winner.TryGetComponent<AscentAppearance>(out var appearance) && appearance.Pose>0;
             if (!rewardPose && CharacterVictoryScene.Duration(skin)>0)
             {
@@ -323,20 +324,15 @@ internal sealed class VictoryCinematic : MonoBehaviour
             }
             else
             {
-                var bank = ColiseumAudio.Bank;
-                if (bank)
-                {
-                    windup = skin switch {
-                        "turtle" => bank.platformBank, "sun_ducker" => bank.sliceSwing,
-                        "stripes" => bank.jetCharge, _ => bank.echoActivate
-                    };
-                    impactLayer = skin switch {
-                        "turtle" => bank.debrisImpact, "sun_ducker" => bank.structureShatter,
-                        "stripes" => bank.dwarfCollapse, _ => bank.echoExpire
-                    };
-                }
-                var intake = Resources.Load<AudioClip>("Boundary/SolarBlaster/Intake");
-                if (intake) audioSource.PlayOneShot(intake,.62f);
+                windup = SfxManager.Clip(skin switch {
+                    "turtle" => Fx.Spring, "sun_ducker" => Fx.BladeReady,
+                    "nova" => Fx.NovaSpin, "ember" => Fx.EmberLeap,
+                    "stripes" => Fx.Ignition, _ => Fx.Visor
+                });
+                impactLayer = skin is "nova" or "ember" ? null : SfxManager.Clip(skin switch {
+                    "turtle" => Fx.Shell, "sun_ducker" => Fx.Blade,
+                    "stripes" => Fx.SolarEpic, _ => Fx.On
+                });
             }
         }
 

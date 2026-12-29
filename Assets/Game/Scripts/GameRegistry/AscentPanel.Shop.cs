@@ -8,24 +8,24 @@ using Design = AscentShopArt.Design;
 
 public sealed partial class AscentPanel
 {
-    static readonly string[] Shelves={"SKINS","SUITS","TINTS","EMOTES","TRAILS + POSES","ICONS","BANNERS"};
+    static readonly string[] Shelves={"SKINS","TINTS","EMOTES","TRAILS + POSES","ICONS","BANNERS"};
     static readonly Color[] OriginalColors={
         new Color32(58,187,255,255),new Color32(102,232,118,255),new Color32(255,120,51,255),
         new Color32(180,120,255,255),new Color32(52,224,213,255),new Color32(255,81,154,255),
-        new Color32(255,186,52,255)
+        new Color32(255,186,52,255),new Color32(166,115,255,255),new Color32(255,93,42,255)
     };
+    readonly Row[] cards=new Row[10];
     RectTransform shelf;
     int shelfIndex;
 
     static int Shelf(Item item)
     {
         if(OriginalIndex(item)>=0) return 0;
-        if(item.Skin) return 1;
-        if(item.id.StartsWith("tint-",StringComparison.Ordinal)) return 2;
-        if(item.id.StartsWith("emote-",StringComparison.Ordinal)) return 3;
-        if(item.id.StartsWith("icon-",StringComparison.Ordinal)) return 5;
-        if(item.id.StartsWith("banner-",StringComparison.Ordinal)) return 6;
-        return 4;
+        if(item.id.StartsWith("tint-",StringComparison.Ordinal)) return 1;
+        if(item.id.StartsWith("emote-",StringComparison.Ordinal)) return 2;
+        if(item.id.StartsWith("icon-",StringComparison.Ordinal)) return 4;
+        if(item.id.StartsWith("banner-",StringComparison.Ordinal)) return 5;
+        return 3;
     }
 
     static Color CardColor(Item item)
@@ -37,17 +37,16 @@ public sealed partial class AscentPanel
     internal static bool GalleryMotion => EZTheme.MotionEnabled && SettingsMenu.ScreenShakeEnabled && PlayerPrefs.GetInt("ascent.motion",1)!=0;
 
     static string CategoryLabel(Item item) => Shelf(item) switch {
-        1 => item.id.StartsWith("epic-",StringComparison.Ordinal) ? "EPIC     /     DRAG TO ROTATE" : "RARE     /     DRAG TO ROTATE",
-        2 => "BEARD TINT     /     DRAG TO ROTATE",
+        1 => "BEARD TINT     /     DRAG TO ROTATE",
         0 => "SKIN     /     DRAG TO ROTATE",
-        3 => GalleryMotion ? "AUTO EMOTE    /    TAP FACE TO TRY" : "AUTOMATIC ARENA EMOTE",
-        4 => AscentStyle.Pose(item.id) switch {
+        2 => "AUTOMATIC ARENA EMOTE",
+        3 => AscentStyle.Pose(item.id) switch {
             1 => "VICTORY POSE    /    SPIN LANDING",
             2 => "VICTORY POSE    /    SOMERSAULT",
             3 => "VICTORY POSE    /    WAVE RIDE",
             _ => "MOVEMENT TRAIL"
         },
-        5 => "ICON   /   SHOWN BESIDE THE ASCENT", _ => "BANNER   /   DUEL NAMEPLATE"
+        4 => "ICON   /   SHOWN BESIDE THE ASCENT", _ => "BANNER   /   DUEL NAMEPLATE"
     };
 
     RectTransform DetailPanel()
@@ -72,22 +71,23 @@ public sealed partial class AscentPanel
         var swipe=content.gameObject.AddComponent<SkinCarouselSwipe>();
         swipe.Initialize(()=>ShiftShelf(-1),()=>ShiftShelf(1));
         var indices=Array.FindAll(list,x=>Shelf(x)==shelfIndex);
-        int columns=indices.Length>6 ? 4 : 3;
-        for(int i=0;i<rows.Length;i++)
+        int columns=shelfIndex==0 ? 5 : indices.Length>6 ? 4 : 3;
+        for(int i=0;i<cards.Length;i++)
         {
             // Four trails above three wider victory poses. Only Skins gets a Road shortcut.
-            int across=shelfIndex==4 && indices.Length==7 && i>=columns ? 3 : columns;
+            int across=shelfIndex==3 && indices.Length==7 && i>=columns ? 3 : columns;
             float pitch=910f/across;
-            var row=rows[i]=new Row();
+            var row=cards[i]=new Row();
             row.root=Box(content,"EZ Card",pitch*(i%columns-(across-1)*.5f),i<columns?148:-148,pitch-14,280);
+            if(columns==5) row.root.localScale=Vector3.one*.80f;
             if(i>=indices.Length)
             {
-                if(i==7 && shelfIndex==0) RoadCard(row.root);
+                if(i==9 && shelfIndex==0) RoadCard(row.root);
                 else row.root.gameObject.SetActive(false);
                 continue;
             }
             row.data=Array.IndexOf(list,indices[i]);
-            Card(row,indices[i],pitch-14);
+            Card(row,indices[i],columns==5 ? 213 : pitch-14);
         }
         SelectCard();
         if(Application.isPlaying) StartCoroutine(Portraits(content));
@@ -96,7 +96,7 @@ public sealed partial class AscentPanel
     void ShiftShelf(int step)
     {
         if(shelfIndex==0 && step<0) { Market(Departments-1); return; }
-        if(shelfIndex==Shelves.Length-1 && step>0) { OpenWallet(); return; }
+        if(shelfIndex==Shelves.Length-1 && step>0) { SfxManager.Cue(Fx.End); return; }
         int group=shelfIndex+step;
         int n=Array.FindIndex(list,x=>Shelf(x)==group);
         if(n<0) return;
@@ -107,7 +107,7 @@ public sealed partial class AscentPanel
     void SelectCard()
     {
         if(Shelf(list[selected])!=shelfIndex) { Gallery(); return; }
-        foreach(var row in rows)
+        foreach(var row in cards)
         {
             if(row.data<0) continue;
             bool focus=row.data==selected;
@@ -167,12 +167,12 @@ public sealed partial class AscentPanel
 
     static readonly Color NightBlue=new Color32(5,16,53,255);
     static readonly Color IceBlue=new Color32(109,255,224,255);
-    static bool UsesModel(Item item) => OriginalIndex(item)>=0 || item.Skin || Shelf(item)==2 || AscentStyle.Pose(item.id)>0;
+    static bool UsesModel(Item item) => OriginalIndex(item)>=0 || item.Skin || Shelf(item)==1 || AscentStyle.Pose(item.id)>0;
 
     IEnumerator Portraits(RectTransform grid)
     {
         // Render at most one new miniature per frame. Only the large preview stays live.
-        foreach(var row in rows)
+        foreach(var row in cards)
         {
             if(!grid || !grid.gameObject.activeInHierarchy || grid!=content) yield break;
             if(row.data<0) continue;
@@ -235,40 +235,8 @@ public sealed partial class AscentPanel
         var flare=AscentShopArt.Draw(hero,Design.Spark,Snow,-178,110,47,47);
         AscentShopArt.Draw(hero,Design.Spark,accent,186,-28,31,31);
         AscentShopArt.Draw(hero,Design.Spark,Snow,208,73,23,23);
-        if(Shelf(list[selected])==3 && GalleryMotion)
-        {
-            var tryFace=Art(hero,EZSprites.Disc,Color.clear,0,34,195,195);
-            tryFace.name="EZ Try emote";
-            Action(tryFace,()=>{
-                var mark=hero.GetComponentInChildren<AscentMark>();
-                if(!mark || !Application.isPlaying || !GalleryMotion) return;
-                if(emotePop!=null) StopCoroutine(emotePop);
-                emotePop=StartCoroutine(PreviewEmote(mark.rectTransform));
-            },true);
-        }
         if(Application.isPlaying && GalleryMotion)
             StartCoroutine(Spin(rays,flare));
-    }
-
-    Coroutine emotePop;
-    IEnumerator PreviewEmote(RectTransform mark)
-    {
-        for(float t=0;t<1;t+=Time.unscaledDeltaTime*1.7f)
-        {
-            if(!mark || !mark.gameObject.activeInHierarchy) yield break;
-            float spring=Mathf.Sin(Mathf.PI*t);
-            mark.localScale=Vector3.one*(1+.38f*spring+.11f*spring*Mathf.Sin(4*Mathf.PI*t));
-            mark.anchoredPosition=Vector2.up*(spring*25);
-            mark.localRotation=Quaternion.Euler(0,0,12*spring*Mathf.Sin(3*Mathf.PI*t));
-            yield return null;
-        }
-        if(mark)
-        {
-            mark.localRotation=Quaternion.identity;
-            mark.anchoredPosition=Vector2.zero;
-            mark.localScale=Vector3.one;
-        }
-        emotePop=null;
     }
 
     void Celebrate(Item item)

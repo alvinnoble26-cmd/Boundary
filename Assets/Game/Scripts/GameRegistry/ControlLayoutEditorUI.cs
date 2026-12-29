@@ -97,6 +97,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
         sensitivitySlider.maxValue = ControlLayoutSettings.MaximumCameraSensitivity;
         sensitivitySlider.wholeNumbers = false;
         sensitivitySlider.onValueChanged.AddListener(UpdateSensitivityLabel);
+        sensitivitySlider.onValueChanged.AddListener(v => { if (Mathf.Abs(v - ControlLayoutSettings.DefaultCameraSensitivity) < .1f) SfxManager.Cue(Fx.Tap, .24f); });
         sensitivityValue = CreateText(topBar, string.Empty, 22, TextAnchor.MiddleLeft, Color.white,
             new Vector2(0.5f, 1f), new Vector2(valueOffsetX, slider1Y), new Vector2(valueWidth, 34f));
 
@@ -110,6 +111,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
         fieldOfViewSlider.maxValue = ControlLayoutSettings.MaximumCameraFieldOfView;
         fieldOfViewSlider.wholeNumbers = true;
         fieldOfViewSlider.onValueChanged.AddListener(UpdateFieldOfViewLabel);
+        fieldOfViewSlider.onValueChanged.AddListener(v => { if (v == ControlLayoutSettings.DefaultCameraFieldOfView) SfxManager.Cue(Fx.Tap, .24f); });
         fieldOfViewValue = CreateText(topBar, string.Empty, 22, TextAnchor.MiddleLeft, Color.white,
             new Vector2(0.5f, 1f), new Vector2(valueOffsetX, slider2Y), new Vector2(valueWidth, 34f));
 
@@ -213,6 +215,7 @@ public class ControlLayoutEditorUI : MonoBehaviour
                 ? widget.ScreenPosition() : widget.Capture());
 
         ControlLayoutSettings.Save(data);
+        SfxManager.Cue(Fx.Confirm);
         CloseEditor();
     }
 

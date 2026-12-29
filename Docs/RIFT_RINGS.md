@@ -27,7 +27,10 @@ start of a new cycle. A violet preview marks the next site for five seconds.
 Each site has a permanent 7.2-meter jade alloy landing with a gold rim.
 Grapple to it or stand on it to collect the ring even after a blast destroys
 the surrounding walkway. The landing stays in place after pickup.
-The gold ring is live until a player touches it. That pickup starts the next
+When the ring turns gold, standing anywhere on the landing collects it.
+The server checks the player's horizontal center against the landing radius
+(3.6 meters, or 2.3 meters on the second tutorial pad) and still checks
+height and cover. Dropped rings keep their contact pickup. A platform pickup starts the next
 preview, including after ten rings. A marker stays visible through buildings
 and changes to a directional arrow off screen.
 

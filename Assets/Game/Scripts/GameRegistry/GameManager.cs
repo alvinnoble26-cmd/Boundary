@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using PurrNet;
+using PurrNet.Transports;
 using Firebase.Firestore;
 
 public class GameManager : MonoBehaviour
@@ -78,6 +79,10 @@ public class GameManager : MonoBehaviour
     private bool returnToServerSelector;
     private Coroutine roundStartGateRoutine;
     private bool networkEventsSubscribed;
+    private bool reachedMenu;
+    private bool returningToMenu;
+    private bool checkSession;
+    private bool connectionInterrupted;
 
     public bool IsPracticeMode => isPracticeMode;
     public bool IsCpuPractice { get; private set; }
@@ -105,10 +110,61 @@ public class GameManager : MonoBehaviour
 
     private void Update()
     {
+        // Check after PurrNet has processed its callbacks. A disconnect event
+        // fires before the transport has marked its scene cleanup in progress.
+        if (checkSession)
+        {
+            checkSession = false;
+            CheckClientSession();
+            connectionInterrupted = false;
+        }
         if (Application.isBatchMode || State != GameState.Playing || Time.timeScale <= 0f ||
             !Application.isFocused || Time.unscaledDeltaTime <= 0f) return;
         sampledFrames++;
         sampledSeconds += Time.unscaledDeltaTime;
+    }
+
+    private void OnApplicationPause(bool paused)
+    {
+        if (!paused) checkSession = true;
+    }
+
+    private void OnApplicationFocus(bool focused)
+    {
+        if (focused) checkSession = true;
+    }
+
+    private void OnClientConnectionState(ConnectionState state)
+    {
+        connectionInterrupted = state == ConnectionState.Disconnected;
+        if (connectionInterrupted) checkSession = true;
+    }
+
+    private void CheckClientSession()
+    {
+        // The first Boot belongs to account startup. Later Boots can be loaded
+        // by network cleanup, when the persistent managers won't run Start again.
+        if (!reachedMenu || returningToMenu || isEndingGame || IsServerBuild()) return;
+        bool idleMenu = State == GameState.Menu && !isBusy;
+        if (idleMenu) Time.timeScale = 1f;
+        // StartClient defers opening its socket by one frame. Only an actual
+        // disconnect can interrupt that wait, never a focus callback alone.
+        bool lostConnection = State == GameState.Connecting && connectionInterrupted && !isPracticeMode;
+        bool lostMatch = (State == GameState.Playing || State == GameState.Loading) &&
+                         (!net || !net.isClient || (isPracticeMode && !net.isServer));
+        bool staleClient = idleMenu && net && (net.isClient || net.clientState == ConnectionState.Connecting);
+        if (State != GameState.Boot && !lostConnection && !lostMatch && !staleClient) return;
+
+        Debug.Log("[GameManager] Interrupted session. Returning to Menu.");
+        // Invalidate outstanding connection, spawn gate and practice watchdog
+        // work before it can write into the next session.
+        StopAllCoroutines();
+        roundStartGateRoutine = null;
+        rematchDeadlineRoutine = null;
+        ClearLastResult();
+        StopListeningForMatchResult();
+        StopListeningForRematch();
+        StartCoroutine(DisconnectRoutine());
     }
 
     internal void RecordLocalAbilityUse(AbilityId id)
@@ -246,6 +302,7 @@ public class GameManager : MonoBehaviour
             return;
 
         net.onLocalPlayerReceivedID += OnLocalPlayerReceivedID;
+        net.onClientConnectionState += OnClientConnectionState;
         networkEventsSubscribed = true;
     }
 
@@ -255,6 +312,7 @@ public class GameManager : MonoBehaviour
             return;
 
         net.onLocalPlayerReceivedID -= OnLocalPlayerReceivedID;
+        net.onClientConnectionState -= OnClientConnectionState;
         networkEventsSubscribed = false;
     }
 
@@ -679,6 +737,7 @@ private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
 #endif
     if (scene.name == gameSceneName)
     {
+        if (returningToMenu) return;
         Time.timeScale = 0f;
         hasLoadedGameScene = true;
         SetState(GameState.Playing);
@@ -700,6 +759,8 @@ private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
             return;
         }
 
+        reachedMenu = true;
+        returningToMenu = false;
         SetState(GameState.Menu);
         isBusy = false;
         isEndingGame = false;
@@ -719,6 +780,7 @@ private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         }
 
         SetState(GameState.Boot);
+        if (reachedMenu) checkSession = true;
         return;
     }
 }
@@ -874,7 +936,7 @@ private bool IsConnectedToServer()
                 break;
 
             t += 0.25f;
-            yield return new WaitForSeconds(0.25f);
+            yield return new WaitForSecondsRealtime(0.25f);
         }
 
         if (!(net.clientState.ToString() == "Connected" || net.isClient))
@@ -940,6 +1002,7 @@ private bool IsConnectedToServer()
 
     private static void ReportConnectionFailure(string message)
     {
+        SfxManager.Cue(Fx.Leave);
         if (FirebaseLobbyManager.I != null)
             FirebaseLobbyManager.I.ReportConnectionFailure(message);
     }
@@ -1181,6 +1244,8 @@ private bool IsConnectedToServer()
 
     private IEnumerator DisconnectRoutine()
     {
+        if (returningToMenu) yield break;
+        returningToMenu = true;
         waitingForRandomOpponent = false;
         if (pendingMenuReturn != null)
         {
@@ -1207,21 +1272,20 @@ private bool IsConnectedToServer()
             yield return null;
         }
 
-        if (net != null && net.isClient)
+        if (net != null && (net.isClient || net.clientState == ConnectionState.Connecting))
         {
             try { net.StopClient(); } catch { }
-
-            float disconnectWait = 0f;
-            while (net.clientState.ToString() != "Disconnected" && disconnectWait < 5f)
-            {
-                disconnectWait += Time.unscaledDeltaTime;
-                yield return null;
-            }
-
-            yield return null;
-            yield return null;
         }
 
+        // isClient/isServer become false before PurrNet finishes reloading
+        // Boot. Loading Menu too early lets that later Boot cover it again.
+        double cleanupDeadline = Time.realtimeSinceStartupAsDouble + 5;
+        while (net && (net.clientState != ConnectionState.Disconnected ||
+                       net.serverState != ConnectionState.Disconnected) &&
+               Time.realtimeSinceStartupAsDouble < cleanupDeadline)
+            yield return null;
+        yield return null;
+        Time.timeScale = 1f;
         currentLobbyCode = "";
         localLobbyRole = "";
         receivedMatchResult = false;
@@ -1325,6 +1389,7 @@ private bool IsConnectedToServer()
         if (!IsServerBuild())
         {
             victoryCinematic = VictoryCinematic.TryBegin(transform, winnerSkin, menuSceneName, winner ? winner.transform : null, teammate);
+            if (result == MatchResult.Loss && !playgroundFall) SfxManager.Cue(Fx.Loss, .43f);
             if (!victoryCinematic && result == MatchResult.Win) SfxManager.PlayWin();
             pendingMenuReturn = StartCoroutine(ReturnToMenuAfterDelay(victoryCinematic));
         }

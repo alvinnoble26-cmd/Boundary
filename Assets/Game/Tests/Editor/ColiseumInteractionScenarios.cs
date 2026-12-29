@@ -5,6 +5,8 @@ using System.Reflection;
 using NUnit.Framework;
 using PurrNet;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using TouchPhase = UnityEngine.InputSystem.TouchPhase;
 using Object=UnityEngine.Object;
 
 public static partial class ColiseumPlayScenarios
@@ -1364,6 +1366,73 @@ public static partial class ColiseumPlayScenarios
         Assert.AreEqual(0,pieces.Count);
     }
 
+    public static IEnumerator TouchGravityWellRelease()
+    {
+        var settings = InputSystem.settings;
+        var priorFocus = settings.editorInputBehaviorInPlayMode;
+        var priorBackground = settings.backgroundBehavior;
+        var priorCursor = Cursor.lockState;
+        settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+        var device = InputSystem.AddDevice<Touchscreen>();
+        try
+        {
+            using var view = new PhoneViewport(2000, 900);
+            yield return StartHost(liveCombat:true, tactical:new[]{AbilityId.AttractThrow});
+            var (kit, enemy, _) = ArrangeFighters(36f);
+            var match = BoundaryMatchController.Instance;
+            var fields = Fields(kit);
+            var camera = rider.GetComponentInChildren<Cam>();
+            Cursor.lockState = CursorLockMode.None;
+            typeof(Cam).GetField("pitch", PrivateInstance).SetValue(camera, -28f);
+            var victim = enemy.GetComponent<BoundaryPlayerState>();
+            yield return Until(() => !victim.IsServerInvulnerable, "Wait for the combat spawn shield", 3f);
+            var control = ((UnityEngine.UI.Button)Server(kit, "GetAbilityButton", 0)).GetComponent<RectTransform>();
+            yield return Tap(device, control);
+            Assert.IsTrue(fields.TryGetValue(8, out var well) && !well.launched, "First tap must deploy the orb");
+            var point = RectTransformUtility.WorldToScreenPoint(null, control.TransformPoint(control.rect.center));
+            var before = camera.GameplayCamera.transform.forward;
+            Finger(device, 3, point, TouchPhase.Began);
+            yield return null;
+            yield return null;
+            Assert.IsFalse(fields[8].launched, "Second press fired before release");
+            point += Vector2.left * 140f;
+            Finger(device, 3, point, TouchPhase.Moved);
+            yield return null;
+            yield return null;
+            Assert.Greater(Vector3.Angle(before, camera.GameplayCamera.transform.forward), 1f, "Dragging Well must turn the camera");
+            yield return Until(() => match.NetworkTime - well.started > 5.1, "Charge clock stopped", 7f);
+            Assert.IsFalse(fields[8].launched, "Well fired at the old five-second limit");
+            var target = (Vector3)Server(kit, "LocalWellAimTarget");
+            Finger(device, 3, point, TouchPhase.Ended);
+            yield return null;
+            yield return null;
+            var shot = fields[8];
+            Assert.IsTrue(shot.launched, "Lifting the aiming finger must fire");
+            Assert.Greater(Vector3.Dot(shot.velocity, (target - shot.first.point).normalized), .99f);
+            yield return Until(() => !fields.ContainsKey(8), "Manual volley did not expire", 2.5f);
+
+            yield return Tap(device, control);
+            double started = fields[8].started;
+            point = RectTransformUtility.WorldToScreenPoint(null, control.TransformPoint(control.rect.center));
+            Finger(device, 4, point, TouchPhase.Began);
+            yield return Until(() => fields.TryGetValue(8, out var orb) && orb.launched, "No auto-fire", 12f);
+            Assert.That(fields[8].launchTime - started, Is.InRange(10d, 10.25d));
+            yield return Until(() => !fields.ContainsKey(8), "Automatic volley did not expire", 2.5f);
+            Finger(device, 4, point, TouchPhase.Ended);
+            yield return null;
+            yield return null;
+            Assert.IsFalse(fields.ContainsKey(8), "Lifting after auto-fire must not deploy another orb");
+        }
+        finally
+        {
+            InputSystem.RemoveDevice(device);
+            settings.editorInputBehaviorInPlayMode = priorFocus;
+            settings.backgroundBehavior = priorBackground;
+            Cursor.lockState = priorCursor;
+        }
+    }
+
     public static IEnumerator GravityWellBendsAnAirborneStarBall()
     {
         yield return StartHost(liveCombat:true,tactical:new[]{AbilityId.AttractThrow});
@@ -1416,12 +1485,12 @@ public static partial class ColiseumPlayScenarios
 
         float before = victim.CurrentHealth;
         Vector3 target = enemy.GetComponent<CapsuleCollider>().bounds.center;
-        double pressed = director.NetworkTime;
+        double released = director.NetworkTime;
         Assert.IsFalse((bool)Server(kit, "ServerGravityWell", 0, anchor + Vector3.up * 500f, true));
         Assert.IsTrue((bool)Server(kit, "ServerGravityWell", 0, target, true));
         well = fields[8];
-        Assert.IsTrue(well.launched, "The second press must launch before another simulation tick");
-        Assert.That(well.launchTime, Is.EqualTo(pressed).Within(.01));
+        Assert.IsTrue(well.launched, "The accepted release must launch before another simulation tick");
+        Assert.That(well.launchTime, Is.EqualTo(released).Within(.01));
         Assert.IsFalse((bool)Server(kit, "ServerGravityWell", 0, target, true), "No duplicate volley");
         Assert.IsFalse((bool)Server(kit, "ServerGravityWell", ~0, target, true), "No mid-flight retargeting");
         Assert.That(Vector3.Dot(well.velocity, (target - anchor).normalized), Is.GreaterThan(.99f));
@@ -1430,7 +1499,7 @@ public static partial class ColiseumPlayScenarios
         yield return Until(() => victim.CurrentHealth < before, "The swept barrage should hit the enemy", 1.5f);
         yield return ExpectDamage("GRAVITY WELL", before - victim.CurrentHealth);
         yield return Until(() => !fields.ContainsKey(8), "The volley and orb must expire", 2f);
-        float hold = Mathf.Clamp01((float)(well.launchTime - well.started) / 5f);
+        float hold = Mathf.Clamp01((float)(well.launchTime - well.started) / 10f);
         float expected = Mathf.Lerp(18f, 54f, (Mathf.Exp(3.25f * hold) - 1f) / (Mathf.Exp(3.25f) - 1f));
         Assert.That(before - victim.CurrentHealth, Is.EqualTo(expected).Within(.02f),
             "Multiple chunks in a volley must award a single duration-based hit");

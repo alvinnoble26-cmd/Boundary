@@ -128,6 +128,20 @@ internal sealed class ArenaVictoryPose : MonoBehaviour
             actor.position = origin+facing*(size*displacement);
             actor.rotation = facing*rotation;
         }
+        else if (skin=="nova")
+        {
+            float turn = Mathf.SmoothStep(0,1,t);
+            actor.position = origin+facing*new Vector3(.55f*Mathf.Sin(turn*2*Mathf.PI),1.2f*arc,-.3f*arc)*size;
+            actor.rotation = facing*Quaternion.Euler(-12*arc,720*turn,30*arc);
+        }
+        else if (skin=="ember")
+        {
+            float leap = Mathf.Clamp01(t*1.28f);
+            float bounce = Mathf.Sin(Mathf.PI*leap);
+            float land = Mathf.Sin(Mathf.Clamp01((t-.78f)/.22f)*Mathf.PI);
+            actor.position = origin + Vector3.up*size*(1.34f*bounce-.19f*land);
+            actor.rotation = facing*Quaternion.Euler(360*Mathf.SmoothStep(0,1,leap)+22*land,0,-23*bounce);
+        }
         else if (skin=="turtle")
         {
             actor.position = origin+Vector3.up*size*(1.9f*arc-.16f*Mathf.Sin(Mathf.PI*Mathf.Clamp01(time/.5f)));

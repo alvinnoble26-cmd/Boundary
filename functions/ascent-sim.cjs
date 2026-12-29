@@ -27,7 +27,7 @@ for(const rate of [30,50,70]) {
     console.log(rate+"% wins",metric,"p05/median/p95",series[499],series[4999],series[9499]);
   }
   // 113 ranked Road capsules plus the third-duel draw, excluding the optional shop daily.
-  const expected={30:[20,27,57,4146],50:[16,26,53,4422],70:[13,24,50,4717]};
+  const expected={30:[20,29,59,3996],50:[16,26,55,4279],70:[13,25,51,4579]};
   assert.deepEqual(Object.values(metrics).map(series=>series[4999]),expected[rate]);
 }
 

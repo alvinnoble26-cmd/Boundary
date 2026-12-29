@@ -5,6 +5,7 @@ using TMPro;
 
 public class SettingsMenu : MonoBehaviour
 {
+    private const string EffectsPreferenceKey = "settings.effectsPercent";
     private const string VolumePreferenceKey = "settings.volumePercent";
     public const string ScreenShakePreferenceKey = "settings.damageScreenShake";
     public const string ScreenFlashesPreferenceKey = "settings.screenFlashes";
@@ -32,13 +33,38 @@ public class SettingsMenu : MonoBehaviour
     public static void ToggleScreenFlashes()
     {
         SetScreenFlashes(!ScreenFlashesEnabled);
+        SfxManager.Cue(ScreenFlashesEnabled ? Fx.On : Fx.Off);
     }
 
     public AudioMixer audioMixer;
     [SerializeField] private Slider volumeSlider;
     [SerializeField] private Button screenShakeButton;
     [SerializeField] private Text screenShakeCheck;
-    private TMP_Text musicPercent;
+    private TMP_Text musicPercent, effectsPercent;
+    internal Slider EffectsSlider { get; private set; }
+    internal TMP_Text EffectsHeading { get; private set; }
+
+    // Covers UI, spatial effects, pooled emitters and victory audio, even before
+    // Options is opened. Only the two music sources bypass listener volume.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void RestoreEffects()
+    {
+#if !UNITY_SERVER
+        AudioListener.volume = SavedEffects() / 100f;
+#endif
+    }
+
+    private static float SavedEffects() =>
+        Mathf.Clamp(Mathf.Round(PlayerPrefs.GetFloat(EffectsPreferenceKey, 100f)), 0f, 100f);
+
+    private static TMP_Text Percent(Transform heading, string name)
+    {
+        var label = EZ.Txt(heading, name, "", 30, EZTheme.Accent, TextAlignmentOptions.Right, false);
+        EZRestyle.SetupAbilityName(label);
+        EZ.Stretch(label.rectTransform);
+        return label;
+    }
+
     private bool volumeChanged;
     internal Slider MusicSlider => volumeSlider;
 
@@ -54,13 +80,22 @@ public class SettingsMenu : MonoBehaviour
             volumeSlider.maxValue = 100f;
             volumeSlider.wholeNumbers = true;
             volumeSlider.SetValueWithoutNotify(savedVolume);
-            var heading = transform.Find("VolumeLabel");
+            var heading = transform.Find("VolumeLabel")?.GetComponent<TMP_Text>();
             if (heading)
             {
-                musicPercent = EZ.Txt(heading, "EZ Music percent", "", 30, EZTheme.Accent,
-                    TextAlignmentOptions.Right, false);
-                EZRestyle.SetupAbilityName(musicPercent);
-                EZ.Stretch(musicPercent.rectTransform);
+                EffectsHeading = Instantiate(heading, transform, false);
+                EffectsHeading.name = "EffectsLabel";
+                EffectsHeading.text = "SOUND EFFECTS";
+                effectsPercent = Percent(EffectsHeading.transform, "EZ Effects percent");
+                musicPercent = Percent(heading.transform, "EZ Music percent");
+                EffectsSlider = Instantiate(volumeSlider, transform, false);
+                EffectsSlider.name = "EffectsSlider";
+                // The scene slider has a persistent listener for SetVolume.
+                EffectsSlider.onValueChanged = new Slider.SliderEvent();
+                EffectsSlider.SetValueWithoutNotify(SavedEffects());
+                effectsPercent.SetText("{0:0}%", EffectsSlider.value);
+                EffectsSlider.onValueChanged.AddListener(SetEffects);
+                EffectsSlider.gameObject.AddComponent<EffectsPreview>();
             }
         }
 
@@ -92,6 +127,7 @@ public class SettingsMenu : MonoBehaviour
     private void ToggleScreenShake()
     {
         SetScreenShake(!ScreenShakeEnabled);
+        SfxManager.Cue(ScreenShakeEnabled ? Fx.On : Fx.Off);
     }
 
     private void RemoveScreenShakeButtonBackground()
@@ -99,6 +135,14 @@ public class SettingsMenu : MonoBehaviour
         Image buttonBackground = screenShakeButton.GetComponent<Image>();
         if (buttonBackground != null)
             buttonBackground.color = Color.clear;
+    }
+
+    private void SetEffects(float percent)
+    {
+        AudioListener.volume = percent / 100f;
+        effectsPercent.SetText("{0:0}%", percent);
+        PlayerPrefs.SetFloat(EffectsPreferenceKey, percent);
+        volumeChanged = true;
     }
 
     public void SetVolume(float volumePercent)
@@ -119,13 +163,13 @@ public class SettingsMenu : MonoBehaviour
         if (musicPercent) musicPercent.SetText("{0:0}%", volumePercent);
     }
 
-    private void OnDisable() => SaveMusicSetting();
+    private void OnDisable() => SaveAudioSettings();
     private void OnApplicationPause(bool paused)
     {
-        if (paused) SaveMusicSetting();
+        if (paused) SaveAudioSettings();
     }
 
-    private void SaveMusicSetting()
+    private void SaveAudioSettings()
     {
         // Avoid a synchronous disk write for each step during a drag.
         if (!volumeChanged) return;

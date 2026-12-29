@@ -125,6 +125,8 @@ public partial class PlayerAbilities
     internal uint StarReleasePresentations { get; private set; }
 #endif
 
+    internal float LastDischarge { get; private set; } = -10;
+
     internal StarBowView PresentBow(bool carrying, Cam camera, bool charging, float progress)
     {
         if (!starBow)
@@ -221,6 +223,7 @@ public partial class PlayerAbilities
     internal void ShowStarThrow(Vector3 aim)
     {
         if (Application.isBatchMode) return;
+        LastDischarge = Time.unscaledTime;
         if (isOwner) BoundaryHUD.StarReleased(this);
         EnsureBow();
         starBow.Release(aim, TryGetComponent<PlayerMovement>(out var rider) ? rider.WorldVelocity : Vector3.zero);
@@ -276,13 +279,15 @@ public struct DecisivePlay
         slice = bySlice;
     }
 
+    internal const string WinningPass = " connected a teammate pass for the winning goal.";
+
     public readonly string Dyson(int side, int otherScore)
     {
         string team = side > 0 ? "Cyan" : "Orange";
         if (side * releasedBy > 0)
         {
             if (slice) return team + " used Slice to send the winning Star into the sphere.";
-            if (passed) return team + " connected a teammate pass for the winning goal.";
+            if (passed) return team + WinningPass;
             if (bank) return team + " banked the Star off a surface for the winning goal.";
         }
         return team + (otherScore == 1 ? " broke the 1–1 tie with the final ignition." :

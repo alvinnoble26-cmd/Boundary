@@ -143,8 +143,8 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
             EZRestyle.MakeButton(transform, name, text, Vector2.zero,
                 primary ? EZRestyle.Variant.Primary : EZRestyle.Variant.Secondary, click);
 
-        Dyson = Add("Dyson", "DYSON", () => SelectMode(false));
-        Grab = Add("Grab", "RIFT RINGS", () => SelectMode(true));
+        Dyson = Add("Dyson", "DYSON", () => ChooseMode(false));
+        Grab = Add("Grab", "RIFT RINGS", () => ChooseMode(true));
         FindDuel = Add("Random Match", "Find 1v1 Match", () => Press(2), true);
         FindTeams = Add("Team Match", "Find 2v2 Match", () => Press(4), true);
         MatchMenuGlyph.SetQueue(FindDuel, false);
@@ -156,6 +156,12 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 
     // The selection belongs to this menu. GameManager keeps the active match mode for a rematch.
     private void OnDestroy() => RiftSelected = false;
+
+    private void ChooseMode(bool rings)
+    {
+        if (attempt == null && RiftSelected != rings) SfxManager.Cue(rings ? Fx.Rift : Fx.Dyson);
+        SelectMode(rings);
+    }
 
     private void SelectMode(bool grab)
     {
@@ -230,6 +236,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
             cancelRequested = true;
             control.interactable = false;
             label.text = "Cancelling…";
+            SfxManager.Cue(Fx.Back);
             return;
         }
         ResetLabels();
@@ -245,6 +252,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         shown = -1;
         cancelRequested = false;
         Update();
+        SfxManager.Cue(size == 4 ? Fx.Pair : Fx.Pending);
         _ = Search(attempt);
     }
 
@@ -292,7 +300,13 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                 if (!this || attempt != id) return;
                 if (account!=AscentClient.Uid) throw new InvalidOperationException();
                 if (reply.status == "paired" && (reply.size != searchSize || (reply.mode ?? "dyson") != searchMode)) throw new NotSupportedException();
-                if (reply.status == "waiting") { joined = true; count = Mathf.Max(1,reply.count); }
+                if (reply.status == "waiting")
+                {
+                    int next = Mathf.Max(1,reply.count);
+                    if (isActiveAndEnabled && count != next) SfxManager.Cue(next > count ? Fx.Join : Fx.Leave);
+                    joined = true;
+                    count = next;
+                }
                 else if (reply.status == "starting")
                 {
                     if (!isActiveAndEnabled) return;
@@ -308,6 +322,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                     {
                         attempt = null;
                         label.text = "Match found";
+                        SfxManager.Cue(Fx.Found);
                         AscentClient.Slot = reply.ascentSlot;
                         GameManager.I.JoinAllocation(reply.size, reply.seat, reply.host, reply.port, true, reply.mode == "rift",
                             cpuName: reply.rankedCpu ? reply.cpuName : -1);
@@ -316,6 +331,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                 }
                 else if (reply.status == "timeout" && !cancelRequested && isActiveAndEnabled)
                 {
+                    SfxManager.Cue(searchSize == 4 ? Fx.Reject : Fx.Fallback);
                     if (searchSize == 4) { label.text = "2v2 timed out · Retry"; return; }
                     label.text = "No server found · Unranked CPU practice";
                     control.interactable = false;
@@ -332,6 +348,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                 else if (reply.status != "waiting")
                 {
                     if (reply.status == "cancelled") break;
+                    SfxManager.Cue(Fx.Reject);
                     label.text = reply.status == "busy" ? "Already searching · Retry" : "Match unavailable · Retry";
                     return;
                 }

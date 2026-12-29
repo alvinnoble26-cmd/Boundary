@@ -75,6 +75,7 @@ public struct RiftRound : IPackedAuto
 
 internal static class RiftLandings
 {
+    internal const float Radius = 3.6f, LessonRadius = 2.3f;
     internal const float LessonOffset = 6f;
     // The terrace arrows and light strips sit up to 8 cm above the floor.
     internal static Vector3 Top(int index) => RiftRound.DeckPoint(index) + Vector3.up * .10f;
@@ -95,8 +96,8 @@ internal static class RiftLandings
             alloy.SetFloat("_Ink", 0f);
             geometry.Root.GetComponent<ColiseumMeshLifetime>().Own(alloy);
         }
-        for (int i = 0; i < RiftRound.SiteCount; i++) Add(Top(i), 3.6f);
-        if (lesson) Add(Top(0) + Vector3.right * LessonOffset, 2.3f);
+        for (int i = 0; i < RiftRound.SiteCount; i++) Add(Top(i), Radius);
+        if (lesson) Add(Top(0) + Vector3.right * LessonOffset, LessonRadius);
 
         void Add(Vector3 top, float radius)
         {
@@ -185,7 +186,7 @@ public sealed partial class BoundaryMatchController
     public int RingSeat(BoundaryPlayerState player) => player ? CarrierKey(player) : 0;
     private static int RingIndex(int seat) => (Mathf.Abs(seat)-1)*2 + (seat<0 ? 1 : 0);
 
-    private int TouchingRing(Vector3 point)
+    private int TouchingRing(Vector3 point, float landingRadius = 0f)
     {
         int selected = 0;
         float nearest = float.PositiveInfinity;
@@ -195,8 +196,18 @@ public sealed partial class BoundaryMatchController
             var p = players[i];
             if (!Participant(p) || p.Respawning || p.CurrentHealth <= 0 || !p.RiderCollider || !p.RiderCollider.enabled) continue;
             Vector3 delta = p.transform.position - point;
-            if (delta.sqrMagnitude > 12f || delta.sqrMagnitude >= nearest ||
-                (p.RiderCollider.ClosestPoint(point)-point).sqrMagnitude > .95f*.95f ||
+            if (delta.sqrMagnitude >= nearest) continue;
+            Vector3 contact = point;
+            if (landingRadius > 0f)
+            {
+                // Use the fighter's center for the circular footprint. Test the
+                // capsule at ring height so the wider pad adds no vertical reach.
+                if (delta.x * delta.x + delta.z * delta.z > landingRadius * landingRadius) continue;
+                contact.x = p.transform.position.x;
+                contact.z = p.transform.position.z;
+            }
+            else if (delta.sqrMagnitude > 12f) continue;
+            if ((p.RiderCollider.ClosestPoint(contact)-contact).sqrMagnitude > .95f*.95f ||
                 Physics.Linecast(p.transform.position,point,1<<3,QueryTriggerInteraction.Ignore)) continue;
             selected = RingSeat(p);
             nearest = delta.sqrMagnitude;
@@ -235,7 +246,8 @@ public sealed partial class BoundaryMatchController
             TutorialStep = StarLesson.RingTie;
         }
         else if ((TutorialStep == StarLesson.RingPickup || TutorialStep == StarLesson.RingTie) &&
-                 now >= rings.opensAt && TouchingRing(rings.site) == seat)
+                 now >= rings.opensAt && TouchingRing(rings.site, TutorialStep == StarLesson.RingTie
+                     ? RiftLandings.LessonRadius : RiftLandings.Radius) == seat)
         {
             rings.Add(seat, 1);
             RingAcquired(seat, rings.site);
@@ -297,7 +309,7 @@ public sealed partial class BoundaryMatchController
         occupiedSeats = mask;
         if (now >= rings.opensAt)
         {
-            int seat = TouchingRing(rings.site);
+            int seat = TouchingRing(rings.site, RiftLandings.Radius);
             if (seat != 0)
             {
                 rings.Add(seat,1);

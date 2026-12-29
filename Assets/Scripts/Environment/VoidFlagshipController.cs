@@ -124,7 +124,7 @@ public sealed class VoidFlagshipController : MonoBehaviour
     {
         if (key == DeflectionRow)
         {
-            if (visuals && live) Impact(state.impulse, false);
+            if (visuals && live) Impact(state.impulse, false, true);
             return;
         }
         if (key < -3 || key >= 0) return;
@@ -142,7 +142,7 @@ public sealed class VoidFlagshipController : MonoBehaviour
         }
     }
 
-    private void Impact(Vector3 point, bool shatter)
+    private void Impact(Vector3 point, bool shatter, bool deflected = false)
     {
         Emit(shatter ? burst : sparks, point, shatter ? 10 : 4);
         var bank = ColiseumAudio.Bank;
@@ -151,7 +151,7 @@ public sealed class VoidFlagshipController : MonoBehaviour
             var source = emitters[nextAudio];
             nextAudio = (nextAudio+1) % emitters.Length;
             source.transform.position = point;
-            source.clip = shatter ? bank.structureShatter : bank.debrisImpact;
+            source.clip = SfxManager.Clip(deflected ? Fx.Dampen : shatter ? Fx.Tear : Fx.HullStrain);
             source.volume = .55f;
             if (source.clip) source.Play();
         }

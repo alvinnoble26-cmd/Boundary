@@ -133,7 +133,7 @@ public sealed class AscentGalleryTests
 
 
     [UnityTest]
-    public IEnumerator DailyCapsuleResumesOnceWithPracticeAndReadOnlyHistory()
+    public IEnumerator DailyCapsuleResumesOnceWithFeaturesAndReadOnlyHistory()
     {
         var client=Runtime("AscentClient");
         var exchange=client.GetProperty("EditorExchange",Hidden);
@@ -170,13 +170,10 @@ public sealed class AscentGalleryTests
             panel.GetMethod("Open").Invoke(view,null);
             string[] Labels(Component c)=>c.GetComponentsInChildren(Label).Select(Text).ToArray();
             Tap(view,"SHOP");
-            Tap(view,"TRY");
-            var arena=Named(view,"EZ Practice");
-            Assert.IsTrue(Named(arena,"EZ Training arena"));
-            Tap(arena,"REPLAY");
-            yield return new WaitForSecondsRealtime(.72f);
-            yield return Capture("Practice");
-            Tap(arena,"BACK");
+            CollectionAssert.DoesNotContain(Labels(view),"TRY");
+            Tap(view,"FEATURES");
+            Assert.IsTrue(Named(view,"EZ Skin features"));
+            Tap(view,"FEATURES");
             Tap(view,"FEATURED");
             var store=Named(view,"EZ Supply deck");
             yield return new WaitForSecondsRealtime(.62f);
@@ -231,10 +228,9 @@ public sealed class AscentGalleryTests
             CollectionAssert.DoesNotContain(Labels(store),"OPEN");
             Assert.AreEqual(2,writes);
             yield return Capture("Daily-Claimed");
-            Tap(Named(store,"EZ Departments"),"SUITS");
-            CollectionAssert.Contains(Labels(view),"Full character model. Replaces your current skin or tint.");
-            Tap(view,"TINTS");
-            CollectionAssert.Contains(Labels(view),"Recolors Beard only. Replaces your current skin or suit.");
+            CollectionAssert.DoesNotContain(Labels(store),"SUITS");
+            Tap(Named(store,"EZ Departments"),"TINTS");
+            CollectionAssert.Contains(Labels(view),"Recolors Beard only. Replaces your current skin.");
             yield return Capture("Beard-Tint");
             CollectionAssert.DoesNotContain(Labels(view),"COLLECTIONS");
 
@@ -252,14 +248,7 @@ public sealed class AscentGalleryTests
             Assert.AreEqual(2,writes);
             Tap(archive,"BACK");
             Tap(view,"KNOCKOUTS");
-            Tap(view,"TRY");
-            yield return new WaitForSecondsRealtime(.83f);
-            arena=Named(view,"EZ Practice");
-            Tap(arena,"REPLAY");
-            yield return null;
-            Assert.IsTrue(Named(arena,"EZ Reward model"));
-            yield return new WaitForSecondsRealtime(.69f);
-            Assert.IsTrue(Named(arena,"EZ Emblem"));
+            CollectionAssert.DoesNotContain(Labels(view),"TRY");
             Assert.AreEqual(2,writes);
         }
         finally
@@ -341,6 +330,10 @@ public sealed class AscentGalleryTests
             CollectionAssert.Contains(Labels(),"BUY SHARDS");
             CollectionAssert.DoesNotContain(Labels(),"UNAVAILABLE");
             CollectionAssert.Contains(Labels(),"UP TO 9 SHARDS PER GAME");
+            CollectionAssert.Contains(Labels(),"Match 3 adds a capsule worth 10–100 Shards, win or lose.");
+            CollectionAssert.Contains(Labels(),"ROAD + GOAL CAPSULES");
+            CollectionAssert.Contains(Labels(),"10–500 SHARDS");
+            CollectionAssert.Contains(Labels(),"10–40 SHARDS");
             Assert.IsFalse(Labels().Any(s=>s.StartsWith("BUY   /")));
             yield return Capture("Wallet-Offline");
             enabled=true;
@@ -410,6 +403,28 @@ public sealed class AscentGalleryTests
     }
 
     [UnityTest]
+    public IEnumerator RestoreScreenExplainsAccountUnlocksAndReturnsToSettings()
+    {
+        var root = new GameObject("Purchase settings",typeof(RectTransform),typeof(Canvas));
+        var options = new GameObject("Test options",typeof(RectTransform));
+        options.transform.SetParent(root.transform,false);
+        try
+        {
+            var panel = root.AddComponent(Runtime("OtherInformationUI"));
+            Runtime("OtherInformationUI").GetMethod("Build",BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(panel,new object[]{options});
+            Tap(panel,"OTHER INFORMATION");
+            yield return null;
+            var labels = panel.GetComponentsInChildren(Label).Select(Text).ToArray();
+            CollectionAssert.Contains(labels,"RESTORE PURCHASES");
+            Assert.IsTrue(labels.Any(x=>x.Contains("bought directly") && x.Contains("game account")));
+            Tap(panel,"BACK");
+            Assert.IsTrue(options.activeSelf);
+        }
+        finally { UnityEngine.Object.Destroy(root); }
+    }
+
+    [UnityTest]
     public IEnumerator CardsMatchCatalogAndRoadShortcutFollowsOwnership()
     {
         var client=Runtime("AscentClient");
@@ -450,7 +465,7 @@ public sealed class AscentGalleryTests
             for(int i=0;i<10;i++) yield return null;
             var grid=Named(view,"EZ Cards");
             string[] labels=grid.GetComponentsInChildren(Label).Select(Text).ToArray();
-            Assert.AreEqual(7,grid.GetComponentsInChildren(Runtime("SkinPreview3D")).Length);
+            Assert.AreEqual(9,grid.GetComponentsInChildren(Runtime("SkinPreview3D")).Length);
             Assert.IsFalse(labels.Contains("APP STORE"));
             Assert.IsFalse(labels.Contains("CAPSULES"));
             var catalog=Runtime("AscentCatalog");
@@ -471,6 +486,18 @@ public sealed class AscentGalleryTests
             }
             Tap(view,"TURTLE");
             yield return Capture("Early-Turtle");
+            foreach(string hero in new[]{"Nova","Ember"})
+            {
+                Tap(view,hero.ToUpperInvariant());
+                yield return Capture(hero);
+                Tap(view,"FEATURES");
+                var menu=Named(view,"EZ Skin features");
+                CollectionAssert.Contains(menu.GetComponentsInChildren(Label).Select(Text),
+                    hero=="Nova"?"Double orbit spin":"Fireball flip");
+                yield return Capture(hero+"-Features");
+                Tap(view,"FEATURES");
+                Assert.IsFalse(view.GetComponentsInChildren<Transform>().Any(x=>x.name=="EZ Skin features"));
+            }
             Tap(view,"SUN DUCKER");
             yield return Capture("Skins");
             Tap(DetailButton(view,$"{7500:N0} SHARDS"));
@@ -496,13 +523,9 @@ public sealed class AscentGalleryTests
             Tap(view,"SHOP");
             var swipe=view.GetComponentInChildren(Runtime("SkinCarouselSwipe"));
             swipe.GetType().GetMethod("SwipeFromPreview").Invoke(swipe,new object[]{-100f});
-            Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x)=="SOLAR EPIC"));
-            for(int i=0;i<9;i++) yield return null;
-            Tap(view,"SOLAR EPIC");
-            yield return Capture("Suits");
+            Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x)=="NOVA TINT"));
             Tap(view,"EMOTES");
             Tap(view,"TIDAL EMOTE");
-            Tap(Named(view,"EZ Try emote").GetComponent(Button));
             yield return Capture("Emotes");
             PlayerPrefs.SetInt("ascent.motion",0);
             Tap(view,"SOLAR EMOTE");
@@ -528,6 +551,7 @@ public sealed class AscentGalleryTests
             Tap(view,"SUN DUCKER");
             Assert.IsNull(DetailButton(view,$"{7500:N0} SHARDS"));
             Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x)=="In your collection"));
+            Assert.IsFalse(view.GetComponentsInChildren(Label).Any(x=>Text(x)=="App Store purchase"));
             Assert.AreEqual(1,writes);
         }
         finally

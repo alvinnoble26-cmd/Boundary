@@ -529,6 +529,27 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         return child;
     }
 
+    private readonly AudioSource[] motors = new AudioSource[CarCount];
+    private readonly bool[] underway = new bool[CarCount];
+    private void LateUpdate()
+    {
+        var listener = BoundaryHUD.Listener;
+        for (int i = 0; i < CarCount; i++)
+        {
+            if (!cars[i]) continue;
+            var pos = current[i].position;
+            bool near = listener && hasClock && Time.timeScale > 0 &&
+                (listener.transform.position - pos).sqrMagnitude < 48 * 48;
+            bool moving = (pos - previous[i].position).sqrMagnitude > .000001f;
+            if (near && moving != underway[i])
+                SfxManager.At(moving ? Fx.Depart : Fx.Dock,pos,.35f,44);
+            underway[i] = moving;
+            if (near || motors[i])
+                SfxManager.Sustain(ref motors[i],cars[i].transform,i >= ExpressCar ? Fx.ExpressLoop : Fx.CoachLoop,
+                    near ? moving ? .19f : .052f : 0,48,moving ? 1f : .74f);
+        }
+    }
+
     private void FixedUpdate() => PreparePhysicsStep();
 
     // PurrNet's NetworkIdentity (inherited by fighters) executes at -1000.

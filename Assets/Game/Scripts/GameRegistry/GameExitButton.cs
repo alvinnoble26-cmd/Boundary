@@ -126,12 +126,14 @@ public sealed class GameExitButton : MonoBehaviour, IPointerDownHandler, IPointe
         }
     }
 
+    private AudioSource holdTone;
     private void Update()
     {
         if (!holding || state != ExitState.Armed)
             return;
 
         holdElapsed += Time.unscaledDeltaTime;
+        SfxManager.Sustain(ref holdTone, transform, Fx.HoldLoop, .25f, 0, .83f + .54f * holdElapsed / HoldDuration);
         holdGradient?.SetProgress(Mathf.Clamp01(holdElapsed / HoldDuration));
         if (HasCompletedHold(holdElapsed))
             BeginExit();
@@ -205,6 +207,7 @@ public sealed class GameExitButton : MonoBehaviour, IPointerDownHandler, IPointe
         if (background == null || label == null)
             return;
 
+        SfxManager.Cue(Fx.Caution);
         state = ExitState.Armed;
         background.color = ArmedColor;
         label.text = "Hold to exit";
@@ -218,6 +221,8 @@ public sealed class GameExitButton : MonoBehaviour, IPointerDownHandler, IPointe
         if (background == null || label == null)
             return;
 
+        if (holdTone) holdTone.Stop();
+        SfxManager.Cue(Fx.Confirm);
         state = ExitState.Leaving;
         holding = false;
         holdGradient?.SetProgress(1f);
@@ -230,6 +235,8 @@ public sealed class GameExitButton : MonoBehaviour, IPointerDownHandler, IPointe
 
     private void ResetHold()
     {
+        if (holdTone) holdTone.Stop();
+        if (holding && isActiveAndEnabled) SfxManager.Cue(Fx.Back);
         holding = false;
         holdingPointerId = int.MinValue;
         holdElapsed = 0f;

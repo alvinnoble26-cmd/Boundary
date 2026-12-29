@@ -82,6 +82,7 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
             Time.fixedDeltaTime, catchTick, SwingInput(movement));
     }
 
+    private AudioSource cableTone;
     private void LateUpdate()
     {
         if (!active || rope == null)
@@ -95,6 +96,11 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
         if (!attached && travelProgress >= 1f)
             Attach(anchorPosition);
         Vector3 delta = end - start;
+        if (attached && movement)
+        {
+            float load = Mathf.InverseLerp(3,34,movement.WorldVelocity.magnitude);
+            SfxManager.Sustain(ref cableTone,transform,Fx.TensionLoop,.045f + load * .12f,22,.78f + .55f * load);
+        }
         Vector3 sideways = Vector3.Cross(delta, Vector3.up);
         if (sideways.sqrMagnitude < 0.001f)
             sideways = Vector3.right;
@@ -195,7 +201,9 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
 
     public void EndPresentation()
     {
+        if (cableTone) cableTone.Stop();
         bool wasActive = active;
+        if (wasActive && attached && isActiveAndEnabled) SfxManager.At(Fx.Release, transform.position, .34f);
         active = false;
         attached = false;
         if (wasActive && yankApplied && !BoundarySkyline.Enabled && movement != null && movement.HasSimulationAuthority)
@@ -286,6 +294,8 @@ public sealed class GrappleAbility : MonoBehaviour, IAbility
             localCamera?.PlayGrappleYank();
         }
         if (!paperRibbon) CreateAnchorEffects();
+        if (movement && movement.isOwner && !movement.IsCpuControlled) SfxManager.Cue(Fx.Hook,.46f);
+        else SfxManager.At(Fx.Hook, anchorPosition, .39f);
         PlayAttachSnap(anchorPosition);
     }
 

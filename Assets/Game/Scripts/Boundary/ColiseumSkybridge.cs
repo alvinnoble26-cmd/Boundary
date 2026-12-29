@@ -307,5 +307,17 @@ internal sealed class SkybridgeLift : MonoBehaviour
         return origin + Vector3.up * Mathf.SmoothStep(0, rise, phase < leg ? t : 1f - t);
     }
 
-    private void FixedUpdate() => platform.MovePosition(Position());
+    private AudioSource motor;
+    private bool travelling;
+    private void FixedUpdate()
+    {
+        var next = Position();
+        bool moving = (next - platform.position).sqrMagnitude > .000001f;
+        platform.MovePosition(next);
+        var listener = BoundaryHUD.Listener;
+        bool near = listener && (next-listener.transform.position).sqrMagnitude < 32 * 32;
+        if (near && travelling && !moving) SfxManager.At(Fx.Floor,next,.42f,32);
+        travelling = moving;
+        if (near || motor) SfxManager.Sustain(ref motor,transform,Fx.LiftLoop,near && moving ? .14f : 0,32);
+    }
 }

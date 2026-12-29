@@ -17,6 +17,9 @@ public sealed class OtherInformationUI : MonoBehaviour
     private GameObject optionsMenu;
     private GameObject informationPanel;
     private Button optionsButton;
+    private Button restoreButton;
+    private TMP_Text restoreStatus;
+    private SkinPurchaseManager store;
     private Button deleteAccountButton;
     private TMP_Text deleteAccountText;
     private float deleteConfirmationExpiresAt;
@@ -73,9 +76,14 @@ public sealed class OtherInformationUI : MonoBehaviour
         Label("ACCOUNT, PURCHASE, AND SUPPORT SETTINGS", informationPanel.transform, 19,
             new Vector2(0, 355), new Vector2(720, 35)).color = new Color(.68f, .84f, 1f, 1f);
 
-        Button restore = MakeButton("RestorePurchases", informationPanel.transform, "RECOVER OWNED SKINS",
+        Label("Only skins bought directly on the App Store can be restored.\nSign in to your game account for Shards and in-game unlocks.",
+            informationPanel.transform, 21, new Vector2(0, 301), new Vector2(1000, 62)).raycastTarget = false;
+        restoreStatus = Label("", informationPanel.transform, 21, new Vector2(0, 246), new Vector2(900, 40));
+        restoreStatus.color = new Color(.54f, .88f, 1f);
+        restoreStatus.raycastTarget = false;
+        restoreButton = MakeButton("RestorePurchases", informationPanel.transform, "RESTORE PURCHASES",
             new Vector2(0, 175), new Vector2(560, 88));
-        restore.onClick.AddListener(() => SkinPurchaseManager.I?.RestorePurchases());
+        restoreButton.onClick.AddListener(() => store?.RestorePurchases());
         MakeButton("PrivacyPolicy", informationPanel.transform, "PRIVACY POLICY",
             new Vector2(0, 63), new Vector2(560, 88)).onClick.AddListener(() => Application.OpenURL(PrivacyUrl));
         MakeButton("Support", informationPanel.transform, "SUPPORT",
@@ -149,10 +157,26 @@ public sealed class OtherInformationUI : MonoBehaviour
     {
         optionsMenu.SetActive(false);
         informationPanel.SetActive(true);
+        store = SkinPurchaseManager.I;
+        if (store) store.Changed += RefreshRestore;
+        RefreshRestore();
+    }
+
+    private void RefreshRestore()
+    {
+        restoreButton.interactable = store && !store.PurchaseBusy;
+        restoreStatus.text = store ? store.RestoreMessage ?? "" : "App Store unavailable.";
+    }
+
+    private void OnDestroy()
+    {
+        if (store) store.Changed -= RefreshRestore;
     }
 
     private void Close()
     {
+        if (store) store.Changed -= RefreshRestore;
+        store = null;
         CancelDeleteConfirmation();
         informationPanel.SetActive(false);
         optionsMenu.SetActive(true);

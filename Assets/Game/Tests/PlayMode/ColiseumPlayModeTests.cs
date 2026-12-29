@@ -59,8 +59,12 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator SkinsButtonOpensAscentGalleryWithAudio() => Run("SkinsButtonOpensAscentGalleryWithAudio");
     [UnityTest, Timeout(120000)] public IEnumerator DuelShowsEquippedFlairBeforePlay() => Run("DuelShowsEquippedFlairBeforePlay");
     [UnityTest] public IEnumerator MenuOpensWithoutLegacyFlash() => Run("MenuOpensWithoutLegacyFlash");
+    [UnityTest, Timeout(120000)] public IEnumerator ResumeAfterTransportLoss() => Run("ResumeAfterTransportLoss");
 
 #if !BOUNDARY_LEGACY_METROPOLIS
+    [UnityTest] public IEnumerator OrbitEffectsAndMute() => Run("OrbitEffectsAndMute");
+    [UnityTest] public IEnumerator IndependentAudioSliders() => Run("IndependentAudioSliders");
+    [UnityTest, Timeout(300000)] public IEnumerator MatchIntroMusic() => Run("MatchIntroMusic");
     [UnityTest] public IEnumerator DysonTeamPractice() => Run("DysonTeamPractice");
     [UnityTest] public IEnumerator RiftTeamPractice() => Run("RiftTeamPractice");
     [UnityTest] public IEnumerator RiftRingRound() => Run("RiftRingRound");
@@ -137,6 +141,7 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator SeveredTowerDropsTexturedPlatforms() => Run("SeveredTowerDropsTexturedPlatforms");
     [UnityTest] public IEnumerator SouthCourtHasBreakableAlloyAndClearSkybridge() => Run("SouthCourtHasBreakableAlloyAndClearSkybridge");
     [UnityTest] public IEnumerator InfillTowersHaveDestructibleBodies() => Run("InfillTowersHaveDestructibleBodies");
+    [UnityTest] public IEnumerator TouchGravityWellRelease() => Run("TouchGravityWellRelease");
     [UnityTest] public IEnumerator GravityWellBendsAnAirborneStarBall() => Run("GravityWellBendsAnAirborneStarBall");
     [UnityTest] public IEnumerator FlareBlastsDebrisAndGlassFloorClears() => Run("FlareBlastsDebrisAndGlassFloorClears");
     [UnityTest] public IEnumerator GlassOrbitAndBeamCarving() => Run("GlassOrbitAndBeamCarving");

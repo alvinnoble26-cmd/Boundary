@@ -188,6 +188,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         if (liveBlast)
             PlayBlastStartJuice(origin, direction, firstPerson);
         BeginBeamContactTracking();
+        AudioSource beamTone = null;
         if (showCrispBlastEffect && !firstPerson)
             SpawnCrispBurst(root.transform, origin, direction);
         charge.gameObject.SetActive(false);
@@ -258,6 +259,11 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
             blastLight.transform.position = endpoint;
             blastLight.intensity = Mathf.Lerp(18f, 0f, t) + Mathf.Sin(Time.time * 28f) * fade * 2f;
             UpdateLightningArcs(lightningArcs, ribbonStart, direction, visibleLength - inset, t, fade);
+            if (ColiseumMap.Selected)
+            {
+                SfxManager.Sustain(ref beamTone, root.transform, Fx.BeamLoop, .18f * Mathf.Clamp01(fade * 6), 56);
+                if (beamTone) beamTone.transform.position = origin;
+            }
             UpdateBeamContacts(origin, direction, visibleLength);
             for (int index = 0; index < shockwaves.Length; index++)
             {

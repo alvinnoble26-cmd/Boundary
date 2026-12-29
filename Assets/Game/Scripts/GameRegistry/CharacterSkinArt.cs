@@ -22,6 +22,7 @@ internal sealed class CharacterSkinArt : MonoBehaviour
 
     internal static GameObject Create(string id, Transform parent)
     {
+        if (id == "nova" || id == "ember") return AscentSuit.Create(parent,id).gameObject;
         if (id != "burponaut" && id != "flipshred" && id != "solmolt") return null;
         var asset = Resources.Load<GameObject>(Folder + id);
         if (!asset) return null;

@@ -33,6 +33,12 @@ public class FirebaseManager : MonoBehaviour
 
     public string SelectedSkin { get; private set; } = "beard";
     private readonly HashSet<string> ownedSkins = new();
+    // A skin can be both earned and Apple-owned. Only server-verified Apple
+    // records can confirm StoreKit delivery, never general Locker ownership.
+    private readonly HashSet<string> appleSkins = new();
+    private readonly HashSet<string> gameSkins = new();
+    internal bool HasAppleSkin(string id) => HasCurrentSkinInventory && appleSkins.Contains(id);
+    internal bool HasGameSkin(string id) => HasCurrentSkinInventory && gameSkins.Contains(id);
     private string skinInventoryOwner;
     internal bool HasCurrentSkinInventory => skinInventoryOwner != null && skinInventoryOwner == CurrentUser?.UserId;
     private int skinSelectionRevision;
@@ -168,6 +174,8 @@ public class FirebaseManager : MonoBehaviour
         {
             skinInventoryOwner = null;
             ownedSkins.Clear();
+            appleSkins.Clear();
+            gameSkins.Clear();
             SaveSelectedSkinLocally("beard", false, true);
         }
         try
@@ -347,10 +355,21 @@ public class FirebaseManager : MonoBehaviour
         if (!CurrentSkinRequest(user.UserId, CurrentUser?.UserId, revision, skinSelectionRevision)) return;
         skinInventoryOwner = inventory.Metadata.IsFromCache ? null : user.UserId;
         ownedSkins.Clear();
+        appleSkins.Clear();
+        gameSkins.Clear();
         foreach (DocumentSnapshot item in inventory.Documents)
             if (item.ContainsField("owned") && item.GetValue<bool>("owned") &&
                 SkinAssetCatalog.Normalize(item.Id) == item.Id)
+            {
                 ownedSkins.Add(item.Id);
+                if (item.ContainsField("ascentOwned") && item.GetValue<bool>("ascentOwned"))
+                    gameSkins.Add(item.Id);
+                if (item.ContainsField("acquisitionType") && item.ContainsField("productId") &&
+                    item.ContainsField("transactionId") && IsAppleSkinRecord(item.Id,
+                        item.GetValue<string>("acquisitionType"), item.GetValue<string>("productId"),
+                        item.GetValue<string>("transactionId")))
+                    appleSkins.Add(item.Id);
+            }
         string selected = hasPendingSkinSync ? SelectedSkin : remoteSelected;
 #if UNITY_EDITOR
         if (editorSkinSelectionActive && editorPreviews.Contains(SelectedSkin))
@@ -441,9 +460,31 @@ public class FirebaseManager : MonoBehaviour
         return account == CurrentUser?.UserId && revision == skinSelectionRevision;
     }
 
+    private static bool IsAppleSkinRecord(string skin, string source, string product, string transaction) =>
+        source == "apple_iap" && !string.IsNullOrWhiteSpace(transaction) &&
+        !string.IsNullOrEmpty(skin) && SkinAssetCatalog.SkinForProduct(product) == skin;
+
+    [Serializable]
+    private sealed class SkinVerification
+    {
+        public string skinId = "";
+        public bool owned = false, revoked = false;
+    }
+
+    private static bool ConfirmedAppleSkin(string productId, string json)
+    {
+        string skin = SkinAssetCatalog.SkinForProduct(productId);
+        if (skin == null || string.IsNullOrWhiteSpace(json)) return false;
+        SkinVerification result;
+        try { result = JsonUtility.FromJson<SkinVerification>(json); }
+        catch (ArgumentException) { return false; }
+        return result != null && result.owned && !result.revoked && result.skinId == skin;
+    }
+
     public async Task<bool> VerifyAppleSkinPurchaseAsync(string receipt, string productId, string appleJws = null)
     {
-        if ((string.IsNullOrWhiteSpace(receipt) && string.IsNullOrWhiteSpace(appleJws)) || string.IsNullOrWhiteSpace(productId)) return false;
+        string skin = SkinAssetCatalog.SkinForProduct(productId);
+        if (skin == null || (string.IsNullOrWhiteSpace(receipt) && string.IsNullOrWhiteSpace(appleJws))) return false;
         string account = CurrentUser?.UserId;
         if (string.IsNullOrEmpty(account)) return false;
         string token = await GetIdTokenAsync();
@@ -453,6 +494,7 @@ public class FirebaseManager : MonoBehaviour
         string escapedJws = (appleJws ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"")
             .Replace("\n", "\\n").Replace("\r", "\\r");
         string escapedProductId = productId.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        bool confirmed;
         using (UnityWebRequest request = new UnityWebRequest(
                    VerifyPurchaseUrl, UnityWebRequest.kHttpVerbPOST))
         {
@@ -471,11 +513,12 @@ public class FirebaseManager : MonoBehaviour
                                request.responseCode + " " + request.downloadHandler.text);
                 return false;
             }
+            confirmed = ConfirmedAppleSkin(productId, request.downloadHandler.text);
         }
         if (account != CurrentUser?.UserId) return false;
+        // Refresh even on revocation. An independent Road or Shard unlock can survive.
         await RefreshSkinDataAsync();
-        // An Editor preview must never satisfy StoreKit confirmation.
-        return account == CurrentUser?.UserId && ownedSkins.Contains(SkinAssetCatalog.SkinForProduct(productId));
+        return confirmed && account == CurrentUser?.UserId && HasAppleSkin(skin);
     }
 
     public async Task DeletePlayerAccountAsync()
@@ -498,6 +541,8 @@ public class FirebaseManager : MonoBehaviour
 
         skinInventoryOwner = null;
         ownedSkins.Clear();
+        appleSkins.Clear();
+        gameSkins.Clear();
 #if UNITY_EDITOR
         editorPreviews.Clear();
         editorSkinSelectionActive = false;

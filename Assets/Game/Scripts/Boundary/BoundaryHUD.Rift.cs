@@ -181,8 +181,21 @@ public sealed partial class BoundaryHUD
         hud.notifyCount[i] = batch ? hud.notifyCount[i]+1 : 1;
         hud.notifySeat[i] = seat;
         hud.Notify(i,hud.CarrierName(seat)+"  +"+hud.notifyCount[i]);
-        if (!batch) hud.Play(hud.collectCue,seat==hud.match.RingSeat(hud.localState) ? 1f : .55f);
+        int local = hud.match.RingSeat(hud.localState);
+        if (batch)
+        {
+            if (hud.notifyCount[i] == 2 && seat == local && !hud.finalSeconds.gameObject.activeSelf) SfxManager.Cue(Fx.Cluster, .25f);
+        }
+        else if (seat != local) SfxManager.Cue(seat * local > 0 ? Fx.TeamRing : Fx.RivalRing, .31f);
+        else if (hud.IsDroppedRing(point)) SfxManager.Cue(Fx.Recover, .57f);
+        else hud.Play(hud.collectCue, hud.finalSeconds.gameObject.activeSelf ? .44f : .83f);
     }
+
+    // The pickup RPC can arrive on either side of the site update. Both the
+    // displayed and latest beacon must be excluded from spill recovery.
+    private bool IsDroppedRing(Vector3 point) =>
+        !(GameManager.I && GameManager.I.IsStarTutorial) &&
+        (point-displayed.site).sqrMagnitude > .01f && (point-match.Rings.site).sqrMagnitude > .01f;
 
     internal static void RingLoss(int seat,int count,bool transfer)
     {
@@ -192,7 +205,8 @@ public sealed partial class BoundaryHUD
         hud.notifySeat[i] = 0;
         hud.Notify(i,hud.CarrierName(seat)+(transfer ? "  VOID  -" : "  DROPPED  ")+count);
         if (transfer) hud.Notify(1-i,"TRANSFER  +"+count);
-        hud.Play(hud.spillCue,1f);
+        if (transfer) SfxManager.Cue(Fx.Drain, .55f);
+        else hud.Play(hud.spillCue,.87f);
     }
 
     private void Notify(int i,string message)
@@ -222,10 +236,10 @@ public sealed partial class BoundaryHUD
                 tutorialPrompt.text = match.TutorialStep switch
                 {
                     BoundaryMatchController.StarLesson.RingLead => "You reached 10. Watch the clock as your practice rival catches up.",
-                    BoundaryMatchController.StarLesson.RingTie => "A tie resets the clock. Walk through the next gold ring to pull ahead.",
+                    BoundaryMatchController.StarLesson.RingTie => "A tie resets the clock. Step onto the next gold ring's platform to pull ahead.",
                     BoundaryMatchController.StarLesson.RingHold => "A new lead starts a full 10 seconds. Stay on the deck until time runs out.",
-                    _ => DesktopLesson ? "Start at 9 each. Use WASD to walk through the ring when it turns gold." :
-                        "Start at 9 each. Use the left stick to walk through the ring when it turns gold."
+                    _ => DesktopLesson ? "Use WASD to stand anywhere on the platform when the ring turns gold." :
+                        "Use the left stick to stand anywhere on the platform when the ring turns gold."
                 };
             }
         }
@@ -240,6 +254,8 @@ public sealed partial class BoundaryHUD
         var state = match.Rings;
         int me = match.RingSeat(localState);
         bool teams = GameManager.I && GameManager.I.TeamMatch;
+        if (displayed.active && state.winner == 0 && displayed.leader != state.leader)
+            SfxManager.Cue(state.leader == 0 ? Fx.Tie : state.leader * me > 0 ? Fx.Lead : Fx.Behind, .56f);
         bool tied = state.Cyan == state.Orange && state.Cyan >= RiftRound.Target;
         if (shownSeat!=me || displayed.sequence==0 || state.cyan1!=displayed.cyan1 || state.cyan2!=displayed.cyan2 ||
             state.orange1!=displayed.orange1 || state.orange2!=displayed.orange2 || shownLeader!=state.leader)
@@ -283,7 +299,8 @@ public sealed partial class BoundaryHUD
         int preview = Mathf.Max(0,Mathf.CeilToInt((float)(state.opensAt-now)));
         if (shownSite != state.sequence || (!beaconLive && preview==0))
         {
-            Play(beaconCue,1);
+            if (preview == 0) SfxManager.Cue(Fx.Beacon,.49f);
+            else Play(beaconCue,.85f);
             shownSite=state.sequence;
             beaconLive=preview==0;
         }

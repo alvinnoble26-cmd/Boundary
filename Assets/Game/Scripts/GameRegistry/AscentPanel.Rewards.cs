@@ -125,7 +125,7 @@ public sealed partial class AscentPanel
             {
                 label.text=$"{Mathf.RoundToInt(Mathf.Lerp(before,after,arrived/(float)count)):N0} SHARDS";
                 label.transform.localScale=Vector3.one*1.1f;
-                if(arrived/4!=last/4) Cue(root,"Confirm",.34f,1+arrived*.035f);
+                if(arrived/4!=last/4) Cue(root,"Confirm",.22f,1+arrived*.035f);
                 last=arrived;
             }
             label.transform.localScale=Vector3.Lerp(label.transform.localScale,Vector3.one,Time.unscaledDeltaTime*11);
@@ -226,7 +226,7 @@ public sealed partial class AscentPanel
                         Text(cell,reward.Label,21,Snow,0,-99,186,42);
                     }
                 }
-                if(complete) { Cue(slide,"Flourish"); curtain.StartCoroutine(Scatter(hold,Gold,510,32)); }
+                if(complete) { if (!replay) SfxManager.Cue(Fx.Seal); curtain.StartCoroutine(Scatter(hold,Gold,510,32)); }
             }
             else if(money)
             {
@@ -245,13 +245,15 @@ public sealed partial class AscentPanel
                     Text(slide,"Saved to your wallet",23,IceBlue,0,-233,665,42);
                 }
                 else Crystal(hold,0,0,1.75f);
-                Cue(slide,"Shards",daily?.92f:.7f);
+                if (!replay) Cue(slide,"Shards",daily?.78f:.66f);
                 curtain.StartCoroutine(Scatter(hold,Gold,365));
             }
             else
             {
                 Demonstrate(hold,item,name,false);
-                Cue(slide,LockerGroup(item)==8?"Crest":"Flourish",.64f);
+                if (!replay && item.id.StartsWith("mastery-",StringComparison.Ordinal))
+                    SfxManager.Cue(ItemSound(item.id),.55f);
+                else Cue(slide,LockerGroup(item)==8?"Crest":"Flourish",.64f);
                 Impact(1);
             }
             int balance=AscentClient.State?.Balance??0;
@@ -267,9 +269,7 @@ public sealed partial class AscentPanel
             bool last=summary || count==1;
             if(item!=null)
             {
-                string kind=OriginalIndex(item)>=0 ? item.at>0?"TROPHY ROAD SKIN":"ORIGINAL SKIN" :
-                    item.Skin ? item.id.StartsWith("epic-",StringComparison.Ordinal)?"EPIC SUIT":
-                    item.id.StartsWith("rare-",StringComparison.Ordinal)?"RARE SUIT":"TROPHY ROAD SUIT":null;
+                string kind=OriginalIndex(item)>=0 ? item.at>0?"TROPHY ROAD SKIN":"SKIN" : null;
                 Text(slide,kind??Usage(item)??"Available in your Locker",22,Mist,0,-235,966,42);
             }
             var frame=slide;

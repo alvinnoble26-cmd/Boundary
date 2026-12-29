@@ -418,10 +418,14 @@ public static class EZLayouts
             if (area > bestArea) { bestArea = area; card = img; }
         }
 
+        // The original scene captions otherwise render behind the two volume rows.
+        p.Find("OppText (TMP)")?.gameObject.SetActive(false);
+        p.Find("OppText (TMP) (1)")?.gameObject.SetActive(false);
         TMP_Text volHead = p.Find("VolumeLabel")?.GetComponent<TMP_Text>();
         TMP_Text subtitle = p.Find("OptionsHeading/Subtitle")?.GetComponent<TMP_Text>();
         TMP_Text accHead = p.Find("AccessibilityLabel")?.GetComponent<TMP_Text>();
-        Slider slider = p.GetComponent<SettingsMenu>()?.MusicSlider ?? p.Find("Slider")?.GetComponent<Slider>();
+        var settings = p.GetComponent<SettingsMenu>();
+        Slider slider = settings?.MusicSlider ?? p.Find("Slider")?.GetComponent<Slider>();
         Button shake = Find(p, "SHAKE", "DAMAGE");
         Button flashes = EnsureScreenFlashesToggle(shake);
         Canvas ownerCanvas = p.GetComponentInParent<Canvas>();
@@ -430,10 +434,9 @@ public static class EZLayouts
 
         // Lay out every row from one cursor. The subtitle includes the word
         // "ACCESSIBILITY", so broad text searches must not select it as the heading.
-        // Rows: volume heading, slider, subtitle, accessibility heading,
-        // screen shake, screen flashes, edit controls, other information.
-        float[] heights = { 44f, 76f, 32f, 40f, 88f, 88f, 96f, 96f };
-        float[] gaps = { 10f, 20f, 22f, 32f, 20f, 80f, 80f };
+        // Effects and music each have a title and a full-width touch target.
+        float[] heights = { 44f, 76f, 44f, 76f, 32f, 40f, 88f, 88f, 96f, 96f };
+        float[] gaps = { 6f, 18f, 6f, 16f, 12f, 18f, 16f, 34f, 34f };
         float totalHeight = 0f;
         foreach (float rowHeight in heights) totalHeight += rowHeight;
         foreach (float rowGap in gaps) totalHeight += rowGap;
@@ -449,19 +452,25 @@ public static class EZLayouts
             if (i < gaps.Length) y -= gaps[i] * scale;
         }
 
-        Place(p, volHead, 0f, centers[0], col, heights[0]);
+        if (settings && settings.EffectsSlider)
+        {
+            Place(p, settings.EffectsHeading, 0f, centers[0], col, heights[0]);
+            FitLabel(settings.EffectsHeading, 20f, 30f, TextAlignmentOptions.Left);
+            Place(p, settings.EffectsSlider, 0f, centers[1], col, heights[1]);
+        }
+        Place(p, volHead, 0f, centers[2], col, heights[2]);
         FitLabel(volHead, 20f, 30f, TextAlignmentOptions.Left);
-        Place(p, slider, 0f, centers[1], col, heights[1]);
-        Place(p, subtitle, 0f, centers[2], col, heights[2]);
+        Place(p, slider, 0f, centers[3], col, heights[3]);
+        Place(p, subtitle, 0f, centers[4], col, heights[4]);
         FitLabel(subtitle, 18f, 28f, TextAlignmentOptions.Left);
-        Place(p, accHead, 0f, centers[3], col, heights[3]);
+        Place(p, accHead, 0f, centers[5], col, heights[5]);
         FitLabel(accHead, 18f, 26f, TextAlignmentOptions.Left);
-        Place(p, shake, 0f, centers[4], col, heights[4]);
-        Place(p, flashes, 0f, centers[5], col, heights[5]);
-        Place(p, edit, 0f, centers[6], col, heights[6]);
-        Place(p, other, 0f, centers[7], col, heights[7]);
+        Place(p, shake, 0f, centers[6], col, heights[6]);
+        Place(p, flashes, 0f, centers[7], col, heights[7]);
+        Place(p, edit, 0f, centers[8], col, heights[8]);
+        Place(p, other, 0f, centers[9], col, heights[9]);
         float cardTop = centers[0] + heights[0] * 0.5f + 48f * scale;
-        float cardBottom = centers[7] - heights[7] * 0.5f - 48f * scale;
+        float cardBottom = centers[9] - heights[9] * 0.5f - 48f * scale;
         Place(p, card, 0f, (cardTop + cardBottom) * 0.5f, col + 100f, cardTop - cardBottom);
         LayoutButtonTexts(edit);
         LayoutButtonTexts(other);

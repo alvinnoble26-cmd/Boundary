@@ -106,7 +106,7 @@ public static partial class ColiseumPlayScenarios
             for(int i=0;i<12;i++) yield return null;
             yield return new WaitForSecondsRealtime(.5f);
             Assert.IsNotNull(view.GetComponentsInChildren<Transform>().FirstOrDefault(t=>t.name=="EZ Gallery"));
-            Assert.AreEqual(7,view.GetComponentsInChildren<Transform>().Count(t=>t.name=="EZ Portrait"));
+            Assert.AreEqual(9,view.GetComponentsInChildren<Transform>().Count(t=>t.name=="EZ Portrait"));
             var emotes=view.GetComponentsInChildren<TMPro.TMP_Text>().First(t=>t.text=="EMOTES");
             var canvas=emotes.GetComponentInParent<Canvas>().rootCanvas;
             var camera=canvas.renderMode==RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
@@ -129,7 +129,7 @@ public static partial class ColiseumPlayScenarios
             Assert.IsTrue(source.isPlaying,"Dynamically created controls must play audio");
             Assert.IsFalse(view.GetComponentsInChildren<TMPro.TMP_Text>().Any(t=>t.text.StartsWith("SOUND ")));
             source.Stop();
-            Tap("SUITS");
+            Tap("TINTS");
             Assert.IsTrue(source.isPlaying,"Old shop mute must not silence the shared click");
             Tap("BACK");
             yield return null;
@@ -146,6 +146,46 @@ public static partial class ColiseumPlayScenarios
 
 public class AscentTests
 {
+    [Test]
+    public void RestoreOnlyAcceptsAppleNonConsumableSkins()
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var canRestore = typeof(SkinPurchaseManager).GetMethod("RestorableSkin", flags);
+        var isApple = typeof(FirebaseManager).GetMethod("IsAppleSkinRecord", flags);
+        foreach (string id in new[]{"turtle","sun_ducker","stripes","burponaut","flipshred","solmolt","nova","ember"})
+        {
+            string product = "com.alvin.entropy.skin." + id.Replace("_", "");
+            Assert.IsTrue((bool)canRestore.Invoke(null,new object[]{product,true}),id);
+            Assert.IsFalse((bool)canRestore.Invoke(null,new object[]{product,false}),id);
+            Assert.IsTrue((bool)isApple.Invoke(null,new object[]{id,"apple_iap",product,"tx"}));
+            Assert.IsFalse((bool)isApple.Invoke(null,new object[]{id,"apple_iap",product,""}));
+            Assert.IsFalse((bool)isApple.Invoke(null,new object[]{id,"apple_iap","com.alvin.entropy.skin.other","tx"}));
+            foreach (var source in new[]{"default","road","capsule","shards","ascent","choice","bundle"})
+                Assert.IsFalse((bool)isApple.Invoke(null,new object[]{id,source,product,"tx"}),source);
+        }
+        foreach (var id in new[]{null,"","beard","turtle","emote-1","com.alvin.entropy.skin.beard",
+            "com.alvin.entropy.shards.500","com.alvin.entropy.shards.2600","com.alvin.entropy.shards.5300","com.alvin.entropy.shards.25000"})
+            Assert.IsFalse((bool)canRestore.Invoke(null,new object[]{id,true}),id);
+    }
+
+    [Test]
+    public void RestoreRequiresMatchingServerConfirmationAndReportsEmptyOrPartialResults()
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var confirm = typeof(FirebaseManager).GetMethod("ConfirmedAppleSkin", flags);
+        const string valid = "{\"owned\":true,\"skinId\":\"turtle\"}";
+        Assert.IsTrue((bool)confirm.Invoke(null,new object[]{SkinPurchaseManager.TurtleProductId,valid}));
+        Assert.IsFalse((bool)confirm.Invoke(null,new object[]{SkinPurchaseManager.SunDuckerProductId,valid}));
+        foreach (string reply in new[]{null,"","broken","{}","{\"owned\":true}",
+            "{\"skinId\":\"turtle\",\"owned\":false}","{\"skinId\":\"turtle\",\"owned\":true,\"revoked\":true}"})
+            Assert.IsFalse((bool)confirm.Invoke(null,new object[]{SkinPurchaseManager.TurtleProductId,reply}));
+        var summary = typeof(SkinPurchaseManager).GetMethod("RecoverySummary", flags);
+        Assert.AreEqual("No App Store skin purchases found.",summary.Invoke(null,new object[]{0,0}));
+        Assert.AreEqual("2 App Store skins verified.",summary.Invoke(null,new object[]{2,0}));
+        StringAssert.Contains("Try again",(string)summary.Invoke(null,new object[]{1,1}));
+        StringAssert.Contains("Try again",(string)summary.Invoke(null,new object[]{0,1}));
+    }
+
     [TestCase(0,5)] [TestCase(4,5)] [TestCase(5,20)] [TestCase(9,20)] [TestCase(10,20)]
     [TestCase(999,1000)] [TestCase(1000,1250)] [TestCase(19999,20000)] [TestCase(20000,21000)]
     [TestCase(49999,50000)] [TestCase(50000,-1)] [TestCase(50001,-1)]
@@ -198,7 +238,7 @@ public class AscentTests
     }
 
     [Test]
-    public void EverySuitFitsPlayerRigWithoutPhysicsAndHasAnimatedGeometry()
+    public void NewHeroesAndLegacyLooksFitRigWithoutPhysicsAndHaveAnimatedGeometry()
     {
         var c=AscentCatalog.Load();
         var shader=Resources.Load<Shader>("AscentEnamel");
@@ -206,7 +246,7 @@ public class AscentTests
         Assert.IsFalse(ShaderUtil.ShaderHasError(shader));
         var prefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Items/Models & Prefabs/Player.prefab");
         var looks=new HashSet<string>();
-        foreach(var item in c.road.Concat(c.shop).Where(x=>x.Skin))
+        foreach(var item in c.shop.Where(x=>x.Skin).Concat(c.skins.Where(x=>x.id=="nova" || x.id=="ember")))
         {
             var player=Object.Instantiate(prefab);
             try
@@ -290,8 +330,8 @@ public class AscentTests
         Assert.AreEqual(5,c.road.Last().dots);
         Assert.IsTrue(capsules.Where(x=>x.name=="Capsule").All(x=>x.Label==x.Level.name+" capsule"));
         Assert.AreEqual(52950,c.shop.Sum(x=>x.amount));
-        Assert.AreEqual(77250,c.skins.Sum(x=>x.amount));
-        Assert.AreEqual(183,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
+        Assert.AreEqual(107250,c.skins.Sum(x=>x.amount));
+        Assert.AreEqual(185,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
         Assert.AreEqual(AscentCatalog.Chapters.Length,AscentCatalog.Thresholds.Length);
         for (int i=0;i<AscentCatalog.Thresholds.Length;i++) Assert.AreEqual(i,AscentCatalog.Chapter(AscentCatalog.Thresholds[i]));
         foreach(var hero in c.skins)
@@ -306,10 +346,10 @@ public class AscentTests
         }
         Assert.AreEqual(20000,c.Character("turtle").at);
         Assert.AreEqual(50000,c.Character("solmolt").at);
-        Assert.AreEqual(6,c.skins.Count(x=>x.amount>0));
+        Assert.AreEqual(8,c.skins.Count(x=>x.amount>0));
         Assert.AreEqual(0,c.Character("beard").amount);
-        CollectionAssert.AreEqual(new[]{7500,7500,15000,22500},
-            new[]{"sun_ducker","stripes","burponaut","flipshred"}.Select(id=>c.Character(id).amount));
+        CollectionAssert.AreEqual(new[]{7500,7500,15000,22500,15000,15000},
+            new[]{"sun_ducker","stripes","burponaut","flipshred","nova","ember"}.Select(id=>c.Character(id).amount));
         CollectionAssert.AreEqual(new[]{3,3,5},c.mastery.Select(x=>x.amount));
         foreach(var crest in c.mastery) Assert.AreSame(crest,c.Find(crest.id));
     }
@@ -319,7 +359,7 @@ public class AscentTests
     {
         var catalog=AscentCatalog.Load();
         var stock=catalog.skins.Concat(catalog.shop).Where(x=>x.amount>0).ToDictionary(x=>x.id);
-        var totals=new Dictionary<string,int>{{"solar",12000},{"nova",8250},{"tidal",8250},{"void",1650}};
+        var totals=new Dictionary<string,int>{{"solar",12000},{"nova",19500},{"tidal",4650},{"void",1650}};
         CollectionAssert.AreEquivalent(totals.Keys,catalog.bundles.Select(x=>x.id));
         foreach(var set in catalog.bundles)
         {

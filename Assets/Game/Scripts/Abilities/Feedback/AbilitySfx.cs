@@ -155,11 +155,17 @@ public static class AbilitySfx
             localSource.PlayOneShot(clip, volume);
     }
 
+    private static float lastDealt = -1;
     private static void PlayLocalProfile(AbilityFeedbackProfile profile, int key, Role role, float volume)
     {
         if (IsSilentBuild())
             return;
 
+        if (role == Role.Dealt)
+        {
+            if (Time.unscaledTime - lastDealt < .12f) volume *= .44f;
+            lastDealt = Time.unscaledTime;
+        }
         AudioClip clip = GetClip(profile, key, role);
         if (clip == null)
             return;

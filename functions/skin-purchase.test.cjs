@@ -93,6 +93,7 @@ test("Restore grants ownership to a new anonymous profile using the original App
 for (const [name, options] of [
   ["wrong product", {signed: {productId: "other"}}],
   ["wrong app", {signed: {bundleId: "other"}}],
+  ["consumable transaction for a skin", {signed: {type:"Consumable"}}],
   ["revoked purchase", {signed: {revocationDate: 123}}],
   ["invalid signature", {rejectSignature: true}],
   ["interrupted database save", {failWrite: true}],
@@ -108,6 +109,49 @@ test("Reject unauthenticated purchase", async () => {
   assert.equal(f.records.size, 0);
 });
 
+test("Locker ownership and client-supplied purchase fields never prove an Apple purchase", async () => {
+  for (const source of ["capsule","road","shards","bundle","choice","ascent"]) {
+    const f = fixture({receipt: {status:0, environment:"Sandbox", receipt:{
+      bundle_id:"com.alvin.entropy", in_app:[{product_id:"com.alvin.entropy.shards.25000",transaction_id:"pack"}],
+    }}});
+    const key = "players/buyer/skins/stripes";
+    const earned = {owned:true,ascentOwned:true,ascentSource:source,ascentEarnedAt:42};
+    f.records.set(key,{...earned});
+    const claim = {productId:product,owned:true,acquisitionType:"apple_iap",transactionId:"fake"};
+    assert.equal((await f.request(claim)).status,400);
+    assert.equal((await f.request({...claim,receipt:JSON.stringify({Store:"AppleAppStore",Payload:"pack-only"})})).status,400);
+    assert.deepEqual(f.records.get(key),earned);
+    assert.equal(f.records.size,1);
+    assert.equal(f.commits.length,0);
+  }
+});
+
+test("The skin verifier cannot turn a Shard pack, starter or cosmetic into a restore", async () => {
+  for (const suffix of ["shards.500","shards.2600","shards.5300","shards.25000","skin.beard","emote.1","capsule.ion"]) {
+    const id = "com.alvin.entropy." + suffix;
+    const f = fixture({signed:{productId:id}});
+    assert.equal((await f.request({productId:id,jws:f.jws})).status,400);
+    assert.equal(f.records.size,0);
+  }
+});
+
+test("A direct purchase can coexist with a game unlock without changing its source or balance", async () => {
+  for (const source of ["road","capsule","shards"]) {
+    const f = fixture();
+    const key = "players/buyer/skins/stripes";
+    f.records.set(key,{owned:true,ascentOwned:true,ascentSource:source,ascentEarnedAt:42});
+    f.records.set("ascentPlayers/buyer",{paid:100,earned:200,owned:["stripes"]});
+    for (let i=0;i<2;i++) assert.equal((await f.request()).status,200);
+    const item = f.records.get(key);
+    assert.equal(item.acquisitionType,"apple_iap");
+    assert.equal(item.productId,product);
+    assert.equal(item.ascentSource,source);
+    assert.equal(item.ascentEarnedAt,42);
+    assert.deepEqual(f.records.get("ascentPlayers/buyer"),{paid:100,earned:200,owned:["stripes"]});
+    assert.equal(f.records.get("purchaseEntitlements/original-1").store,"apple");
+  }
+});
+
 test("Legacy Apple receipt restores Stripes", async () => {
   const f = fixture({receipt: {status: 0, environment: "Sandbox", receipt: {
     bundle_id: "com.alvin.entropy", in_app: [{product_id: product,
@@ -117,6 +161,22 @@ test("Legacy Apple receipt restores Stripes", async () => {
     Store: "AppleAppStore", Payload: "mock-receipt",
   })})).status, 200);
   assert.equal(f.records.get("players/buyer/skins/stripes").owned, true);
+});
+
+test("A cancelled original cannot restore through another receipt line, but a repurchase can", async () => {
+  const inApp = [
+    {product_id:product,transaction_id:"old",original_transaction_id:"first"},
+    {product_id:product,transaction_id:"copy",original_transaction_id:"first",cancellation_date_ms:"1234"},
+  ];
+  const f = fixture({receipt:{status:0,environment:"Sandbox",
+    receipt:{bundle_id:"com.alvin.entropy",in_app:inApp}}});
+  const request = {productId:product,receipt:JSON.stringify({Store:"AppleAppStore",Payload:"legacy"})};
+  assert.equal((await f.request(request)).status,400);
+  assert.equal(f.records.size,0);
+  inApp.push({product_id:product,transaction_id:"new",original_transaction_id:"second"});
+  assert.equal((await f.request(request)).status,200);
+  assert.equal(f.records.get("players/buyer/skins/stripes").transactionId,"second");
+  assert.equal(f.records.has("purchaseEntitlements/first"),false);
 });
 
 test("Existing paid products retain their mapping", async () => {

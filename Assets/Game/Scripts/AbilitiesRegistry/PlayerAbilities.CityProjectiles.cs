@@ -129,6 +129,7 @@ public partial class PlayerAbilities
     [ObserversRpc]
     private void ObserversAbsorbCityCharge(int id, Vector3 position)
     {
+        SfxManager.At(Fx.Block, position, .48f, 46);
         chargePresentation?.Dissipate(id);
         ImpactJuice.Burst(position, new Color(0.25f, 1.5f, 1.8f), 1.1f, 0.16f, 0f);
     }

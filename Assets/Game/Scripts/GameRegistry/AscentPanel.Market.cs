@@ -8,7 +8,7 @@ using Design=AscentShopArt.Design;
 
 public sealed partial class AscentPanel
 {
-    static readonly string[] MarketSections={"FEATURED","DAILY","SKINS","SUITS","TINTS","EMOTES","TRAILS + POSES","ICONS","BANNERS","SHARDS"};
+    static readonly string[] MarketSections={"FEATURED","DAILY","SKINS","TINTS","EMOTES","TRAILS + POSES","ICONS","BANNERS"};
     const int Departments=2;
     bool Have(Item item) => OriginalIndex(item)>=0?OwnsOriginal(item):user.Owns(item.id);
     bool Complete(AscentCatalog.Bundle set) => Array.TrueForAll(set.items,id=>Have(Lookup(id)));
@@ -18,8 +18,8 @@ public sealed partial class AscentPanel
         for(int i=0;i<MarketSections.Length;i++)
         {
             int n=i;
-            float y=271-i*62;
-            var face=Art(root,EZSprites.Rounded,n==current?Blue:Panel,-671,y,184,54);
+            float y=258-i*75;
+            var face=Art(root,EZSprites.Rounded,n==current?Blue:Panel,-671,y,184,63);
             Action(face,()=>navigate(n),true);
             Text(face.transform,MarketSections[i],18,n==current?Ink:Snow,0,0,166,40);
             if(i==1 && WalletReady && user.dailyGift!=null && user.dailyGift.SecondsRemaining>0 && (user.dailyGift.amount==0 || user.ShopDrop!=null))
@@ -33,8 +33,7 @@ public sealed partial class AscentPanel
     void Navigate(int n)
     {
         if(n<Departments) { Market(n); return; }
-        if(n==MarketSections.Length-1) { OpenWallet(); return; }
-        Show(1,Array.FindIndex(Originals.Concat(catalog.shop).ToArray(),x=>Shelf(x)==n-Departments));
+        Show(1,Array.FindIndex(MarketItems,x=>Shelf(x)==n-Departments));
     }
 
     static IEnumerator Bob(RectTransform obj,float offset,float height)
@@ -102,10 +101,10 @@ public sealed partial class AscentPanel
         {
             if(!modal || account!=AscentClient.Uid) return;
             Exit();
-            int n=Array.FindIndex(Originals.Concat(catalog.shop).ToArray(),x=>x.id==item.id);
+            int n=Array.FindIndex(MarketItems,x=>x.id==item.id);
             if(n>=0) Show(1,n);
         }
-        var features=new[]{Lookup("sun_ducker"),Lookup("burponaut"),Lookup("flipshred")};
+        var features=new[]{Lookup("nova"),Lookup("ember"),Lookup("burponaut")};
         var sections=new RectTransform[Departments];
         for(int i=0;i<Departments;i++)
         {
@@ -150,7 +149,7 @@ public sealed partial class AscentPanel
             Text(card,item.Label.ToUpperInvariant(),w>400?43:32,Snow,0,214,w-37,56);
             Atmosphere(card,item,w,1.8f);
             MerchantModel(card,item,Mathf.Min(w*.8f,260));
-            Text(card,"ORIGINAL SKIN",21,IceBlue,0,-161,w-48,40);
+            Text(card,"SKIN",21,IceBlue,0,-161,w-48,40);
             Price(card,Have(item)?WearingOriginal(item)?"EQUIPPED":"OWNED":$"{item.amount:N0} SHARDS",w-44);
             Action(face,()=>Inspect(item));
         }
@@ -315,11 +314,12 @@ public sealed partial class AscentPanel
         Show(tab,selected);
         if(!ok)
         {
+            SfxManager.Cue(Fx.Reject);
             message.text=AscentClient.ReadError ?? "Daily capsule unavailable. Check the current day and try again.";
             return;
         }
         var saved=collect ? Array.Find(user.pending,c=>c.id==gift.id) : null;
-        if(saved!=null) Reveal(parent,saved,ReturnToDaily,prior);
+        if(saved!=null) { SfxManager.Cue(Fx.Daily); Reveal(parent,saved,ReturnToDaily,prior); }
         else ReturnToDaily();
     }
 

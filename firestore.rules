@@ -134,7 +134,7 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/players/$(uid)/skins/sun_ducker))
           || (request.resource.data.selectedSkin == 'turtle'
             && exists(/databases/$(database)/documents/players/$(uid)/skins/turtle))
-          || (request.resource.data.selectedSkin in ['stripes', 'burponaut', 'flipshred', 'solmolt']
+          || (request.resource.data.selectedSkin in ['stripes', 'burponaut', 'flipshred', 'solmolt', 'nova', 'ember']
             && get(/databases/$(database)/documents/players/$(uid)/skins/$(request.resource.data.selectedSkin)).data.owned == true));
 
       allow delete: if false;

@@ -238,6 +238,56 @@ public sealed class DysonObjectiveView : MonoBehaviour
         body.SetPropertyBlock(featSkinProperties);
     }
 
+    private StarMatchState lastAudioState;
+    private bool fullyCharged, bounced;
+    private Vector3 lastTravel;
+    private PlayerAbilities releasedBy;
+    private float releaseAt;
+    private Vector3 releasePoint;
+
+    private void ObjectiveAudio(BoundaryMatchController match, StarMatchState state, bool local, float progress)
+    {
+        var old = lastAudioState;
+        lastAudioState = state;
+        if (!localFighter || Time.timeScale == 0 || !state.active) return;
+        int side = match.Side(localFighter);
+        if (state.bubble && !old.bubble) SfxManager.At(Fx.Spawn, state.ball, .55f, 95);
+        if (old.active && state.carrier != old.carrier)
+        {
+            bounced = false;
+            if (state.carrier != 0)
+            {
+                SfxManager.At(Fx.Catch, state.ball, .39f, 32);
+                if (!local) SfxManager.Cue(side * state.carrier > 0 ? Fx.Possess : Fx.Opponent, .37f);
+            }
+        }
+        if (releasedBy && Time.unscaledTime >= releaseAt)
+        {
+            // Allow the existing throw presentation to arrive before classifying a drop.
+            if (releasedBy.LastDischarge < releaseAt - .42f && state.carrier == 0 && !state.energized && !state.bubble)
+                SfxManager.At(Fx.Fumble, releasePoint,.5f,58);
+            releasedBy = null;
+        }
+        bool full = local && progress >= .999f;
+        if (full && !fullyCharged) SfxManager.Cue(Fx.Full,.34f);
+        fullyCharged = full;
+        if (old.active && !state.WinningIgnition && (state.cyanScore > old.cyanScore || state.orangeScore > old.orangeScore))
+        {
+            bool ours = side > 0 ? state.cyanScore > old.cyanScore : state.orangeScore > old.orangeScore;
+            SfxManager.Cue(ours ? Fx.Score : Fx.Concede,.43f);
+        }
+        if (old.energized && !state.energized && !state.WinningIgnition &&
+            (state.cyanScore == 1 || state.orangeScore == 1)) SfxManager.Cue(Fx.Point,.47f);
+        Vector3 delta = state.ball - old.ball;
+        if (!state.energized && !state.bubble && state.carrier == 0 && old.carrier == 0 &&
+            !bounced && lastTravel.y < -.07f && delta.y > .03f && delta.sqrMagnitude < 9)
+        {
+            bounced = true;
+            SfxManager.At(Fx.Bounce, state.ball,.32f,42);
+        }
+        if (delta.sqrMagnitude > .00001f) lastTravel = delta;
+    }
+
     private void LateUpdate()
     {
         var match = BoundaryMatchController.Instance;
@@ -255,6 +305,8 @@ public sealed class DysonObjectiveView : MonoBehaviour
         {
             ClearCarrier();
             previousCarrier = 0;
+            lastAudioState = default;
+            releasedBy = null;
             star.gameObject.SetActive(false);
             ResetAbsorption();
             return;
@@ -272,6 +324,12 @@ public sealed class DysonObjectiveView : MonoBehaviour
         solarTrail.emitting=state.carrier==0 && !state.bubble && !state.energized && !fresh;
         previousBall=state.ball;
         bool justReleased = previousCarrier != 0 && state.carrier == 0;
+        if (justReleased && !state.energized && !state.bubble)
+        {
+            releasedBy = carrierKit;
+            releaseAt = Time.unscaledTime + .14f;
+            releasePoint = state.ball;
+        }
         previousCarrier=state.carrier;
         float smooth = 1 - Mathf.Exp(-24 * Time.unscaledDeltaTime);
         bool resetAnchor = fresh || (!state.energized && lastIgnition >= 0);
@@ -305,6 +363,7 @@ public sealed class DysonObjectiveView : MonoBehaviour
         bool charging = state.chargeStarted > 0;
         float progress = charging ? Mathf.Clamp01((float)(match.NetworkTime-state.chargeStarted)/StarMatchState.ChargeSeconds) : 0;
         bool heldLocally = presentedCarrier && presentedCarrier == localFighter;
+        ObjectiveAudio(match, state, heldLocally, progress);
         var heldBow = carrierKit ? carrierKit.PresentBow(true, heldLocally ? localCamera : null, charging, progress) : null;
         star.localScale = Vector3.one * (heldBow ? (heldLocally ? .092f : .16f) : 2*StarMatchState.BallRadius);
         if (heldBow && heldBow.PreviewingShot)

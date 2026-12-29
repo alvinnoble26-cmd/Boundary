@@ -190,6 +190,7 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
         // domain keeps its remaining lifetime through a score or another cast.
         float intro = ColiseumMap.Selected ? Cam.VoidShotDuration : 0f;
         float elapsed = elapsedAtStart;
+        bool entryPending = elapsedAtStart < intro;
         float nextSlashAt = elapsed >= DarkTransitionSeconds ? elapsed + SlashIntervalSeconds : DarkTransitionSeconds;
         while (elapsed < DurationSeconds + intro)
         {
@@ -199,6 +200,7 @@ public sealed class VoidAbility : MonoBehaviour, IAbility
                 yield return null;
                 continue;
             }
+            if (entryPending && elapsed >= intro) { entryPending = false; SfxManager.Cue(Fx.Cross,.34f); }
             SampleExpansion(elapsed);
             UpdateLighting(elapsed);
             UpdateBlackHole(elapsed);

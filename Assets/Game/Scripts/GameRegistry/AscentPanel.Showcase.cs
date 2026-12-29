@@ -8,29 +8,38 @@ using Design=AscentShopArt.Design;
 
 public sealed partial class AscentPanel
 {
-    void TryItem(Item item)
+    void Features(Item item)
     {
-        if(!overlay || !safe || item==null) return;
-        var modal=Curtain(safe,"EZ Practice",220);
-        var root=Box(modal.transform,"EZ Practice stage",0,0,1500,812);
-        Color paint=CardColor(item);
-        Art(root,EZSprites.SoftGlow,Color.Lerp(NightBlue,paint,.55f),0,60,1910,1210);
-        var arena=Box(root,"EZ Training arena",0,10,1440,532);
-        arena.gameObject.AddComponent<RectMask2D>();
-        for(int i=0;i<4;i++)
-            Art(arena,EZSprites.RingThin,EZTheme.WithAlpha(paint,.25f+i*.09f),0,-127,1530-i*174,470-i*47);
-        for(int i=-9;i<=9;i++)
-        {
-            var mark=Art(arena,null,EZTheme.WithAlpha(IceBlue,.17f),i*88,-147,2,310);
-            mark.rectTransform.localRotation=Quaternion.Euler(0,0,i*4.7f);
-        }
-        for(int i=0;i<7;i++) Art(arena,null,EZTheme.WithAlpha(IceBlue,.17f),0,-32-6*i*i,1480,2);
-        Text(root,"PRACTICE    /    "+LockerGroups[LockerGroup(item)],32,IceBlue,-273,358,908,61,TMPro.TextAlignmentOptions.Left);
-        ButtonAt(root,"BACK",628,355,189,60,false,()=>Clear(modal.rectTransform));
-        var name=Text(root,item.Label.ToUpperInvariant(),47,Snow,0,-293,1070,75);
-        Text(root,"Drag to move    /    Arrow keys    /    Preview only",23,Mist,0,-358,1100,51);
-        Demonstrate(arena,item,name,true);
-        Cue(root,"Motor",.52f);
+        RectTransform menu=null;
+        float x=tab==1 ? 188 : 309;
+        ButtonAt(detail,"FEATURES",x,284,188,51,true,()=>{
+            if(menu) { Clear(menu); menu=null; return; }
+            var (look,feature,victory)=item.id switch {
+                "nova" => ("Starforged armor","Orbiting halo","Double orbit spin"),
+                "ember" => ("Volcanic fox","Dancing flame tail","Fireball flip"),
+                "turtle" => ("Turtle shell","Green shell armor","Leaping spin"),
+                "sun_ducker" => ("Solar warrior","Firebrand sword","Sword toss"),
+                "stripes" => ("Striped armor","Flight sequence","Aerial flyby"),
+                "burponaut" => ("Bubble helmet","Animated fins","Burponaut finale"),
+                "flipshred" => ("Scarlet scarf","Animated pages","Flipshred finale"),
+                "solmolt" => ("Solar wings","Evolving armor","Solmolt finale"),
+                _ => ("Classic Beard","Beard tints","Visor glint")
+            };
+            var edge=Art(detail,EZSprites.Rounded,CardColor(item),x-110,118,408,262);
+            menu=edge.rectTransform;
+            menu.name="EZ Skin features";
+            edge.raycastTarget=true;
+            Art(menu,EZSprites.Rounded,NightBlue,0,0,400,254);
+            string[] titles={"DESIGN","SIGNATURE","DEFAULT VICTORY"};
+            string[] lines={look,feature,victory};
+            for(int i=0;i<3;i++)
+            {
+                float y=96-i*79;
+                Text(menu,titles[i],17,IceBlue,0,y,354,25,TMPro.TextAlignmentOptions.Left);
+                Text(menu,lines[i],26,Snow,0,y-31,354,39,TMPro.TextAlignmentOptions.Left);
+                if(i<2) Art(menu,null,Selected,0,y-55,354,2);
+            }
+        });
     }
 
     void RewardShow(Item[] items,int spent=0,bool complete=false)
@@ -82,9 +91,9 @@ public sealed partial class AscentPanel
     void History()
     {
         if(!overlay) return;
-        var all=(user.recent??Array.Empty<string>()).Select(Lookup).Where(x=>x!=null && Have(x)).Distinct().ToArray();
+        var all=(user.recent??Array.Empty<string>()).Select(Lookup).Where(x=>x!=null && (!x.Skin || OriginalIndex(x)>=0) && Have(x)).Distinct().ToArray();
         bool fallback=all.Length==0;
-        if(fallback) all=user.owned.Select(Lookup).Where(x=>x!=null && Have(x)).Concat(Originals.Where(OwnsOriginal)).Distinct().Take(18).ToArray();
+        if(fallback) all=user.owned.Select(Lookup).Where(x=>x!=null && (!x.Skin || OriginalIndex(x)>=0) && Have(x)).Concat(Originals.Where(OwnsOriginal)).Distinct().Take(18).ToArray();
         var modal=Curtain(safe,"EZ History");
         var root=Box(modal.transform,"EZ Locker archive",0,0,1480,820);
         var owner=AscentClient.Uid;

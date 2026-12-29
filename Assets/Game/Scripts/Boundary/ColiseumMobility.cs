@@ -111,6 +111,9 @@ public sealed class ColiseumMobility : MonoBehaviour
     private static double RailPhase(int index, double seconds) =>
         (Math.Max(0d, seconds) + index * 3.1d) % RailPeriod;
 
+    internal static bool RailFading(int index) =>
+        RailPhase(index, Clock()) >= RailOnSeconds - .65d;
+
     public static bool RailPowered(int index, double seconds) => RailPhase(index, seconds) < RailOnSeconds;
     private readonly int[] missingSupports = new int[8];
     internal static bool RailIntact(int index) => !Active || Active.missingSupports[index] == 0;

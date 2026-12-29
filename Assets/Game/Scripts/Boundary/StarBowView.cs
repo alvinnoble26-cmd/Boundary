@@ -210,7 +210,7 @@ internal sealed class StarBowView : MonoBehaviour
                 loop.clip = bed;
                 loop.Play();
             }
-            loop.volume = drawing ? .25f+.24f*strength : .16f;
+            loop.volume = drawing ? .25f+.24f*strength : .095f;
             loop.pitch = drawing ? .86f+.5f*strength : 1;
         }
         float kick = Mathf.Exp(-age*24)*recoil;

@@ -21,7 +21,7 @@ public sealed class ColiseumCosmicAbility : IAbility
 
     public static readonly ColiseumCosmicAbility[] Tactical =
     {
-        new(AbilityId.AttractThrow, "Gravity Well", 3, "Tear debris from nearby buildings. Press again to fire instantly. Wait longer before firing for 18–54 damage."),
+        new(AbilityId.AttractThrow, "Gravity Well", 3, "Gather debris. Hold again to aim and release to fire. Damage builds from 18 to 54 over 10s, then the orb fires automatically."),
         new(AbilityId.Hollow, "Star Flare", HollowAbility.CooldownSeconds, "Carve a 70m sightline with a two-second beam."),
         new(AbilityId.BlackThrow, "Singularity Orb", BlackThrow.ColiseumCooldown, "The orb consumes debris and denies a lane for 5s."),
         new(AbilityId.Base, "Spatial Platform", 4, "Two spring platforms. Each intercepts shots for 3s."),

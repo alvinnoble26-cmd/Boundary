@@ -12,6 +12,7 @@ public partial class PlayerAbilities
     private double echoUntil, echoReadyAt, echoDisplayUntil, nextEchoSample;
     private EchoShadow echoShadow;
 
+    private double echoWarnAt;
     private void TickEcho()
     {
         if (!IsAbilityEquipped(AbilityId.Echo) || fieldCaster.Respawning)
@@ -90,6 +91,7 @@ public partial class PlayerAbilities
     {
         if (!isOwner) return;
         echoDisplayUntil = deadline;
+        echoWarnAt = cue == 0 ? deadline - .65 : 0;
         if (echoShadow) echoShadow.Finish(cue == 2);
         echoShadow = cue == 0 ? EchoShadow.Create(transform) : null;
         if (echoShadow && echoCount > 0)
@@ -113,6 +115,7 @@ public partial class PlayerAbilities
     private void ClearEcho()
     {
         echoCount = echoNext = 0;
+        echoWarnAt = 0;
         echoReadyAt = echoUntil = nextEchoSample = echoDisplayUntil = 0;
         if (echoShadow) echoShadow.Finish(false);
         echoShadow = null;

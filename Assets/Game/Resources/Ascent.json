@@ -1,8 +1,8 @@
 {
  "bundles": [
   {"id":"solar","name":"Solar","items":["sun_ducker","trail-2","emote-2","pose-2","banner-2"]},
-  {"id":"nova","name":"Nova","items":["rare-1","trail-1","emote-1","pose-1","banner-1"]},
-  {"id":"tidal","name":"Tidal","items":["rare-3","trail-3","emote-3","pose-3","banner-3"]},
+  {"id":"nova","name":"Nova","items":["nova","trail-1","emote-1","pose-1","banner-1"]},
+  {"id":"tidal","name":"Tidal","items":["icon-3","trail-3","emote-3","pose-3","banner-3"]},
   {"id":"void","name":"Void","items":["icon-8","tint-5","emote-5","banner-5"]}
  ],
  "capsuleLevels": [
@@ -23,7 +23,7 @@
   {"at":150,"name":"Wave emote","amount":1,"id":"road-150"},
   {"capsule":true,"dots":1,"at":175,"name":"Capsule","amount":1,"id":"road-175"},
   {"at":200,"name":"Skyline banner","amount":1,"id":"road-200"},
-  {"at":250,"name":"Lower City skin","amount":1,"id":"road-250","crest":"mastery-1"},
+  {"at":250,"name":"Lower City badge","amount":1,"id":"road-250","crest":"mastery-1"},
   {"capsule":true,"dots":2,"at":300,"name":"Capsule","amount":1,"id":"road-300"},
   {"capsule":true,"dots":1,"at":350,"name":"Capsule","amount":1,"id":"road-350"},
   {"at":400,"name":"Pulse knockout","amount":1,"id":"road-400"},
@@ -33,7 +33,7 @@
   {"capsule":true,"dots":3,"at":700,"name":"Capsule","amount":1,"id":"road-700"},
   {"at":800,"name":"Prism frame","amount":1,"id":"road-800"},
   {"capsule":true,"dots":2,"at":900,"name":"Capsule","amount":1,"id":"road-900"},
-  {"capsule":true,"dots":4,"at":1000,"name":"Skybridge skin","amount":1,"id":"road-1000","crest":"mastery-2"},
+  {"capsule":true,"dots":4,"at":1000,"name":"Skybridge badge","amount":1,"id":"road-1000","crest":"mastery-2"},
   {"capsule":true,"dots":1,"at":1250,"name":"Capsule","amount":1,"id":"road-1250"},
   {"capsule":true,"dots":2,"at":1500,"name":"Capsule","amount":1,"id":"road-1500"},
   {"capsule":true,"dots":1,"at":1750,"name":"Capsule","amount":1,"id":"road-1750"},
@@ -198,7 +198,9 @@
   {"id":"stripes","name":"Stripes","amount":7500,"at":0},
   {"id":"burponaut","name":"Burponaut","amount":15000,"at":0},
   {"id":"flipshred","name":"Flipshred","amount":22500,"at":0},
-  {"id":"solmolt","name":"Solmolt","amount":22500,"at":50000}
+  {"id":"solmolt","name":"Solmolt","amount":22500,"at":50000},
+  {"id":"nova","name":"Nova","amount":15000,"at":0},
+  {"id":"ember","name":"Ember","amount":15000,"at":0}
  ],
  "mastery": [
   {"id":"mastery-1","key":"dyson","name":"Ignition crest","amount":3,"goal":"Win 3 Dyson duels"},

@@ -16,6 +16,7 @@ function priorGrant(at) {
 }
 function audit({snapshot,ledger}) {
   const ids=new Set(),days=new Set(),items=new Set();
+  const dailyDuels=new Map();
   let earned=0,paid=0,trophies=0,boxes=0,credits=0,choices=0,wins=0,rounds=0,limit=0;
   let privateInFirstTen=false;
   let income=0,icon=null,rare=null,epic=null,firstBuy=null,thousand=null,ownerGrant=false;
@@ -30,6 +31,9 @@ function audit({snapshot,ledger}) {
         if(e.reason==="Pair limit reached") limit++;
         continue;
       }
+      const date=day(e.ended);
+      const round=(dailyDuels.get(date)||0)+1;
+      dailyDuels.set(date,round);
       if (typeof e.won==="boolean") {
         // Historical receipts predate the eligibility marker and retain their original award.
         const gain=e.ascentFindMatch===false ? 0 : e.won?10:3;
@@ -37,7 +41,11 @@ function audit({snapshot,ledger}) {
         assert.deepEqual(e.capsules.map(c=>c.shards),e.drops);
         for(const [i,c] of e.capsules.entries()) {
           assert.equal(c.id,e.slot+"-"+i);
-          assert.equal(c.shards,[10,20,50,125,500][c.tier]);
+          // The first draw on duel three can be capped. Historical receipts
+          // and any additional Road drop still use the original tier values.
+          const full=capsuleLevels[c.tier].shards;
+          const capped=round===3 && i===0 && c.shards===100;
+          assert.equal(c.shards,capped?Math.min(full,100):full);
           if(c.skin) assert.ok(Object.hasOwn(formerPrices,c.skin) && e.grants.includes(c.skin));
         }
       } else assert.ok([3,10].includes(e.trophies));
@@ -45,7 +53,7 @@ function audit({snapshot,ledger}) {
       rounds++;
       if(rounds<=10 && e.ascentFindMatch===false) privateInFirstTen=true;
       if(e.won ?? e.trophies===10) wins++;
-      days.add(day(e.ended));
+      days.add(date);
       earned+=e.shards;
       income+=e.shards;
       trophies+=e.trophies;
@@ -67,8 +75,11 @@ function audit({snapshot,ledger}) {
       income+=e.earned;
     } else if(e.source==="road" || e.source==="goal") {
       const goal=e.source==="goal";
-      const node=(goal?mastery:road).find(x=>x.id===e.eventId);
-      assert.ok(node && e.id===e.eventId && (goal?snapshot.mastery[node.key]>=node.amount:trophies>=node.at));
+      // The owner QA reset archives prior payouts under pre-reset-<node>.
+      // Keep them in the balance audit while the original key is claimable again.
+      const archived=ownerGrant && !goal && e.eventId==="pre-reset-"+e.id;
+      const node=(goal?mastery:road).find(x=>x.id===e.id);
+      assert.ok(node && (e.id===e.eventId || archived) && (goal?snapshot.mastery[node.key]>=node.amount:trophies>=node.at));
       const prior = !goal && !e.drop ? priorGrant(node.at) : 0;
       assert.equal(goal || (!!node.capsule && !prior),!!e.drop);
       if(e.drop?.crest) assert.ok(mastery.some(x=>x.id===e.drop.crest) && e.grants.includes(e.drop.crest));
@@ -136,11 +147,13 @@ function audit({snapshot,ledger}) {
     [snapshot.earned,snapshot.paid,snapshot.trophies+(snapshot.trophyOverflow||0),snapshot.boxes,snapshot.choices],"wallet mismatch");
   // The 150-Shard floor includes Road grants. Private rooms cannot guarantee those.
   assert.ok(earned>=0 && paid>=0 && (ownerGrant || snapshot.manualRoad || snapshot.roadClaims || rounds<10 || privateInFirstTen || (icon && icon<=10)));
-  const left=priced.filter(x=>!snapshot.owned.includes(x.id));
+  // Reconcile old suit receipts above, then measure coverage against the active shop.
+  const visible=priced.filter(x=>!x.name.endsWith(" skin"));
+  const left=visible.filter(x=>!snapshot.owned.includes(x.id));
   const first=days.values().next().value;
   return {rounds,wins,activeDays:days.size,icon,rare,epic,firstBuy,thousand,limit,
     firstDay:first,returnedD1:days.has(first+1),returnedD7:days.has(first+7),
-    balance:earned+paid,shopOwned:priced.length-left.length,
+    balance:earned+paid,shopOwned:visible.length-left.length,
     covered:earned+paid>=left.reduce((s,x)=>s+x.amount,0)};
 }
 module.exports=audit;

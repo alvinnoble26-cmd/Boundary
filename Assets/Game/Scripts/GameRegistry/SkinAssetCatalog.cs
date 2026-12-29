@@ -12,7 +12,9 @@ public sealed class SkinAssetCatalog : ScriptableObject
         ("stripes", "Stripes", SkinPurchaseManager.StripesProductId, "$5.00"),
         ("burponaut", "Burponaut", "com.alvin.entropy.skin.burponaut", "$10.00"),
         ("flipshred", "Flipshred", "com.alvin.entropy.skin.flipshred", "$15.00"),
-        ("solmolt", "Solmolt", "com.alvin.entropy.skin.solmolt", "$20.00")
+        ("solmolt", "Solmolt", "com.alvin.entropy.skin.solmolt", "$20.00"),
+        ("nova", "Nova", "com.alvin.entropy.skin.nova", "$9.99"),
+        ("ember", "Ember", "com.alvin.entropy.skin.ember", "$9.99")
     };
 
     internal static string Normalize(string id)
@@ -31,7 +33,7 @@ public sealed class SkinAssetCatalog : ScriptableObject
     }
 
     internal static bool HasCharacterModel(string id) =>
-        id == "burponaut" || id == "flipshred" || id == "solmolt";
+        id == "burponaut" || id == "flipshred" || id == "solmolt" || id == "nova" || id == "ember";
 
     public GameObject turtleModel;
     public Material turtleBodyMaterial;

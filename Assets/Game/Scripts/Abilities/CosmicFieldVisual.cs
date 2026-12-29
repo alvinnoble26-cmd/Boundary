@@ -9,6 +9,8 @@ public sealed class CosmicFieldVisual : MonoBehaviour
     private static readonly Color Ice = new(.19f,.94f,1f);
     private static readonly Color Orchid = new(.92f,.21f,.76f);
     private Material material;
+    private AudioSource gather, zone;
+    private bool expiring;
     private AudioSource jetHum;
     private bool jetStarted, fieldActiveSound, poleCharged;
     private AudioSource wellEmitter;
@@ -114,6 +116,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
     }
     internal void DrawGravityWell(CosmicFieldState well, double now)
     {
+        SfxManager.Sustain(ref gather, transform, Fx.GatherLoop, well.launched ? 0 : .21f, 48);
         if (wellSerial != well.serial)
         {
             wellSerial = well.serial;
@@ -242,6 +245,12 @@ public sealed class CosmicFieldVisual : MonoBehaviour
             ? ColiseumCosmicAbility.Lifetime(f.ability) : 0f;
         bool finalWarning = fuse > 0f && age >= fuse - 1f;
         if (f.ability == AbilityId.WhiteDwarf) radius = 18f + energy;
+        if (f.ability == AbilityId.WhiteDwarf)
+        {
+            SfxManager.Sustain(ref zone,core,Fx.ZoneLoop,.17f,36,finalWarning ? 1.17f : 1);
+            if (finalWarning && !expiring) SfxManager.At(Fx.Expire,point,.55f,49);
+            expiring = finalWarning;
+        }
         if (finalWarning)
         {
             float contrast = Mathf.SmoothStep(0f, 1f, (age - (fuse - .45f)) / .45f);
@@ -267,7 +276,11 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 if (f.paired)
                 {
                     to = second;
-                    if (!fieldActiveSound) ColiseumAudio.FieldCue("MagnetarActive", second);
+                    if (!fieldActiveSound)
+                    {
+                        SfxManager.At(Fx.Anchor,second,.36f,44);
+                        ColiseumAudio.FieldCue("MagnetarActive", second);
+                    }
                     fieldActiveSound = true;
                 }
                 break;

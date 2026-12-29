@@ -7,7 +7,7 @@ using UnityEngine;
 public static class IosBuildPostprocessor
 {
     private const string MarketingVersion = "1.17";
-    private const string BuildNumber = "38";
+    private const string BuildNumber = "40";
 
     [PostProcessBuild(999)]
     private static void ConfigureIosVersion(BuildTarget target, string buildPath)

@@ -139,6 +139,8 @@ public sealed partial class BoundaryHUD
             yield return null;
         }
         if (cue) cue.Stop();
+        if (Time.unscaledTime - start >= duration - .15f || (match && match.Phase != BoundaryPhase.Waiting))
+            SfxManager.Cue(Fx.Start, .57f);
         if (root) Destroy(root.gameObject);
     }
 

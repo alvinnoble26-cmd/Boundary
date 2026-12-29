@@ -670,7 +670,7 @@ public static partial class ColiseumPlayScenarios
         }
         Dress(rider.transform,"road-200","road-150");
         Dress(other.transform,"banner-1","emote-2");
-        foreach (var pair in new[] { ("burponaut", "solmolt"), ("flipshred", "sun_ducker"), ("turtle", "stripes") })
+        foreach (var pair in new[] { ("burponaut", "solmolt"), ("flipshred", "sun_ducker"), ("nova", "ember"), ("turtle", "stripes") })
         {
             Server(kit,"ApplySkinVisual",pair.Item1);
             Server(secondKit,"ApplySkinVisual",pair.Item2);
@@ -686,6 +686,8 @@ public static partial class ColiseumPlayScenarios
             Assert.AreNotSame(views[0].texture,views[1].texture);
             var left = film.transform.Find("Left winner");
             var right = film.transform.Find("Right winner");
+            Assert.IsFalse(left.GetComponent<AudioSource>().ignoreListenerVolume);
+            Assert.IsFalse(right.GetComponent<AudioSource>().ignoreListenerVolume);
             var rightProp = right.GetComponentInChildren<Renderer>();
             var leftCamera = left.GetComponentInChildren<Camera>();
             Assert.AreEqual(0,leftCamera.cullingMask & (1 << rightProp.gameObject.layer));
@@ -1037,19 +1039,19 @@ public static partial class ColiseumPlayScenarios
         int seat = match.RingSeat(local);
         Assert.AreEqual(9, match.Rings.Count(seat));
         Assert.AreEqual(9, match.Rings.Count(-seat));
-        void PickUp()
+        void PickUp(float offset)
         {
-            rider.rb.position = rider.transform.position = match.Rings.site;
+            rider.rb.position = rider.transform.position = match.Rings.site + Vector3.forward * offset;
             rider.rb.linearVelocity = Vector3.zero;
             Physics.SyncTransforms();
         }
-        PickUp();
+        PickUp(3.5f);
         yield return Until(() => match.Rings.leader == seat, "First ring did not start clock", 9);
         double originalEnd = match.Rings.endsAt;
         yield return Until(() => match.Rings.leader == 0 && match.Rings.Count(-seat) == 10,
             "Practice equalizer did not stop clock", 6);
         Assert.Zero(match.Rings.endsAt);
-        PickUp();
+        PickUp(2.2f);
         yield return Until(() => match.Rings.leader == seat && match.Rings.Count(seat) == 11,
             "Second pickup did not restore lead", 7);
         Assert.Greater(match.Rings.endsAt, originalEnd + 3);
@@ -1310,7 +1312,7 @@ public static partial class ColiseumPlayScenarios
         object[] anchor = { ray[3], false, null, null };
         Assert.IsTrue((bool)Server(kit, "TryResolveGrappleTarget", anchor));
         Assert.IsFalse((bool)anchor[1], "The grapple should attach to a static surface");
-        Place(rider, top);
+        Place(rider, top + Vector3.right * 3.5f);
         yield return Until(() => rider.IsGrounded, "Could not stand on the exposed landing", 2);
         yield return Until(() => match.Rings.Cyan == 1, "Ring unreachable after a flare", 7);
         Assert.IsTrue(hit.collider.enabled && rider.IsGrounded, "Pickup removed the landing");
@@ -1373,6 +1375,17 @@ public static partial class ColiseumPlayScenarios
             Assert.AreEqual("Rift landing", floor.collider.name);
             Assert.AreEqual("Rift jade alloy", floor.collider.GetComponent<Renderer>().sharedMaterial.name);
             Assert.AreEqual(1.35f, floor.distance, .01f);
+            float radius = floor.collider.bounds.extents.x;
+            int Contact(float r) => (int)Server(match, "TouchingRing", point, r);
+            Place(rider, floor.point + Vector3.forward * (radius - .05f));
+            Assert.AreEqual(1, Contact(radius), $"Missed rim at {point}");
+            Assert.AreNotEqual(1, Contact(0f), "Loose rings must still require contact");
+            Place(rider, floor.point + Vector3.forward * (radius + .05f));
+            Assert.AreNotEqual(1, Contact(radius), "Picked up outside the platform");
+            Place(rider, floor.point - Vector3.up * 4f);
+            Assert.AreNotEqual(1, Contact(radius), "Picked up from underneath");
+            Place(rider, floor.point + Vector3.up * 3f);
+            Assert.AreNotEqual(1, Contact(radius), "Picked up too high above the platform");
             for (int angle = 0; angle < 360; angle += 45)
             {
                 var edge = point + ColiseumGeometry.Polar(angle, 3.35f, 0);
@@ -1391,7 +1404,7 @@ public static partial class ColiseumPlayScenarios
         LookAtRing(start.site);
         yield return new WaitForSecondsRealtime(.3f);
         yield return CaptureRift("rift-preview");
-        Place(rider,start.site-Vector3.up*1.35f);
+        Place(rider,start.site-Vector3.up*1.35f+Vector3.forward*3.5f);
         yield return new WaitForSecondsRealtime(.45f);
         Assert.Zero(match.Rings.Cyan,"Collected during preview");
         yield return Until(() => match.Rings.Cyan==1,"No automatic pickup",7);

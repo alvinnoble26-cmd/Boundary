@@ -725,7 +725,11 @@ public sealed class CityFractureWorld : MonoBehaviour
         if (flash && state.broken) effects?.Burst(p.box.transform.TransformPoint(p.localBounds.center),state.impulse,now,glass: p.IsGlass);
 #endif
         if (p.skin==null) return;
-        if (flash && fallingRubble && state.broken && p.tower!=null) pendingOffcuts.Add(p);
+        if (flash && fallingRubble && state.broken && p.tower!=null)
+        {
+            if (pendingOffcuts.Count == 0) SfxManager.At(Fx.Groan, p.box.transform.position, .33f, 60);
+            pendingOffcuts.Add(p);
+        }
         p.skin.enabled=p.visibleAtRest && (!state.broken || flash && !fallingRubble);
         if (flash || (!state.broken && age<.28f))
         {
@@ -840,6 +844,9 @@ public sealed class CityFractureWorld : MonoBehaviour
         if ((uint)slot>=chunks.Length) return;
         Chunk chunk=chunks[slot];
         bool newPiece=!chunk.enabled || chunk.state.seed!=state.seed;
+        if (live && state.motion == CityChunkMotion.Shield && IsWellChunk(state) &&
+            (newPiece || !IsWellChunk(chunk.state)) && now - state.startedAt < .35)
+            SfxManager.At(Fx.Debris, state.origin, .29f, 36);
         if (newPiece) chunk.glass = false;
         else if (live && !match.isServer && state.motion == CityChunkMotion.Stasis)
             ReplayRubbleContact(chunk, state, now);

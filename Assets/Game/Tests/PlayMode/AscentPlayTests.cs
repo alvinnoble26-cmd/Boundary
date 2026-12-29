@@ -823,7 +823,7 @@ public class AscentPlayTests
                 }
                 yield return null;
             }
-            CollectionAssert.AreEqual(new[]{122,39,12,89},new[]{milestones,purchases,selections,equips});
+            CollectionAssert.AreEqual(new[]{122,33,12,83},new[]{milestones,purchases,selections,equips});
             Assert.AreEqual(50000,previous);
             Assert.AreEqual(613,Value("boxes"));
             Assert.AreEqual(0,Value("choices"));
@@ -905,6 +905,63 @@ public class AscentPlayTests
     }
 
     [UnityTest]
+    public IEnumerator NewCharactersRotateOnDragAndPerformIndependentVictoryPoses()
+    {
+        var previewType=Game("SkinPreview3D");
+        var art=Game("CharacterSkinArt");
+        var pose=Game("ArenaVictoryPose");
+        var eventType=Type.GetType("UnityEngine.EventSystems.PointerEventData, UnityEngine.UI",true);
+        var pointer=Activator.CreateInstance(eventType,new object[]{null});
+        eventType.GetProperty("delta").SetValue(pointer,new Vector2(125,12));
+        Quaternion? first=null;
+        foreach(string id in new[]{"nova","ember"})
+        {
+            var root=new GameObject(id);
+            var target=new RenderTexture(128,128,16);
+            try
+            {
+                var preview=new GameObject("Preview",typeof(RectTransform),Type.GetType("UnityEngine.UI.RawImage, UnityEngine.UI",true));
+                preview.transform.SetParent(root.transform,false);
+                var component=preview.AddComponent(previewType);
+                previewType.GetMethod("Initialize",Instance).Invoke(component,new object[]{id,true,false});
+                var pivot=(GameObject)previewType.GetField("modelPivot",Instance).GetValue(component);
+                var start=pivot.transform.rotation;
+                foreach(string method in new[]{"OnPointerDown","OnDrag","OnPointerUp"})
+                    previewType.GetMethod(method).Invoke(component,new[]{pointer});
+                Assert.Greater(Quaternion.Angle(start,pivot.transform.rotation),10f,id);
+                var winner=new GameObject("Winner").transform;
+                winner.SetParent(root.transform,false);
+                var visual=new GameObject("Visual").transform;
+                visual.SetParent(winner,false);
+                var tilt=new GameObject("Tilt").transform;
+                tilt.SetParent(visual,false);
+                var model=(GameObject)art.GetMethod("Create",Static).Invoke(null,new object[]{id,tilt});
+                Assert.IsNotNull(model);
+                Assert.IsEmpty(model.GetComponentsInChildren<Collider>());
+                var stage=root.AddComponent(pose);
+                pose.GetMethod("Initialize",Instance).Invoke(stage,new object[]{id,winner,target,0});
+                var actor=root.transform.Find("Winner pose");
+                Assert.IsTrue(actor.Find("EquippedSkin/Crest"));
+                pose.GetMethod("Pose",Instance).Invoke(stage,new object[]{1.04f});
+                Assert.Greater(actor.position.y,.4f);
+                if(first.HasValue) Assert.Greater(Quaternion.Angle(first.Value,actor.rotation),20f);
+                first=actor.rotation;
+                pose.GetMethod("Pose",Instance).Invoke(stage,new object[]{2.1f});
+                Assert.Less(actor.position.magnitude,.001f);
+                Assert.AreEqual(Vector3.zero,winner.position);
+                Assert.AreEqual(Quaternion.identity,winner.rotation);
+            }
+            finally
+            {
+                root.SetActive(false);
+                UnityEngine.Object.Destroy(root);
+                UnityEngine.Object.Destroy(target);
+            }
+            yield return null;
+        }
+    }
+
+    [UnityTest]
     public IEnumerator GalleryCoversSkinsAndShardStockWithoutStandaloneCapsules()
     {
         var type=Game("AscentPanel");
@@ -932,11 +989,11 @@ public class AscentPlayTests
             Tap(view,"SHOP");
             var items=((Array)type.GetField("list",Instance).GetValue(view)).Cast<object>().ToArray();
             string Id(object x)=>(string)x.GetType().GetField("id").GetValue(x);
-            Assert.AreEqual(46,items.Select(Id).Distinct().Count());
-            CollectionAssert.AreEqual(new[]{"beard","turtle","sun_ducker","stripes","burponaut","flipshred","solmolt"},
-                items.Take(7).Select(Id).ToArray());
+            Assert.AreEqual(42,items.Select(Id).Distinct().Count());
+            CollectionAssert.AreEqual(new[]{"beard","turtle","sun_ducker","stripes","burponaut","flipshred","solmolt","nova","ember"},
+                items.Take(9).Select(Id).ToArray());
             var visited=new System.Collections.Generic.HashSet<string>();
-            foreach(string group in new[]{"SKINS","SUITS","EMOTES","TRAILS + POSES","ICONS","TINTS","BANNERS"})
+            foreach(string group in new[]{"SKINS","EMOTES","TRAILS + POSES","ICONS","TINTS","BANNERS"})
             {
                 Tap(view,group);
                 string starter=group switch {
@@ -957,7 +1014,7 @@ public class AscentPlayTests
                     var selected=(int)type.GetField("selected",Instance).GetValue(view);
                     Assert.IsTrue(visited.Add(Id(items[selected])),Id(items[selected]));
                 }
-                if(group=="SKINS" || group=="SUITS" || group=="EMOTES")
+                if(group=="SKINS" || group=="EMOTES")
                 {
                     yield return null;
                     Capture(group);
@@ -965,15 +1022,15 @@ public class AscentPlayTests
                 }
                 if(group=="SKINS")
                 {
-                    Assert.AreEqual(7,grid.GetComponentsInChildren(Game("SkinPreview3D")).Length);
+                    Assert.AreEqual(9,grid.GetComponentsInChildren(Game("SkinPreview3D")).Length);
                     Assert.IsTrue(grid.GetComponentsInChildren(Game("SkinPreview3D")).Cast<Behaviour>().All(x=>!x.enabled));
                 }
             }
-            Assert.AreEqual(46,visited.Count);
+            Assert.AreEqual(42,visited.Count);
             Tap(view,"SKINS");
             var labels=Labels(view);
             Assert.IsTrue(labels.Contains("SKINS"));
-            Assert.IsFalse(labels.Any(x=>x=="APP STORE" || x=="ORIGINALS" || x=="CAPSULES" || x.StartsWith("SOUND ")));
+            Assert.IsFalse(labels.Any(x=>x=="APP STORE" || x=="SUITS" || x=="SHARDS" || x=="TRY" || x=="ORIGINALS" || x=="CAPSULES" || x.StartsWith("SOUND ")));
             CollectionAssert.Contains(labels,"FREE AT 20,000 T");
             CollectionAssert.Contains(labels,"FREE AT 50,000 T");
             Assert.IsTrue(labels.Any(x=>x.Contains("7,500 SHARDS")));
@@ -1019,7 +1076,7 @@ public class AscentPlayTests
                 show.Invoke(view,new object[]{tab,tab==0?int.MaxValue:0});
                 yield return null;
                 var content=(Transform)type.GetField("content",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(view);
-                Assert.AreEqual(8,content.childCount);
+                Assert.AreEqual(tab==1?10:8,content.childCount);
             }
             root.GetChild(0).gameObject.SetActive(false);
             yield return null;

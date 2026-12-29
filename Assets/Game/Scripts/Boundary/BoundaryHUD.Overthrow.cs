@@ -57,6 +57,9 @@ public sealed partial class BoundaryHUD
         var hud = activeInstance;
         if (!source || !hud || !hud.localState || !hud.localState.isOwner || hud.localState.IsCpu ||
             hud.localState.transform != source.transform || !ColiseumMap.Selected) return;
+        if (!string.IsNullOrEmpty(message) && (!hud.actionHint || hud.actionHint.text != message ||
+            Time.unscaledTime - hud.hintAt >= 1f))
+            SfxManager.Cue(message == "Aim at a reachable surface" ? Fx.Miss : Fx.Reject, .31f);
         hud.DisplayHint(message, control);
     }
 

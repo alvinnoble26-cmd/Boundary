@@ -272,6 +272,7 @@ public static class EZRestyle
         styled.Add(b.GetInstanceID());
         ApplyButton(b, v);
         if (onClick != null) b.onClick.AddListener(onClick);
+        SfxManager.BindButton(b);
         return b;
     }
 
@@ -327,8 +328,8 @@ public static class EZRestyle
             // The Options panel can be inactive on the first style pass, before
             // SettingsMenu.Awake resolves its serialized slider reference.
             if (s.transform.parent && s.transform.parent.TryGetComponent<SettingsMenu>(out var settings) &&
-                (settings.MusicSlider == s || (!settings.MusicSlider && s.name == "Slider")))
-                StyleMusicSlider(s, bgT as RectTransform);
+                (settings.EffectsSlider == s || settings.MusicSlider == s || (!settings.MusicSlider && s.name == "Slider")))
+                StyleVolumeSlider(s, bgT as RectTransform);
         }
         catch (System.Exception e)
         {
@@ -336,7 +337,7 @@ public static class EZRestyle
         }
     }
 
-    static void StyleMusicSlider(Slider slider, RectTransform track)
+    static void StyleVolumeSlider(Slider slider, RectTransform track)
     {
         // Give the whole row to the Slider, including the quiet space above and
         // below the track. The fill and the thumb use the same travel limits.
@@ -362,6 +363,7 @@ public static class EZRestyle
         }
         if (slider.handleRect)
         {
+            if (slider.handleRect.TryGetComponent<Image>(out var thumb)) thumb.enabled = true;
             Rail(slider.handleRect.parent as RectTransform, 20f);
             slider.handleRect.sizeDelta = new Vector2(40f, 0f);
             slider.handleRect.anchoredPosition = Vector2.zero;

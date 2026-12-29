@@ -243,6 +243,7 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         Destroy(gameObject);
     }
 
+    private RectTransform previousTarget;
     private void LateUpdate()
     {
         if (!main || main.gameObject.activeInHierarchy)
@@ -277,7 +278,7 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
             {
                 target = baseKit;
                 showNext = true;
-                message = "Press Dash, Grapple or Echo to activate. You can also slide from Move onto Dash or Grapple. Release to use Slice, Fire or other tactics. Release Gravity Well to place it, then press again to launch.";
+                message = "Press Dash, Grapple or Echo. Slide from Move onto Dash or Grapple. Release to use Slice, Fire or other tactics. Tap Gravity Well to place it. Hold again to aim and release to fire, or it fires at 10s.";
             }
             else if (loadoutStep == 2)
             {
@@ -309,6 +310,8 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         prompt.transform.parent.gameObject.SetActive(message != null);
         next.gameObject.SetActive(showNext);
         if (prompt.text != message) prompt.text = message;
+        if (target && target != previousTarget) SfxManager.Cue(Fx.Guide, .27f);
+        previousTarget = target;
         spotlight.Focus(target, allowInputOutside: choosingTactics);
     }
 

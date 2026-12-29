@@ -57,6 +57,9 @@ public sealed partial class BoundaryPlayerState
     {
         if (hiddenForRespawn) return;
         hiddenForRespawn=true;
+        var listener = BoundaryHUD.Listener;
+        if (listener && listener != this)
+            SfxManager.Cue(listener.IsAlly(this) ? Fx.AllyDown : Fx.EnemyDown,.42f);
         // The replicated arrival edge runs once on each observer. Site edits while
         // waiting do not replay a knockout. A fall has no attributed attacker.
         if (SystemInfo.graphicsDeviceType!=UnityEngine.Rendering.GraphicsDeviceType.Null)
@@ -145,6 +148,7 @@ public sealed partial class BoundaryPlayerState
         return true;
     }
 
+    private double heardProtection;
     private void LateUpdate()
     {
         var record=arrival.value;
@@ -156,6 +160,11 @@ public sealed partial class BoundaryPlayerState
             return;
         }
         float remaining=(float)(record.deadline-BoundaryMatchController.Instance.NetworkTime);
+        if (!record.waiting && remaining <= -.9f && heardProtection != record.deadline)
+        {
+            heardProtection = record.deadline;
+            if (remaining > -1.25f && isOwner && !IsCpu) SfxManager.Cue(Fx.Shield,.32f);
+        }
         if(remaining<-.95f) {if(pod) pod.gameObject.SetActive(false); return;}
         if(!pod) pod=AlienRematerialization.Create(transform);
         Color? accent = isOwner && !IsCpu ? SkinAssetCatalog.LocalPracticeFeat()?.rematerialization : null;

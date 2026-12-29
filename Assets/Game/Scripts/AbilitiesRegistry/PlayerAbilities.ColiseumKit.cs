@@ -74,6 +74,7 @@ public partial class PlayerAbilities
         return true;
     }
 
+    private float bladeReadyAt;
     internal void BasePress(AbilityId id)
     {
         if (!isOwner || VoidShotActive || ExplainCastLock(TutorialBaseControl(id)) || CityCastLocked) return;
@@ -82,7 +83,11 @@ public partial class PlayerAbilities
         // slightly behind when a field accelerates recovery.
         bool cooling = !releasing && coliseumControls != null && coliseumControls.Cooling(id);
         if (cooling) BoundaryHUD.ActionHint(this, "Cooling down", TutorialBaseControl(id));
-        if (id == AbilityId.Slice) RequestSetSliceHold(true);
+        if (id == AbilityId.Slice)
+        {
+            if (!cooling) bladeReadyAt = Time.time + CityCombatKit.WaveHold;
+            RequestSetSliceHold(true);
+        }
         else if (id == AbilityId.Grapple)
         {
             if (grappleAbility && grappleAbility.IsActive)
@@ -105,6 +110,7 @@ public partial class PlayerAbilities
 
     internal void ReleaseBaseSlice(bool cancel)
     {
+        bladeReadyAt = 0;
         if (!isOwner) return;
         if (cancel || CityCastLocked || VoidShotActive) { RequestSetSliceHold(false); return; }
         var aim = localCameraController != null ? localCameraController.transform.forward : transform.forward;

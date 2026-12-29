@@ -165,7 +165,7 @@ public sealed class ChargeBallPresentation : MonoBehaviour
             return;
         state.stopped = true;
         state.root.transform.position = position;
-        PlayClip(firstTickClip, position, 0.9f);
+        PlayClip(firstTickClip, position, .65f);
         StartCoroutine(ExplosionPulse(position, false));
         SpawnExpandingPlexus(position, false);
         PlayDetonationJuice(position, false);
@@ -182,7 +182,7 @@ public sealed class ChargeBallPresentation : MonoBehaviour
         Light light = state.root.GetComponent<Light>();
         if (light != null)
             light.intensity = 38f;
-        PlayClip(secondTickClip, position, 1f);
+        PlayClip(secondTickClip, position, .78f);
         StartCoroutine(ExplosionPulse(position, true));
         SpawnExpandingPlexus(position, true);
         PlayDetonationJuice(position, true);

@@ -142,6 +142,7 @@ catch (System.InvalidOperationException)
             ShowError("Joining room…");
         }
         string token = null;
+        int heardCount = -1;
         bool connecting = false;
         bool Visible() => this && roomAttempt == id &&
             (hosting ? hostCodeText.gameObject.activeInHierarchy : codeInput.gameObject.activeInHierarchy);
@@ -186,6 +187,7 @@ catch (System.InvalidOperationException)
                 if (reply.status != "waiting" && reply.status != "starting" &&
                     !(reply.status == "busy" && action == "start"))
                 {
+                    SfxManager.Cue(Fx.Reject);
                     Status(reply.status == "full" ? "Room full" : "Room unavailable · Check the code");
                     return;
                 }
@@ -193,6 +195,12 @@ catch (System.InvalidOperationException)
                 if (hosting) hostCodeText.text = code;
                 bool launching = reply.status == "starting";
                 canStart = hosting && !launching && reply.count == size;
+                if (heardCount != reply.count)
+                {
+                    if (canStart) SfxManager.Cue(Fx.Ready);
+                    else if (heardCount >= 0 || !hosting) SfxManager.Cue(reply.count > heardCount ? Fx.Join : Fx.Leave);
+                    heardCount = reply.count;
+                }
                 string mode = (gameMode == "rift" ? "Rift Rings " : "Dyson ") + (size == 4 ? "2v2" : "1v1");
                 string detail = launching ? "Starting server…" : !hosting ? "Waiting for host" :
                     reply.status == "busy" ? "Servers busy · Retry" : canStart ? "Ready" : "Waiting";

@@ -816,6 +816,7 @@ private void UpdateCharacterModel()
     int stage = WingStage(starBall, observedCatch, starBall && skinFighter ? match.Side(skinFighter) : 0,
         starBall ? match.Stars : default);
     if (shownSolmoltStage == stage) return;
+    if (shownSolmoltStage >= 0) SfxManager.At(Fx.Wing, transform.position, .22f, 16);
     shownSolmoltStage = stage;
     CharacterSkinArt.SetStage(characterModel, stage);
 }
@@ -2936,6 +2937,7 @@ private void ActivateAbility(AbilityId id)
         if (ColiseumMap.Selected && id.Value == AbilityId.AttractThrow)
         {
             pressAction = () => PressGravityWell(slotIndex);
+            cancelAction = () => wellRecastHeld = false;
         }
 #endif
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
@@ -3345,6 +3347,18 @@ void UseSlot(int slotIndex)
 
 private void Update()
 {
+    if (bladeReadyAt > 0 && Time.time >= bladeReadyAt)
+    {
+        bladeReadyAt = 0;
+        if (isOwner && !IsLocalCpu && !CityCastLocked && !VoidShotActive) SfxManager.Cue(Fx.BladeReady,.37f);
+    }
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
+    if (isOwner && echoWarnAt > 0 && FieldTime >= echoWarnAt)
+    {
+        if (FieldTime < echoDisplayUntil && echoShadow) SfxManager.Cue(Fx.Expire, .31f);
+        echoWarnAt = 0;
+    }
+#endif
     if (BoundaryMatchController.GameplayPaused) return;
     if (characterModel) UpdateCharacterModel();
     if (!isOwner || registry == null || VictoryCinematic.BlocksMatchInput)
@@ -4036,6 +4050,7 @@ private void SpawnLocalBasePlatform(int platformId, Vector3 position, float rema
     localBasePlatforms[platformId] = BaseAbility.SpawnPlatform(
         position, remainingLifetime, playCastSound);
     StartCoroutine(ForgetLocalBasePlatform(platformId, remainingLifetime));
+    if (playCastSound && BoundarySkyline.Enabled) SfxManager.At(Fx.Spring, position, .37f, 35);
     // Only a live cast (not a late-join reconstruction) shakes the caster.
     if (playCastSound && isOwner && !IsLocalCpu)
     {
@@ -4238,6 +4253,7 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
              (cancelZone.TryGetComponent(out CircleGraphic oval) &&
               !oval.IsRaycastLocationValid(eventData.position, eventData.pressEventCamera))))
             return false;
+        SfxManager.Cue(Fx.Remove,.26f);
         OnCancel(eventData);
         return true;
     }
@@ -4443,6 +4459,7 @@ public sealed class AbilityTouchTransferSource : MonoBehaviour,
         {
             if (raycastResults[i].gameObject.GetComponentInParent<AbilityCancelZone>() != null)
             {
+                SfxManager.Cue(Fx.Remove,.26f);
                 cancelled = true;
                 return null;
             }

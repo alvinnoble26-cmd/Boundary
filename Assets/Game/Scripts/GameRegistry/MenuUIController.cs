@@ -349,6 +349,7 @@ public class MenuUIController : MonoBehaviour
             var again = ReplayButton(game.lastMatchResult == GameManager.MatchResult.Win ? winPanel : losePanel);
             if (again) again.interactable = false;
         }
+        SfxManager.Cue(Fx.Open);
         game.RequestPlayAgain();
     }
 

@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
 
-public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHandler
+public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
 {
     public string ControlId { get; private set; }
     public float BaseSize { get; private set; }
@@ -108,7 +108,13 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
             eventData.pressPosition,
             eventData.pressEventCamera,
             out Vector2 pointerPosition);
+        SfxManager.Cue(Fx.Grab);
         dragOffset = (Vector2)rect.localPosition - pointerPosition;
+    }
+
+    public void OnEndDrag(PointerEventData eventData)
+    {
+        if (canMove && workspace) SfxManager.Cue(Fx.Drop);
     }
 
     public void OnDrag(PointerEventData eventData)
@@ -150,7 +156,9 @@ public class EditableControlWidget : MonoBehaviour, IBeginDragHandler, IDragHand
         float referenceDelta = Mathf.Abs(pointerDelta.x) >= Mathf.Abs(pointerDelta.y)
             ? pointerDelta.x
             : -pointerDelta.y;
+        float oldScale = Scale;
         Scale = Mathf.Clamp(Scale + referenceDelta / Mathf.Max(80f, BaseSize), 0.55f, 1.8f);
+        if (Scale != oldScale && (Scale == .55f || Scale == 1.8f)) SfxManager.Cue(Fx.End);
         UpdateSize();
         SetAnchor(rect.anchorMin);
     }
