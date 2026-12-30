@@ -127,6 +127,7 @@ internal enum Fx
     TensionLoop, DashStop, DashTail, Denied, Unavailable, Empty, HullStrain, Dampen,
     NovaSpin, NovaSettle, EmberLeap, EmberLand,
     Reassembly,
+    InductionCharge, InductionLift,
     Count
 }
 
@@ -225,6 +226,29 @@ public partial class SfxManager
         }
         // Join an in-progress scan at its current height instead of playing past release.
         voice.time = Mathf.Max(0f, clip.length - remaining);
+        voice.Play();
+    }
+
+    // Use one spatial voice for the two phases so the rising tone ends on liftoff.
+    internal static void PlayInduction(ref AudioSource voice, Transform car, Fx id, float elapsed)
+    {
+        if (!Audible) return;
+        var clip = Clip(id);
+        if (!clip || elapsed >= clip.length) return;
+        if (!voice)
+        {
+            voice = NewVoice(car, false);
+            voice.spatialBlend = 1f;
+            voice.maxDistance = 48f;
+        }
+        if (voice.clip == clip && voice.isPlaying)
+        {
+            if (Mathf.Abs(voice.time - elapsed) > .12f) voice.time = elapsed;
+            return;
+        }
+        voice.clip = clip;
+        voice.volume = id == Fx.InductionCharge ? .39f : .52f;
+        voice.time = elapsed < .05f ? 0 : elapsed;
         voice.Play();
     }
 

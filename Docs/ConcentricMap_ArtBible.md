@@ -4,7 +4,7 @@
 
 The supplied final attachment and the repository copy show the same composition. The file used for pixel sampling and direct comparison is [ConcentricMap_Ref.jpeg](Reference/ConcentricMap_Ref.jpeg), a 1376 × 768 image. The SHA-256 of the version inspected is `f3fe3b4c0096b80896a0c383b956728a73f9f8b4c8104df6c1806f0497a64a6b`.
 
-The cyan aperture sits high in a crown-tipped tower on the left. The luminous orange span cuts diagonally across a darker transit line with small windowed cars. The right-hand skyline contains a large magenta sphere with tracks entering its side. Near the bottom of the frame, a bright accretion band crosses in front of the dark vortex, framed by chipped, tilted masonry. These intersections and overlapping silhouettes give the view depth. Use this arrangement as the main vista. The full orbital track and the three descending traversal tiers extend the playable space outside that view. The 3D scale and distances below come from the movement design.
+The cyan aperture sits high in a crown-tipped tower on the left. The luminous orange span cuts diagonally across a darker transit line with windowed cars. The right-hand skyline contains a large magenta sphere with tracks entering its side. Near the bottom of the frame, a bright accretion band crosses in front of the dark vortex, framed by chipped, tilted masonry. These intersections and overlapping silhouettes give the view depth. Use this arrangement as the main vista. The full orbital track and the three descending traversal tiers extend the playable space outside that view. The 3D scale and distances below come from the movement design.
 
 The review camera sits at (−37, 58, −264), looks toward (−37, 20, −104) and uses a 48° vertical field of view at 1376 × 768. Before occlusion, the world-space vortex axis projects to approximately (797, 638). Keep the near promenade open enough to see the dark core and the luminous foreground band. Preserve two distinct diagonals where the orange span and transit guideway cross. The circular-window tower and segmented spherical terminal should be identifiable in a 344-pixel-wide thumbnail.
 
@@ -38,7 +38,7 @@ The origin is the vortex axis. Y is height, radial distances are Unity units, an
 | Outer promenade and glass atriums | Radius 182–216, deck Y 12 | Circle the rim on foot. Run through a two-exit atrium and see an approaching player before choosing an exit. |
 | Upper middle terrace | Radius 136–152, deck Y 5 | Take the longer protected curve or commit to an exposed radial crossing. |
 | Lower middle terrace | Radius 92–110, deck Y −3 | Board from an accessible dock, or reach an inner slab on foot. |
-| Orbital Hover-Bus | Orbit radius 121, deck Y −7 | Move around the bowl beneath radial crossings. Eight stops midway between radials give riders time to choose their exit. |
+| Orbital Hover-Bus | Orbit radius 119.8, deck Y −7 | Move around the bowl beneath radial crossings. Eight stops midway between radials give riders time to choose their exit. |
 | Inner slabs | Main landings near radius 55, Y −10. Smaller inward landings at radii 43 and 33, Y −12 and −14 | Trade space for a shorter escape route or a direct launch back toward the terraces. |
 | Abyss | Existing city kill plane Y −64 | Read a fall from any tier. The bright disk is scenery below the lethal plane. |
 
@@ -86,7 +86,11 @@ Use **Boundary → Concentric City → Select lighting settings** to open the pe
 
 On the vortex material, tune **Disk radiance**, **Orbital flow rate** and **Accretion scale**. The high span material exposes **Travel speed** and **Edge radiance**. The vista material exposes **Crown radiance** and **Iris radiance**. Changing these visual properties leaves the platforms and transit paths in place.
 
-Transit timing is authored in `ColiseumHoverBus.cs`. Each orbital leg takes 5 seconds, followed by 2 seconds at the berth, giving a 56-second lap. Two cars start on opposite sides. The eight rails each have a staggered 5-second boost window in an 8-second cycle. Boost rails carry fighters at 1.5 times their normal movement speed cap, including active speed modifiers when entering the rail. Each void crossing takes 2.8 seconds. The pad endpoints and rail timings live together in `ColiseumMobility.cs`. A jump releases a player from a boost rail. Each jump pad guides the capsule to the opposite inner bridgehead. Rerun the transit, device and clearance suites after changing these dimensions.
+Transit timing is authored in `ColiseumHoverBus.cs`. Each orbital leg takes 4.3 seconds with a 2.5-second stop. Three cars share the 54.4-second lap. All six buses have a 20.45 × 7.1 m deck, a 10.8 × 6.1 m roof and a 4.96 m gap between side windows. The orbital line sits 1.2 m closer to the center for clearance. The express runs above the outer promenade on a continuous segmented guide with a separate walking lane.
+
+At the west entrance of the magenta sphere, the dark induction plates and magenta coils charge for the last 1.65 seconds of the 2.8-second stop. The bus jumps up 31 m, braking into the skyline rails. The server carries the riders. Clients reconstruct the charge, pulse and jump from the same transit clock, including after a pause. The plate only launches buses.
+
+The eight rails each have a staggered 5-second boost window in an 8-second cycle. Boost rails carry fighters at 1.5 times their normal movement speed cap, including active speed modifiers when entering the rail. Each void crossing takes 2.8 seconds. The pad endpoints and rail timings live together in `ColiseumMobility.cs`. A jump releases a player from a boost rail. Each jump pad guides the capsule to the opposite inner bridgehead. Rerun the transit, device and clearance suites after changing these dimensions.
 
 ### Cinematic pauses
 

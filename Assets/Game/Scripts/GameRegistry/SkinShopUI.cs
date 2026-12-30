@@ -62,6 +62,13 @@ public sealed class SkinShopUI : MonoBehaviour
             return;
         }
 
+        // Keep the serialized button reference, but only build the shared Ascent UI.
+        if (Application.isPlaying && skins.transform.parent is RectTransform main && main.name == "MainMenu")
+        {
+            AscentPanel.Install(main);
+            return;
+        }
+
         SkinShopUI shop = skins.AddComponent<SkinShopUI>();
         Button openButton = skins.GetComponent<Button>();
         if (openButton != null)
@@ -201,7 +208,7 @@ public sealed class SkinShopUI : MonoBehaviour
             carousel.Focus(currentPage);
             return;
         }
-        pageLabel.text = $"{currentPage + 1} / {cards.Count}   •   SWIPE LEFT OR RIGHT";
+        pageLabel.text = $"{currentPage + 1} OF {cards.Count}   •   SWIPE LEFT OR RIGHT";
         if (pageAnimation != null)
         {
             StopCoroutine(pageAnimation);
@@ -369,10 +376,10 @@ public sealed class SkinShopUI : MonoBehaviour
             bool owned = skin.product == null || (firebase && firebase.IsOwnedSkin(skin.id)) || AscentClient.State?.Owns(skin.id)==true;
             bool equipped = owned && selected == skin.id && !AscentOverridesSkin;
             string status = purchases?.StatusForProduct(skin.product);
-            states[i].text = equipped ? "EQUIPPED" : owned ? "OWNED" :
+            EZTextRoll.Set(states[i], equipped ? "EQUIPPED" : owned ? "OWNED" :
                 !string.IsNullOrEmpty(status) ? status :
                 offer?.amount > 0 ? $"{offer.amount:N0} SHARDS" +
-                    (offer.at>0 ? $"\nFREE AT {offer.at:N0} T" : "") : "VIEW IN SHOP";
+                    (offer.at>0 ? $"\nFREE AT {offer.at:N0} T" : "") : "VIEW IN SHOP");
             states[i].enableAutoSizing=true;
             states[i].fontSizeMin=15;
             states[i].fontSizeMax=24;
@@ -431,12 +438,22 @@ public sealed class SkinShopUI : MonoBehaviour
     }
 }
 
-public sealed class SkinCarouselSwipe : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
+public sealed class SkinCarouselSwipe : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IScrollHandler
 {
     private const float SwipeThreshold = 70f;
     private Action previous;
     private Action next;
     private Vector2 dragTotal;
+    internal Action<Vector2> ScrollCards;
+    internal Action BeginSlide, EndSlide;
+    internal Action<float> Slide;
+    private int pointer;
+    private bool tracking;
+
+    public void OnScroll(PointerEventData eventData)
+    {
+        if (!tracking) ScrollCards?.Invoke(eventData.scrollDelta);
+    }
 
     public void Initialize(Action previousPage, Action nextPage)
     {
@@ -444,17 +461,40 @@ public sealed class SkinCarouselSwipe : MonoBehaviour, IBeginDragHandler, IDragH
         next = nextPage;
     }
 
-    public void OnBeginDrag(PointerEventData eventData) => dragTotal = Vector2.zero;
+    public void OnBeginDrag(PointerEventData eventData)
+    {
+        if (tracking) return;
+        pointer = eventData.pointerId;
+        tracking = true;
+        dragTotal = Vector2.zero;
+        BeginSlide?.Invoke();
+    }
 
-    public void OnDrag(PointerEventData eventData) => dragTotal += eventData.delta;
+    public void OnDrag(PointerEventData eventData)
+    {
+        if (!tracking || pointer != eventData.pointerId) return;
+        dragTotal += eventData.delta;
+        if (Slide == null || Mathf.Abs(dragTotal.x) < Mathf.Abs(dragTotal.y)) return;
+        // Measure in rack space so a swipe travels the same distance on phone and desktop.
+        var rect = (RectTransform)transform;
+        var camera = eventData.pressEventCamera;
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, eventData.position, camera, out var to) &&
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, eventData.position - eventData.delta, camera, out var from))
+            Slide(to.x - from.x);
+    }
 
     public void OnEndDrag(PointerEventData eventData)
     {
+        if (!tracking || pointer != eventData.pointerId) return;
+        tracking = false;
+        if (EndSlide != null) { EndSlide(); return; }
         if (Mathf.Abs(dragTotal.x) < SwipeThreshold || Mathf.Abs(dragTotal.x) < Mathf.Abs(dragTotal.y))
             return;
         if (dragTotal.x < 0f) next?.Invoke();
         else previous?.Invoke();
     }
+
+    private void OnDisable() => tracking = false;
 
     public void SwipeFromPreview(float horizontalDelta)
     {

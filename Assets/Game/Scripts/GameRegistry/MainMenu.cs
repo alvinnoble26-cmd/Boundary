@@ -6,7 +6,7 @@ public class MainMenu : MonoBehaviour
     private IEnumerator Start()
     {
         // Scene-loaded callbacks can occur before inactive menu children are
-        // registered. Waiting one frame guarantees the Skins button is available.
+        // registered. Wait for the Ascent entry to become available.
         yield return null;
         SkinShopUI.EnsureInstalled();
     }

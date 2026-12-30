@@ -153,12 +153,12 @@ A process exit before delivery or prolonged service outage can lose an unconfirm
 
 ## Cosmetic presentation
 
-The Locker holds 83 equipable rewards and the character skins a player owns. An equipped banner appears beside The Ascent on Home and on the four-second pre-match nameplate. A trail, emote and banner can be worn together with one featured reward such as a tint or pose. Equipping a reward leaves combat and matchmaking unchanged. The authenticated server roster supplies verified equipped IDs for 1v1 and 2v2, including mixed human and CPU rosters.
+The Locker holds 83 equipable rewards and the character skins a player owns. An equipped banner appears in the Ascent header and on the four-second pre-match nameplate. A trail, emote and banner can be worn together with one featured reward such as a tint or pose. Equipping a reward leaves combat and matchmaking unchanged. The authenticated server roster supplies verified equipped IDs for 1v1 and 2v2, including mixed human and CPU rosters.
 
 - AscentSuit and AscentEnamel build three vertex-painted mesh groups for Nova, Ember and legacy looks. The preview, arena fighter and raised victory stage share this geometry.
 - The equipped reaction appears on the duel card, at entry and when the rival is knocked out. Falls do not trigger a reaction. In team play, the nearest opposing fighter reacts. The owner sees a first-person callout. Other players see the emote above the fighter. Movement leaves a world-space ribbon and shows matching speed lines at the edges of the owner’s screen when motion is enabled. Pulse appears at the defeated fighter. Both use the existing replicated respawn transition. Players need no manual in-match emote input. Trails clear during respawn.
 - The winner's cinematic plays the equipped Nova, Solar, Tidal or Orbit pose using the same curve as the preview. The first three poses are in Trails + Poses. Orbit unlocks at 500 trophies.
-- Goals shows server-confirmed progress toward three capsules for three Dyson wins, three Rift wins and five successful Star grapples in separate Dyson duels. Each crest has its own winged medal and objective symbol. Tap a goal to track it on Home. Hide and reset change only the preferred display, stored locally under a per-profile key. The account keeps all three counters and earned cosmetics. Practice and team play give no career progress.
+- Goals shows server-confirmed progress toward three capsules for three Dyson wins, three Rift wins and five successful Star grapples in separate Dyson duels. Each crest has its own winged medal and objective symbol. Track a goal to select it automatically when opening Goals. Stop Tracking and Reset Goal change only the preferred display, stored locally under a per-profile key. The account keeps all three counters and earned cosmetics. Practice and team play give no career progress.
 
 ## Shop and capsules
 
@@ -173,7 +173,7 @@ Each of these Shop categories links to its free starter on Trophy Road or in the
 | Banner | Skyline | 200 | 450 Shards |
 | Victory pose | Orbit | 500 | 2,250 Shards |
 
-Skins and The Ascent → Shop open the same gallery. Tap a card to inspect an item, drag a character to rotate the model or swipe the grid to move between shelves. Only the large character preview keeps its camera running. Each dynamic control uses the standard menu click. The music slider controls the persistent soundtrack alone. Capsule, shop and gameplay sounds retain their authored levels. Capsule opening respects the existing motion preference.
+The Ascent button below Play opens Trophy Road. Open Shop to browse skins. Swipe the cards or tap a neighbor to center a skin, then drag its large preview to rotate it. Only the large character preview keeps its camera running. Each dynamic control uses the standard menu click. The music slider controls the persistent soundtrack alone. Capsule, shop and gameplay sounds retain their authored levels. Capsule opening respects the existing motion preference.
 
 | Character | Earn through play | Apple purchase |
 | --- | --- | --- |
@@ -184,8 +184,10 @@ Skins and The Ascent → Shop open the same gallery. Tap a card to inspect an it
 | Stripes | 7,500 Shards | Direct purchase when offered by Apple |
 | Burponaut | 15,000 Shards | Direct purchase when offered by Apple |
 | Flipshred | 22,500 Shards | Direct purchase when offered by Apple |
-| Nova | 15,000 Shards | US $9.99 in the Apple sandbox |
-| Ember | 15,000 Shards | US $9.99 in the Apple sandbox |
+| Nova | 1,000 Shards | US $0.99 in the Apple sandbox |
+| Ember | 1,000 Shards | US $0.99 in the Apple sandbox |
+
+The wallet accepts the former 15,000-Shard quote only on direct purchases of Nova or Ember at the new 1,000-Shard price. It always deducts the server catalog amount. Older builds may still display 15,000 and hide the Shard button below that balance. A matching client update shows the lower price. Past charges and ownership stay unchanged. The price change uses the existing wallet fields and request format.
 
 Build 39 adds the permanent IDs `nova` and `ember`. The Apple products use the prefix `com.alvin.entropy.skin.` followed by the ID. StoreKit supplies the localized amount when a signed-in buyer has insufficient Shards. Both new products require a verified Sandbox transaction. Equipping requires the server-owned entitlement. Existing save keys and RPC signatures are unchanged. Dedicated servers and allocators need the updated catalog before they can recognize the two IDs in multiplayer. Older servers can fall back to Beard.
 
@@ -193,7 +195,7 @@ Build 39 adds the permanent IDs `nova` and `ember`. The Apple products use the p
 
 The released client and the new client use the same verification URL, request, response and product IDs. Apple records keep the existing `apple_iap` source, product and transaction ID. Gameplay records keep `ascentOwned` and their source. The client requires a matching server reply and Apple record before confirming a skin. Existing signed transactions and legacy Apple app receipts remain supported. A conflicting product type or cancelled receipt cannot establish a valid purchase. No change to game saves, Firestore permissions or multiplayer is required for these checks.
 
-The six suit offers are retired from the gallery and Locker. Earlier receipts and IDs remain readable. The 250 and 1,000 trophy milestones show badges and retain the crest grants and the 1,000 trophy capsule. The wallet excludes retired offers from top-up capacity. At build 38 prices, the 33 visible cosmetics total 22,950 Shards and eight priced characters total 107,250. The combined 130,200 Shard ceiling and all capsule payout tables stay unchanged.
+The six suit offers are retired from the gallery and Locker. Earlier receipts and IDs remain readable. The 250 and 1,000 trophy milestones show badges and retain the crest grants and the 1,000 trophy capsule. The wallet excludes retired offers from top-up capacity. The 33 visible cosmetics total 22,950 Shards. The eight priced characters total 79,250 Shards. Together they cost 102,200 Shards before unlocks. Capsule payouts are unchanged.
 
 The two early unlocks are optional. Collecting their milestones still grants the corresponding badge and capsule. Players keep earlier ownership regardless of how they acquired a character. A character can wear a pose, trail or emote. Switching back to a character clears a suit or tint that would hide it. The 33 standard shop cosmetics, including icons and banners, remain obtainable entirely through gameplay. The 12 free picks remain separate.
 
@@ -219,7 +221,7 @@ The server counts three Dyson victories, three Rift victories and five different
 
 For each starting tier, multiply the payout for each possible result by its probability and sum the five products. The five means are 28.15, 33.65, 58.25, 162.50 and 500 Shards. Swiping never changes the outcome. Every reward is committed before display and cannot be rerolled through a retry.
 
-For an account that starts without Sun Ducker, the probability of receiving it from eligible gameplay draws by draw `n` is `1 - 0.99^n`. That gives 67.88% after all 113 Road draws, up from 39.50% after 50. The free shop daily has its own Shard-only draw. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels. The six nonstarter characters total 77,250 Shards if all bought early. The other 39 Shard items cost 52,950, giving 130,200 of total spendable inventory before any unlocks.
+For an account that starts without Sun Ducker, the probability of receiving it from eligible gameplay draws by draw `n` is `1 - 0.99^n`. That gives 67.88% after all 113 Road draws, up from 39.50% after 50. The free shop daily has its own Shard-only draw. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels. The wallet excludes retired suits from the remaining spendable inventory.
 
 | Proposed US price | Shards | Shards per dollar |
 | --- | --- | --- |
@@ -267,7 +269,7 @@ The [simulator](../functions/ascent-sim.cjs) uses the real award logic, seed 714
 | 50% | 16 days | 55 days | 167 days | 184 days | 3,997–4,829 |
 | 70% | 14 days | 51 days | 155 days | 171 days | 4,283–5,159 |
 
-Even ten straight Find Match losses at the lowest rolls fund a 150-Shard icon if the player opens both available Road capsules and the third-duel reward. Those duels provide 50 base Shards, 30 daily Shards, at least 10 from the duel capsule and at least 60 from the Road. The Signal icon at 20 trophies stays free. Nova and Ember each cost 15,000 Shards, the same as Burponaut.
+Even ten straight Find Match losses at the lowest rolls fund a 150-Shard icon if the player opens both available Road capsules and the third-duel reward. Those duels provide 50 base Shards, 30 daily Shards, at least 10 from the duel capsule and at least 60 from the Road. The Signal icon at 20 trophies stays free. Nova and Ember each cost 1,000 Shards. Together they cost 250 fewer Shards than Turtle.
 
 At 50% wins and ten eligible Find Match duels daily, Trophy Road progress averages 65 trophies per day. Both early prices are much faster than waiting for the Road. Turtle serves as an early accessible character. These estimates use the 113-capsule schedule and the six Shard-priced characters in the earlier catalog. This simulation measures progression. It does not demonstrate conversion, revenue or retention.
 

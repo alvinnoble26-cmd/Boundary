@@ -13,8 +13,8 @@ public sealed class SkinAssetCatalog : ScriptableObject
         ("burponaut", "Burponaut", "com.alvin.entropy.skin.burponaut", "$10.00"),
         ("flipshred", "Flipshred", "com.alvin.entropy.skin.flipshred", "$15.00"),
         ("solmolt", "Solmolt", "com.alvin.entropy.skin.solmolt", "$20.00"),
-        ("nova", "Nova", "com.alvin.entropy.skin.nova", "$9.99"),
-        ("ember", "Ember", "com.alvin.entropy.skin.ember", "$9.99")
+        ("nova", "Nova", "com.alvin.entropy.skin.nova", "$0.99"),
+        ("ember", "Ember", "com.alvin.entropy.skin.ember", "$0.99")
     };
 
     internal static string Normalize(string id)

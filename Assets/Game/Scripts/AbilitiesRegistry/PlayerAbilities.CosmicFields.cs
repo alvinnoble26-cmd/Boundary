@@ -635,6 +635,10 @@ public partial class PlayerAbilities
                 var sigil=(RectTransform)new GameObject("Cosmic icon",typeof(RectTransform),typeof(CosmicSigil)).transform;
                 sigil.SetParent(btn.transform,false); sigil.anchorMin = new Vector2(0.23f,0.42f); sigil.anchorMax = new Vector2(0.77f,0.96f);
                 sigil.offsetMin=sigil.offsetMax=Vector2.zero;
+                var pop = sigil.gameObject.AddComponent<EZReadyPop>();
+                pop.enabled = false;
+                if (cooldownVisuals[slot]) cooldownVisuals[slot].readyPop = pop;
+                if (dualCooldownVisuals[slot]) dualCooldownVisuals[slot].readyPop = pop;
                 var glyph = sigil.GetComponent<CosmicSigil>();
                 glyph.ability = choice.Value; glyph.raycastTarget = false; glyph.color = ColiseumResonancePillar.Cyan;
             }

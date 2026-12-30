@@ -137,17 +137,33 @@ public sealed class ColiseumHoverBusTests
             var bus = ColiseumHoverBus.Active;
             Vector3 direction = Vector3.ProjectOnPlane(
                 ColiseumHoverBus.ExpressTerminal(true) - ColiseumHoverBus.ExpressTerminal(false), Vector3.up);
-            Quaternion rotation = Quaternion.LookRotation(direction);
-            for (int i = 0; i <= 270; i++)
+            Quaternion rotation = Quaternion.LookRotation(Vector3.Cross(direction, Vector3.up));
+            void Clear(Vector3 center, Vector3 halfSize, Quaternion yaw, int sample)
             {
-                Vector3 position = root.transform.TransformPoint(ColiseumHoverBus.ExpressTrack(i / 270f));
-                foreach (var hit in Physics.OverlapBox(position + Vector3.up * 1.7f,
-                    new Vector3(2.48f, 1.55f, 6f), rotation, 1 << 3, QueryTriggerInteraction.Ignore))
+                foreach (var hit in Physics.OverlapBox(root.transform.TransformPoint(center), halfSize,
+                    yaw, 1 << 3, QueryTriggerInteraction.Ignore))
                 {
                     var body = hit.attachedRigidbody;
                     Assert.IsTrue(body && body.transform.IsChildOf(bus.transform),
-                        $"Express cabin intersects {hit.name} at sample {i}");
+                        $"Transit intersects {hit.name} at sample {sample}, center {center:F2}");
                 }
+            }
+
+            for (int i = 0; i <= 1000; i++)
+            {
+                float t = i / 1000f;
+                Vector3 express = ColiseumHoverBus.ExpressPoint(t * ColiseumHoverBus.ExpressCycleSeconds);
+                Vector3 orbit = ColiseumGeometry.Polar(360f * t, ColiseumHoverBus.Radius, ColiseumHoverBus.DeckY);
+                void Cabin(Vector3 center, Quaternion yaw)
+                {
+                    // Include the overhanging nose as well as the standing room above the roof.
+                    Clear(center + yaw * new Vector3(1.625f, .24f, 0), new Vector3(10.21f, .58f, 3.56f), yaw, i);
+                    Clear(center + Vector3.up * 2.85f, new Vector3(8.6f, 2.79f, 3.55f), yaw, i);
+                }
+                Cabin(express, rotation);
+                Cabin(orbit, Quaternion.Euler(0, t * 360f, 0));
+                Clear(ColiseumHoverBus.ExpressWalkPoint(t) + Vector3.up * 1.29f,
+                    new Vector3(.05f, 1.17f, 1.84f), rotation, i);
             }
         }
         finally { Object.DestroyImmediate(root); }
@@ -288,6 +304,53 @@ public sealed class ColiseumHoverBusTests
     }
 
     [Test]
+    public void StationChargesBeforeEveryExpressLaunchAndResetsAfterTheBurst()
+    {
+        var root = new GameObject("Rendered express charger");
+        try
+        {
+            using var geo = new ColiseumGeometry(root.transform, true);
+            ColiseumHoverBus.Build(geo);
+            var bus = ColiseumHoverBus.Active;
+            var clock = typeof(ColiseumHoverBus).GetMethod("SetClock", BindingFlags.Instance | BindingFlags.NonPublic);
+            var pad = geo.Root.Find("Sphere induction platform");
+            Assert.IsNotNull(pad);
+            var pulse = pad.Find("Magnetic pulse");
+            var columns = pad.Find("Energy columns");
+            var material = pad.Find("Induction coils").GetComponent<MeshRenderer>().sharedMaterial;
+            for (int i = 0; i < ColiseumHoverBus.ExpressCarCount; i++)
+            {
+                int car = ColiseumHoverBus.ExpressCar + i;
+                double launch = ColiseumHoverBus.ExpressUpperArrival + ColiseumHoverBus.ExpressDwellSeconds
+                    - ColiseumHoverBus.ExpressStartPhase +
+                    (1d - i / (double)ColiseumHoverBus.ExpressCarCount) * ColiseumHoverBus.ExpressCycleSeconds;
+                void Sample(double relative) => clock.Invoke(bus, new object[] { 1u, launch + relative });
+                var lights = bus.Car(car).Find("Cabin lighting").GetComponent<MeshRenderer>();
+                Sample(-2);
+                Assert.IsFalse(pulse.gameObject.activeSelf);
+                float idle = material.GetFloat("_Emission");
+                Sample(-1.3);
+                Assert.IsTrue(pulse.gameObject.activeSelf);
+                float early = columns.localScale.y;
+                Sample(-.1);
+                Assert.Greater(columns.localScale.y, early);
+                Assert.Greater(material.GetFloat("_Emission"), idle);
+                Assert.AreSame(material, lights.sharedMaterial);
+                Vector3 berth = ColiseumHoverBus.ExpressTerminal(true);
+                Assert.Less(Vector3.Distance(berth, bus.Car(car).position), .001f);
+                Sample(.25);
+                Assert.Greater(bus.Car(car).position.y - berth.y, 9f, "The launch should be a burst, not an elevator ride");
+                Assert.IsTrue(pulse.gameObject.activeSelf);
+                Sample(.6);
+                Assert.IsFalse(columns.gameObject.activeSelf);
+                Assert.AreEqual(idle, material.GetFloat("_Emission"));
+                Assert.AreNotSame(material, lights.sharedMaterial);
+            }
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [Test]
     public void OnlyFeetOnDeckRoofOrRampAttach()
     {
         Assert.IsTrue(ColiseumHoverBus.Supports(new Vector3(-6.9f, 0, 2.67f)));
@@ -298,7 +361,9 @@ public sealed class ColiseumHoverBusTests
             Assert.IsTrue(ColiseumHoverBus.Supports(onRamp), $"Ramp surface {i}/20");
         }
         Assert.IsFalse(ColiseumHoverBus.Supports(new Vector3(0, 1.5f, 0)));
-        Assert.IsFalse(ColiseumHoverBus.Supports(new Vector3(0, 0, -2.90f)));
+        Assert.IsTrue(ColiseumHoverBus.Supports(new Vector3(-8.5f, 0, -3.5f)));
+        Assert.IsTrue(ColiseumHoverBus.Supports(new Vector3(-5.3f, ColiseumHoverBus.RoofHeight, 3f)));
+        Assert.IsFalse(ColiseumHoverBus.Supports(new Vector3(0, 0, -3.65f)));
         Assert.IsFalse(ColiseumHoverBus.Supports(new Vector3(12.0f, 0, 0)));
     }
 
@@ -332,8 +397,8 @@ public sealed class ColiseumHoverBusTests
 
                 // The raised threshold is centered at -3.16 with a 0.38-unit thickness.
                 ExpectSurface(110f, -2.97f);
-                ExpectSurface((110.25f + 116.4f) * 0.5f, -5f);
-                ExpectSurface(117f, ColiseumHoverBus.DeckY);
+                ExpectSurface((110.25f + 115f) * 0.5f, -5f);
+                ExpectSurface(115.6f, ColiseumHoverBus.DeckY);
             }
 
             foreach (bool high in new[] { false, true })
@@ -360,8 +425,8 @@ public sealed class ColiseumHoverBusTests
             for (int sample = 0; sample <= 500; sample++)
             {
                 Vector3 deck = ColiseumHoverBus.ExpressTrack(sample / 500f);
-                foreach (float fore in new[] { -7.1f, 0f, 7.1f, 11.85f })
-                foreach (float side in new[] { -2.72f, 0f, 2.72f })
+                foreach (float fore in new[] { -8.6f, 0f, 8.6f, 11.85f })
+                foreach (float side in new[] { -3.55f, 0f, 3.55f })
                 {
                     Vector3 roof = root.transform.TransformPoint(deck + fore * running + side * across + Vector3.up * ColiseumHoverBus.RoofHeight);
                     if (Physics.Raycast(roof, Vector3.up, out var crossing, 25f, 1 << 3) && !crossing.rigidbody)
@@ -381,7 +446,15 @@ public sealed class ColiseumHoverBusTests
                 Assert.AreEqual(new[] { 1, 2, -2, 3, -3, -4 }[i], anchor.support);
                 Assert.IsTrue(anchor.TryResolve(null, null, out var resolved));
                 Assert.Less(Vector3.Distance(car.position, resolved), .001f);
+                var deckSize = car.Find("Cabin deck").GetComponent<BoxCollider>().size;
+                Assert.That(deckSize.x * deckSize.z, Is.GreaterThan(144f));
                 Vector3 eye = car.position + Vector3.up * 1.5f;
+                foreach (int flank in new[] { -1, 1 })
+                {
+                    Vector3 entrance = eye + car.right * (flank * 1.86f);
+                    Assert.IsFalse(Physics.Linecast(entrance - car.forward * 4f, entrance + car.forward * 4f,
+                        1 << 3), $"Coach {i} has a blocked boarding lane");
+                }
                 Assert.IsFalse(Physics.Linecast(eye - car.forward * 4.5f, eye + car.forward * 4.5f, 1 << 3), $"Blocked open side on car {i} at {eye:F2}");
                 Assert.IsTrue(Physics.Raycast(eye, Vector3.down, out var deck, 2, 1 << 3), $"No deck on car {i} from eye {eye:F2}, collider={car.GetComponentInChildren<Collider>().bounds}");
                 Assert.AreEqual("Cabin deck", deck.collider.name, $"Wrong ground beneath car {i}");

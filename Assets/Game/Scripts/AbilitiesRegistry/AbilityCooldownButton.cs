@@ -8,6 +8,7 @@ public class AbilityCooldownButton : MonoBehaviour
     private Color ReadyColor => ColiseumMap.Selected ? ColiseumButtonColor : Color.white;
     private static readonly Color CooldownColor = new Color(0.28f, 0.28f, 0.28f, 1f);
 
+    internal EZReadyPop readyPop;
     private Button button;
     private ColiseumTouchArc sector;
     private Image baseImage;
@@ -93,7 +94,10 @@ public class AbilityCooldownButton : MonoBehaviour
             SetRecovery(progress);
 
             if (progress >= 1f)
+            {
                 ShowReadyState();
+                if (readyPop) readyPop.Play();
+            }
         }
 
         if (!readinessHighlighted)

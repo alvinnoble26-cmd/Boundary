@@ -74,6 +74,22 @@ public class GameManager : MonoBehaviour
     private bool hasLoadedGameScene;
     private bool receivedMatchResult;
     private bool isBusy;
+    private MatchLoadingScreen loadingScreen;
+
+    private void ShowMatchLoading()
+    {
+        if (IsServerBuild()) return;
+        HideMatchLoading();
+        string mode = IsStarTutorial ? "TUTORIAL" : IsPlayground ? "PLAYGROUND" :
+            (RiftMatch ? "RIFT RINGS" : "DYSON") + (TeamMatch ? "   2v2" : "   1v1");
+        loadingScreen = MatchLoadingScreen.Create(mode, isPracticeMode);
+    }
+
+    private void HideMatchLoading()
+    {
+        if (loadingScreen) loadingScreen.Dismiss();
+        loadingScreen = null;
+    }
     private bool isEndingGame;
     private bool isPracticeMode;
     private bool returnToServerSelector;
@@ -279,6 +295,7 @@ public class GameManager : MonoBehaviour
     {
         if (I == this)
         {
+            HideMatchLoading();
             SceneManager.sceneLoaded -= OnSceneLoaded;
             UnsubscribeFromNetworkEvents();
             StopListeningForMatchResult();
@@ -825,6 +842,7 @@ private IEnumerator WaitForBothLoadedPlayers()
             }
         }
         int loadedPlayers = players.Length;
+        if (loadingScreen) loadingScreen.Waiting(loadedPlayers, requiredPlayers);
 
         bool namedDuel = requiredPlayers == 2 && CpuOpponentName != null;
         // Only the server knows how many team seats are CPUs. On a joining client
@@ -858,6 +876,7 @@ private IEnumerator WaitForBothLoadedPlayers()
     }
 
     waitingForRandomOpponent = false;
+    HideMatchLoading();
     // Clients and the dedicated host share the same paused gate. Never leave a
     // reconnecting player behind a card while the authoritative round is live.
     if ((requiredPlayers == 2 || requiredPlayers == 4) && !IsPlayground && !IsStarTutorial)
@@ -927,6 +946,7 @@ private bool IsConnectedToServer()
         }
 
         Debug.Log("[GameManager] Starting client...");
+        ShowMatchLoading();
         net.StartClient();
 
         float t = 0f;
@@ -1127,6 +1147,7 @@ private bool IsConnectedToServer()
         }
 
         Debug.Log("[GameManager] Starting local Practice host on 127.0.0.1:" + practicePort);
+        ShowMatchLoading();
         bool hostStarted = false;
         try
         {
@@ -1246,6 +1267,7 @@ private bool IsConnectedToServer()
     {
         if (returningToMenu) yield break;
         returningToMenu = true;
+        HideMatchLoading();
         waitingForRandomOpponent = false;
         if (pendingMenuReturn != null)
         {
@@ -1737,6 +1759,9 @@ private bool IsConnectedToServer()
             if (newState == GameState.Playing) LocalMatchesStarted++;
             if (newState == GameState.GameOver && State == GameState.Playing) LocalMatchesCompleted++;
         }
+        if (newState == GameState.Loading && loadingScreen) loadingScreen.Advance(1);
+        if (newState == GameState.Menu || newState == GameState.Boot || newState == GameState.GameOver)
+            HideMatchLoading();
         State = newState;
         Debug.Log("[GameManager] State => " + newState);
     }

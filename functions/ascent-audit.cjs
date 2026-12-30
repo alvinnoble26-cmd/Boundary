@@ -109,6 +109,12 @@ function audit({snapshot,ledger}) {
       assert.equal(e.choiceCredits,-12);
       boxes+=e.boxes;
       credits+=e.choiceCredits;
+    } else if(e.source==="ownerGrant" && e.eventId==="owner-shards-20261229") {
+      // One test balance credit on the original QA wallet, with no Apple lot or rewards.
+      assert.ok(ownerGrant);
+      assert.deepEqual([e.earned,e.topUp,e.paid,e.trophies,e.milestones,e.choiceCredits,e.drops,e.grants],
+        [50000,50000,0,0,0,0,[],[]]);
+      earned+=e.earned;
     } else if(e.source==="ownerGrant") {
       assert.equal(e.eventId,"owner-road-v1");
       ownerGrant=true;
@@ -130,8 +136,10 @@ function audit({snapshot,ledger}) {
       else {
         const cost=-e.earned-e.paid;
         const item=priced.find(x=>x.id===e.id);
-        // The last catalog charged exactly two thirds of today's quote.
-        assert.ok(item && (item.amount===cost || item.amount*2===cost*3) ||
+        // Nova and Ember used to cost 15,000. Keep earlier two-thirds quotes
+        // readable without making these skins eligible for legacy capsule grants.
+        const oldSkin=(e.id==="nova" || e.id==="ember") && (cost===15000 || cost===10000);
+        assert.ok(item && (item.amount===cost || oldSkin || item.amount*2===cost*3) ||
           (Object.hasOwn(formerPrices,e.id) && formerPrices[e.id].includes(cost)));
         if(e.paid===0) firstBuy??=days.size;
       }

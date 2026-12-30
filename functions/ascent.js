@@ -399,7 +399,10 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
       check(items.every(Boolean));
       const cart = items.filter(x=>!p.owned.includes(x.id) && !known.has(x.id));
       const cost = cart.reduce((sum,x)=>sum+x.amount,0);
-      check(group ? !cart.length || cost===b.price : items[0].amount===b.price);
+      // Earlier clients still quote 15,000. Only the server catalog determines the debit.
+      const oldSkinQuote = b.action==="buy" && (b.id==="nova" || b.id==="ember") &&
+        b.price===15000 && items[0].amount===1000;
+      check(group ? !cart.length || cost===b.price : items[0].amount===b.price || oldSkinQuote);
       check(!cart.length || (free ? p.choices>0 : p.earned+p.paid>=cost));
       for (const item of cart) {
         check(!item.at || p.trophies<item.at);

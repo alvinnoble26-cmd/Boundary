@@ -120,6 +120,7 @@ public class MenuUIController : MonoBehaviour
             detail = string.Empty;
         SetResultText(cause, FormatResultDetail(detail, won));
         var panel = won ? winPanel : losePanel;
+        if (panel) EZEdgeGlow.Show(panel.transform, won ? EZTheme.Amber : EZTheme.Danger, true);
         Button again = ReplayButton(panel);
         if (again && GameManager.I)
         {
@@ -300,7 +301,7 @@ public class MenuUIController : MonoBehaviour
     private static void SetResultText(TMP_Text label, string value)
     {
         if (label == null) return;
-        label.text = value ?? string.Empty;
+        EZTextRoll.Set(label, value ?? string.Empty);
         label.gameObject.SetActive(!string.IsNullOrWhiteSpace(value));
     }
 

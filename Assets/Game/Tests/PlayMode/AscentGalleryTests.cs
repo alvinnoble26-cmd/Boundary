@@ -38,6 +38,26 @@ public sealed class AscentGalleryTests
             !x.transform.IsChildOf(cards))?.GetComponentInParent(Button);
     }
 
+    internal static IEnumerator CenterSkin(Component view,string name,bool tap=true)
+    {
+        var grid=Named(view,"EZ Cards");
+        if(tap) Tap(grid,name);
+        float timeout=Time.realtimeSinceStartup+3;
+        RectTransform Center()=>(RectTransform)grid.GetComponentsInChildren(Label)
+            .Single(x=>Text(x)==name).transform.parent.parent;
+        while(Mathf.Abs(Center().anchoredPosition.x)>.01f && Time.realtimeSinceStartup<timeout)
+            yield return null;
+        var center=Center();
+        Assert.AreEqual(0,center.anchoredPosition.x,.01f,name);
+        Assert.AreEqual(3,grid.transform.childCount);
+        foreach(Transform card in grid.transform)
+            if(card!=center) Assert.Greater(center.localScale.x,card.localScale.x,name);
+        string Texture(Component preview)=>((RenderTexture)Runtime("SkinPreview3D")
+            .GetField("texture",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(preview)).name;
+        var hero=Named(view,"EZ Preview").GetComponent(Runtime("SkinPreview3D"));
+        Assert.AreEqual(Texture(center.GetComponentInChildren(Runtime("SkinPreview3D"))),Texture(hero),name);
+    }
+
     static IEnumerator Capture(string name)
     {
         string folder=Environment.GetEnvironmentVariable("ASCENT_SHOTS");
@@ -323,7 +343,7 @@ public sealed class AscentGalleryTests
             var view=root.GetComponentInChildren(panel);
             panel.GetMethod("Open").Invoke(view,null);
             Tap(view,"SHOP");
-            Tap(view,"SOLMOLT");
+            foreach(var name in new[]{"EMBER","NOVA","SOLMOLT"}) yield return CenterSkin(view,name);
             Tap(view,"GET SHARDS");
             string[] Labels()=>view.GetComponentsInChildren(Label).Select(Text).ToArray();
             CollectionAssert.Contains(Labels(),"FREE REWARDS");
@@ -334,58 +354,59 @@ public sealed class AscentGalleryTests
             CollectionAssert.Contains(Labels(),"ROAD + GOAL CAPSULES");
             CollectionAssert.Contains(Labels(),"10–500 SHARDS");
             CollectionAssert.Contains(Labels(),"10–40 SHARDS");
-            Assert.IsFalse(Labels().Any(s=>s.StartsWith("BUY   /")));
+            Assert.IsFalse(Labels().Any(s=>s.StartsWith("BUY FOR ")));
             yield return Capture("Wallet-Offline");
             enabled=true;
             Tap(view,"REFRESH");
             yield return null;
-            CollectionAssert.Contains(Labels(),"BUY   /   $4.99");
-            CollectionAssert.Contains(Labels(),"BUY   /   $2.49");
-            CollectionAssert.Contains(Labels(),"BUY SHARDS    /    SANDBOX");
+            CollectionAssert.Contains(Labels(),"BUY FOR $4.99");
+            CollectionAssert.Contains(Labels(),"BUY FOR $2.49");
+            CollectionAssert.Contains(Labels(),"BUY SHARDS (SANDBOX)");
             CollectionAssert.DoesNotContain(Labels(),"25,000 SHARDS","No Apple price, no Vault");
             large="$19.99";
             Tap(view,"REFRESH");
             yield return null;
-            Assert.AreEqual(4,Labels().Count(x=>x.StartsWith("BUY   /")));
+            Assert.AreEqual(4,Labels().Count(x=>x.StartsWith("BUY FOR ")));
             CollectionAssert.Contains(Labels(),"25,000 SHARDS");
-            CollectionAssert.Contains(Labels(),"BUY   /   $19.99");
+            CollectionAssert.Contains(Labels(),"BUY FOR $19.99");
+            Assert.IsFalse(Labels().Any(s=>s.Contains("/")));
             yield return Capture("Wallet");
-            Tap(view,"BUY   /   $19.99");
+            Tap(view,"BUY FOR $19.99");
             Assert.IsTrue(Labels().Any(x=>x.Contains("25,830 Shards")));
             Assert.IsTrue(Labels().Any(x=>x.Contains("$19.99") && x.Contains("No real charge")));
             yield return Capture("Vault-Confirm");
             Tap(view,"CANCEL");
-            Tap(view,"BUY   /   $0.49");
+            Tap(view,"BUY FOR $0.49");
             Assert.IsTrue(Labels().Any(s=>s.Contains("1,330 Shards")));
             Assert.IsTrue(Labels().Any(s=>s.Contains("No real charge")));
             yield return Capture("Wallet-Confirm");
             Tap(view,"CANCEL");
             Assert.AreEqual(0,writes);
-            Tap(view,"BUY   /   $0.49");
+            Tap(view,"BUY FOR $0.49");
             small="$0.59";
             Tap(view,"CONTINUE TO APP STORE");
             Assert.AreEqual(0,writes,"Amount changed during checkout");
-            Tap(view,"BUY   /   $0.59");
+            Tap(view,"BUY FOR $0.59");
             var prior=owner.GetValue(null);
             owner.SetValue(null,"other-account");
             Tap(view,"CONTINUE TO APP STORE");
             Assert.AreEqual(0,writes,"An account change must invalidate a previous confirmation");
             CollectionAssert.DoesNotContain(Labels(),"BALANCE UNAVAILABLE");
-            Assert.IsFalse(Labels().Any(x=>x.StartsWith("BUY   /")));
+            Assert.IsFalse(Labels().Any(x=>x.StartsWith("BUY FOR ")));
             owner.SetValue(null,prior);
             Tap(view,"REFRESH");
-            Tap(view,"BUY   /   $0.59");
+            Tap(view,"BUY FOR $0.59");
             var pay=view.GetComponentsInChildren(Label).Single(x=>Text(x)=="CONTINUE TO APP STORE").GetComponentInParent(Button);
             Tap(pay); Tap(pay);
             Assert.AreEqual(1,writes);
             StringAssert.Contains("com.alvin.entropy.shards.500",lastIntent);
-            Tap(view,"BUY   /   $19.99");
+            Tap(view,"BUY FOR $19.99");
             pay=view.GetComponentsInChildren(Label).Single(x=>Text(x)=="CONTINUE TO APP STORE").GetComponentInParent(Button);
             Tap(pay); Tap(pay);
             Assert.AreEqual(2,writes);
             StringAssert.Contains(vault,lastIntent);
             Tap(view,"BACK");
-            Assert.IsTrue(Labels().Any(x=>x.Contains("Free at 50,000 trophies")));
+            Assert.IsTrue(Labels().Any(x=>x.Contains("Shards now or free at 50,000 trophies")));
             Tap(view,"GET SHARDS");
             Tap(view,"VIEW TROPHY ROAD");
             CollectionAssert.Contains(Labels(),"NEXT REWARD");
@@ -434,6 +455,9 @@ public sealed class AscentGalleryTests
         object oldExchange=exchange.GetValue(null),oldOwner=owner.GetValue(null),oldState=state.GetValue(null);
         var root=new GameObject("Shop simulation",typeof(RectTransform),typeof(Canvas));
         if(!UnityEngine.Object.FindFirstObjectByType<AudioListener>()) root.AddComponent<AudioListener>();
+        var sound=Runtime("SfxManager");
+        var mixer=(Component)sound.GetProperty("I").GetValue(null);
+        if(!mixer) mixer=root.AddComponent(sound);
         root.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
         string owned="[]";
         int writes=0,balance=8330;
@@ -462,16 +486,13 @@ public sealed class AscentGalleryTests
             var view=root.GetComponentInChildren(panel);
             panel.GetMethod("Open").Invoke(view,null);
             Tap(view,"SHOP");
-            for(int i=0;i<10;i++) yield return null;
-            var grid=Named(view,"EZ Cards");
-            string[] labels=grid.GetComponentsInChildren(Label).Select(Text).ToArray();
-            Assert.AreEqual(9,grid.GetComponentsInChildren(Runtime("SkinPreview3D")).Length);
-            Assert.IsFalse(labels.Contains("APP STORE"));
-            Assert.IsFalse(labels.Contains("CAPSULES"));
             var catalog=Runtime("AscentCatalog");
             var skins=(Array)catalog.GetField("skins").GetValue(catalog.GetMethod("Load").Invoke(null,null));
-            foreach(var skin in skins)
+            Assert.IsFalse(view.GetComponentsInChildren(Label).Select(Text).Any(x=>x=="PREV" || x=="NEXT"));
+            for(int i=0;i<skins.Length;i++)
             {
+                var grid=Named(view,"EZ Cards");
+                var skin=skins.GetValue(i);
                 var type=skin.GetType();
                 int price=(int)type.GetField("amount").GetValue(skin);
                 int at=(int)type.GetField("at").GetValue(skin);
@@ -481,14 +502,22 @@ public sealed class AscentGalleryTests
                 if(price>0) CollectionAssert.Contains(tags,$"{price:N0} SHARDS",name);
                 if(name!="BEARD") Assert.Greater(price,0,name);
                 if(at>0) CollectionAssert.Contains(tags,$"FREE AT {at:N0} T",name);
-                Tap(card.GetComponent(Button));
+                yield return CenterSkin(view,name,i>0);
+                yield return null;
+                yield return null;
+                var portraits=grid.GetComponentsInChildren(Runtime("SkinPreview3D"));
+                Assert.AreEqual(3,portraits.Length);
+                Assert.IsTrue(portraits.Cast<Behaviour>().All(x=>!x.enabled),"Only the large preview stays live");
+                var labels=grid.GetComponentsInChildren(Label).Select(Text);
+                CollectionAssert.DoesNotContain(labels,"APP STORE");
+                CollectionAssert.DoesNotContain(labels,"CAPSULES");
+                Assert.IsTrue(Named(view,"EZ Road shortcut"));
                 Assert.AreEqual(1,view.GetComponentsInChildren<Transform>().Count(x=>x.name=="EZ Preview"),name);
+                if(name=="TURTLE") yield return Capture("Early-Turtle");
             }
-            Tap(view,"TURTLE");
-            yield return Capture("Early-Turtle");
             foreach(string hero in new[]{"Nova","Ember"})
             {
-                Tap(view,hero.ToUpperInvariant());
+                yield return CenterSkin(view,hero.ToUpperInvariant());
                 yield return Capture(hero);
                 Tap(view,"FEATURES");
                 var menu=Named(view,"EZ Skin features");
@@ -498,16 +527,54 @@ public sealed class AscentGalleryTests
                 Tap(view,"FEATURES");
                 Assert.IsFalse(view.GetComponentsInChildren<Transform>().Any(x=>x.name=="EZ Skin features"));
             }
-            Tap(view,"SUN DUCKER");
+            Tap(view,"SKINS");
+            yield return CenterSkin(view,"TURTLE");
+            yield return CenterSkin(view,"SUN DUCKER");
             yield return Capture("Skins");
             Tap(DetailButton(view,$"{7500:N0} SHARDS"));
             Assert.IsTrue(DetailButton(view,$"SPEND {7500:N0} SHARDS?"));
             Tap(view,"CANCEL");
             Assert.AreEqual(0,writes);
-            Tap(view,"FLIPSHRED");
+            var pointer=Type.GetType("UnityEngine.EventSystems.PointerEventData, UnityEngine.UI",true);
+            void Drag(float cards)
+            {
+                var grid=Named(view,"EZ Cards").transform;
+                var handler=grid.GetComponentInParent(Runtime("SkinCarouselSwipe"));
+                var drag=Activator.CreateInstance(pointer,new object[]{null});
+                var start=RectTransformUtility.WorldToScreenPoint(null,grid.position);
+                var finish=RectTransformUtility.WorldToScreenPoint(null,grid.TransformPoint(Vector3.right*314*cards));
+                pointer.GetProperty("delta").SetValue(drag,finish-start);
+                pointer.GetProperty("position").SetValue(drag,finish);
+                void Send(string method)=>handler.GetType().GetMethod(method).Invoke(handler,new[]{drag});
+                Send("OnBeginDrag");
+                Send("OnDrag");
+                if(Mathf.Abs(cards)<.5f)
+                {
+                    var nearest=grid.Cast<RectTransform>().Min(x=>Mathf.Abs(x.anchoredPosition.x));
+                    Assert.AreEqual(Mathf.Abs(cards)*314,nearest,.1f,"The cards should track the finger before release");
+                }
+                Send("OnEndDrag");
+            }
+            Tap(DetailButton(view,$"{7500:N0} SHARDS"));
+            Drag(-.08f);
+            Assert.IsTrue(DetailButton(view,$"SPEND {7500:N0} SHARDS?"));
+            yield return CenterSkin(view,"SUN DUCKER",false);
+            Drag(-.35f);
+            if(!Application.isBatchMode && AudioListener.volume>0)
+            {
+                var playing=mixer.GetComponentsInChildren<AudioSource>()
+                    .Where(x=>x.isPlaying && x.clip).Select(x=>x.clip.name).ToArray();
+                foreach(string cue in new[]{"Grab","Browse","Ignition"})
+                    CollectionAssert.Contains(playing,cue,"Sliding to Stripes should play "+cue);
+            }
+            Assert.IsNull(DetailButton(view,$"SPEND {7500:N0} SHARDS?"),"A new selection cancels checkout");
+            yield return CenterSkin(view,"STRIPES",false);
+            Assert.AreEqual(0,writes);
+            yield return CenterSkin(view,"BURPONAUT");
+            yield return CenterSkin(view,"FLIPSHRED");
             Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x).Contains("Need 14,170 more")));
             yield return Capture("ShardShortfall");
-            Tap(view,"SOLMOLT");
+            yield return CenterSkin(view,"SOLMOLT");
             Assert.IsNull(DetailButton(view,$"{22500:N0} SHARDS"),"Insufficient Shards must block checkout");
             Tap(view,"VIEW ROAD");
             int Selected()=>(int)panel.GetField("selected",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(view);
@@ -521,8 +588,23 @@ public sealed class AscentGalleryTests
             Tap(view,"VIEW ROAD");
             Assert.AreEqual(50000,Threshold(),"A prior Turtle purchase should jump to Solmolt");
             Tap(view,"SHOP");
+            Drag(1);
+            yield return CenterSkin(view,"EMBER",false);
+            Drag(-2);
+            yield return CenterSkin(view,"TURTLE",false);
             var swipe=view.GetComponentInChildren(Runtime("SkinCarouselSwipe"));
-            swipe.GetType().GetMethod("SwipeFromPreview").Invoke(swipe,new object[]{-100f});
+            var wheel=Activator.CreateInstance(pointer,new object[]{null});
+            pointer.GetProperty("scrollDelta").SetValue(wheel,Vector2.down);
+            swipe.GetType().GetMethod("OnScroll").Invoke(swipe,new[]{wheel});
+            yield return CenterSkin(view,"SUN DUCKER",false);
+            Tap(view,"REFRESH");
+            yield return CenterSkin(view,"SUN DUCKER",false);
+            PlayerPrefs.SetInt("ascent.motion",0);
+            Tap(Named(view,"EZ Cards"),"TURTLE");
+            var centered=Named(view,"EZ Cards").transform.Cast<RectTransform>().Single(x=>x.anchoredPosition.x==0);
+            CollectionAssert.Contains(centered.GetComponentsInChildren(Label).Select(Text),"TURTLE");
+            PlayerPrefs.SetInt("ascent.motion",1);
+            Tap(view,"TINTS");
             Assert.IsTrue(view.GetComponentsInChildren(Label).Any(x=>Text(x)=="NOVA TINT"));
             Tap(view,"EMOTES");
             Tap(view,"TIDAL EMOTE");
@@ -537,7 +619,8 @@ public sealed class AscentGalleryTests
             Assert.AreEqual(0,writes,"Browsing, emote previews and Road navigation must not spend or equip");
 
             Tap(view,"SKINS");
-            Tap(view,"SUN DUCKER");
+            yield return CenterSkin(view,"TURTLE");
+            yield return CenterSkin(view,"SUN DUCKER");
             Tap(DetailButton(view,$"{7500:N0} SHARDS"));
             var confirm=DetailButton(view,$"SPEND {7500:N0} SHARDS?");
             Tap(confirm);

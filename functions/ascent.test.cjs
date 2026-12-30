@@ -31,9 +31,12 @@ test("one schedule, unique references and exact road budgets",()=>{
   assert.equal(shop.reduce((n,x)=>n+x.amount,0),52950);
   const stock=[...shop,...skins].filter(x=>x.amount>0);
   const prior={icon:100,emote:200,banner:300,tint:500,trail:1000,pose:1500,rare:2500,epic:5000,
-    turtle:1500,sun_ducker:5000,stripes:5000,burponaut:10000,flipshred:15000,solmolt:15000,nova:10000,ember:10000};
+    turtle:1500,sun_ducker:5000,stripes:5000,burponaut:10000,flipshred:15000,solmolt:15000};
   assert.equal(stock.length,47);
-  for(const item of stock) assert.equal(item.amount,prior[item.id.split("-")[0]]*1.5,item.id);
+  for(const item of stock) {
+    const discounted=item.id==="nova" || item.id==="ember";
+    assert.equal(item.amount,discounted?1000:prior[item.id.split("-")[0]]*1.5,item.id);
+  }
   assert.ok(choices.every(x=>x.amount===0) && skins.find(x=>x.id==="beard").amount===0);
   const p=a.fresh();
   let shards=0;
@@ -322,7 +325,7 @@ integration("server-filled Find Match CPU duels still award trophies",async t=>{
 
 test("pack excess boundary, exact coverage and no spendable catalog",()=>{
   const p=a.fresh();
-  p.earned=130199;
+  p.earned=102199;
   assert.equal(a.allowed(p,500),true);
   assert.equal(a.allowed(p,2600),false);
   p.earned++;
@@ -426,7 +429,7 @@ integration("audit reconstructs both buckets and catches drift and repeated rece
 
 test("yearly budgets at the common drop floor and trophy cap",()=>{
   const stock=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins].reduce((s,item)=>s+item.amount,0);
-  assert.equal(stock,130200);
+  assert.equal(stock,102200);
   for(const [rounds,wins,boxes,total] of [[10,5,451,42565],[20,12,478,73000],[20,20,478,84680]]) {
     const p=a.fresh();
     for(let day=0;day<365;day++)
@@ -520,7 +523,7 @@ integration("character purchases require exact Shard quotes and never consume a 
   const uid=id(),p=a.fresh();
   p.earned=85000; p.paid=50000; p.choices=10;
   await wallet(uid).create(p);
-  for (const [id,price] of [["stripes",7500],["burponaut",15000],["flipshred",22500],["nova",15000],["ember",15000]]) {
+  for (const [id,price] of [["stripes",7500],["burponaut",15000],["flipshred",22500],["nova",1000],["ember",1000]]) {
     for (const stale of [0,price/2,price*2/3])
       await assert.rejects(a.account(db,uid,{action:"buy",id,price:stale,version:1}));
     await assert.rejects(a.account(db,uid,{action:"choose",id,price,version:1}));
@@ -528,12 +531,42 @@ integration("character purchases require exact Shard quotes and never consume a 
   }
   const snapshot=await a.account(db,uid,{action:"read"},true,true);
   assert.deepEqual(snapshot.offers,[]);
-  assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices],[10000,50000,10]);
+  assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices],[38000,50000,10]);
   assert.deepEqual(snapshot.owned,["stripes","burponaut","flipshred","nova","ember"]);
   assert.equal((await wallet(uid).collection("ledger").get()).size,5);
   const legacy=id();
   await wallet(legacy).create({...a.fresh(),owned:["stripes","burponaut","flipshred"]});
   assert.deepEqual((await read(legacy)).owned,["stripes","burponaut","flipshred"]);
+});
+
+integration("Nova and Ember charge 1,000 once for current and legacy quotes",async()=>{
+  for(const skin of ["nova","ember"]) for(const price of [1000,15000]) {
+    const uid=id(),ref=wallet(uid);
+    const buy=quote=>a.account(db,uid,{action:"buy",id:skin,price:quote,version:1});
+    await ref.create({...a.fresh(),earned:999});
+    await assert.rejects(buy(price));
+    await ref.update({earned:1000});
+    for(const stale of [0,500,999,1001,10000,14999]) await assert.rejects(buy(stale));
+    await Promise.all([buy(price),buy(1000)]);
+    const q=await read(uid);
+    assert.deepEqual([q.earned,q.paid,q.owned],[0,0,[skin]]);
+    const receipts=await ref.collection("ledger").get();
+    assert.equal(receipts.size,1);
+    assert.equal(receipts.docs[0].get("earned"),-1000);
+  }
+});
+
+test("historical Nova and Ember receipts still reconcile without changing prices",()=>{
+  const audit=require("./ascent-audit.cjs");
+  for(const skin of ["nova","ember"]) {
+    const reconcile=cost=>audit({snapshot:{...a.fresh(),owned:[skin],paid:25000-cost},ledger:[
+      {eventId:"apple-lot",version:1,paid:25000,time:1},
+      {eventId:"item-"+skin,source:"buy",version:1,id:skin,earned:0,paid:-cost,time:2}
+    ]});
+    for(const price of [1000,10000,15000]) assert.equal(reconcile(price).balance,25000-price);
+    assert.throws(()=>reconcile(999));
+    assert.throws(()=>reconcile(15001));
+  }
 });
 
 integration("early unlocks charge once and leave both milestone badges free",async()=>{
@@ -624,7 +657,7 @@ test("choice credit never exceeds remaining designs and old balances are preserv
 
 integration("concurrent top-ups reserve inventory and stale holds expire without losing orders",async()=>{
   const uid=id(),p=a.fresh();
-  p.earned=130199;
+  p.earned=102199;
   await wallet(uid).create(p);
   const productId="com.alvin.entropy.shards.500";
   const reserve=()=>a.account(db,uid,{action:"intent",id:productId},true,true);
@@ -897,6 +930,20 @@ integration("old paid nodes and pending low rolls remain settled while inserted 
   prior.eventId=prior.id;
   prior.earned=51;
   assert.throws(()=>audit({snapshot:{...p,earned:61},ledger}));
+});
+
+test("QA Shards reconcile only once without purchase or progress credits",()=>{
+  const audit=require("./ascent-audit.cjs");
+  const initial={eventId:"owner-road-v1",version:1,source:"ownerGrant",time:1,paid:0,trophies:50000,
+    drops:Array(353).fill(10),milestones:3850,earned:20000,topUp:12620,choiceCredits:12};
+  const grant={eventId:"owner-shards-20261229",version:1,source:"ownerGrant",time:2,
+    paid:0,trophies:0,drops:[],grants:[],milestones:0,earned:50000,topUp:50000,choiceCredits:0};
+  const snapshot={...a.fresh(),trophies:50000,earned:70000,boxes:353,choices:12};
+  assert.equal(audit({snapshot,ledger:[initial,grant]}).balance,70000);
+  assert.throws(()=>audit({snapshot,ledger:[initial,grant,grant]}),/duplicate/);
+  assert.throws(()=>audit({snapshot,ledger:[grant]}));
+  for(const change of [{earned:50001},{paid:1},{trophies:1},{grants:["turtle"]}])
+    assert.throws(()=>audit({snapshot,ledger:[initial,{...grant,...change}]}));
 });
 
 integration("QA reset preserves previous purchases, full trophies and wallet accounting through all 122 claims",async()=>{

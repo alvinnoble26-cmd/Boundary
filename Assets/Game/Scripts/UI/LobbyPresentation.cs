@@ -60,7 +60,7 @@ public sealed class LobbyPresentation : MonoBehaviour
         SetStatus("OPPONENT CONNECTED");
     }
 
-    public void SetStatus(string value) { if (statusText != null) statusText.text = value ?? string.Empty; }
+    public void SetStatus(string value) { EZTextRoll.Set(statusText, value ?? string.Empty); }
     public void SetProgress(float value) { if (progressLine != null) progressLine.fillAmount = Mathf.Clamp01(value); }
     public void CopyCode() { if (codeText != null) GUIUtility.systemCopyBuffer = codeText.text; }
 

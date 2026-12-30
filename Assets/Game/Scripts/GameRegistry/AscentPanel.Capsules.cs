@@ -61,7 +61,7 @@ public sealed partial class AscentPanel
         for(int i=0;i<levels.Length;i++)
         {
             if(odds[i]==0) continue;
-            if(line.Length>0) line+="     /     ";
+            if(line.Length>0) line+="   •   ";
             line+=$"{levels[i].shards}  ({odds[i]}%)";
         }
         return line;
@@ -164,8 +164,8 @@ public sealed partial class AscentPanel
             54,ranked?Color.Lerp(TierColors[startTier],Snow,.24f):Snow,0,337,850,70);
         var rankDots=ranked ? CapsuleDots(Box(stage,"EZ Opening rank",0,288,172,20),14) : null;
         if(ranked) SetDots(rankDots,startTier+1,26);
-        Text(stage,at>0?$"{AscentCatalog.Chapters[chapter].ToUpperInvariant()}    /    {at:N0} TROPHIES":
-            daily?"FREE    /    10–40 SHARDS":node!=null?"GOAL REWARD":"THE ASCENT",21,IceBlue,0,391,890,34);
+        Text(stage,at>0?$"{AscentCatalog.Chapters[chapter].ToUpperInvariant()}   •   {at:N0} TROPHIES":
+            daily?"10–40 FREE SHARDS":node!=null?"GOAL REWARD":"THE ASCENT",21,IceBlue,0,391,890,34);
         var core=Box(stage,"EZ Core",0,44,520,520);
         var model=core.gameObject.AddComponent<SkinPreview3D>();
         model.BuildReactor(daily?8:chapter,startTier);
@@ -217,7 +217,7 @@ public sealed partial class AscentPanel
         {
             var dir=Directions[done];
             caption.text="SWIPE "+DirectionLabels[done];
-            instruction.text=$"{done} / {drop.Swipes}     •     Swipe anywhere along the arrows";
+            instruction.text=$"{done} OF {drop.Swipes}     •     Swipe anywhere along the arrows";
             float angle=Mathf.Atan2(dir.y,dir.x)*Mathf.Rad2Deg;
             guide.gameObject.SetActive(dir.y==0);
             guide.localScale=new Vector3(dir.x,1,1);

@@ -20,18 +20,24 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     // Start the line in service, with the coach already visible on the diagonal.
     public const double ExpressStartPhase = ExpressDwellSeconds + .45d * ExpressTravelSeconds;
     public const int StopCount = 8;
-    public const float Radius = 121f;
+    public const float Radius = 119.8f;
+    private const float RampFoot = 115f;
     public const float DeckY = -7f;
     public const float RoofHeight = 3.28f;
     public const float DwellSeconds = 2.5f;
     public const float TravelSeconds = 4.3f;
     public const float LapSeconds = StopCount * (TravelSeconds + DwellSeconds);
-    private const float HalfLength = 7.1f;
-    private const float HalfWidth = 2.72f;
+    private const float HalfLength = 8.6f;
+    private const float RoofHalfWidth = 3.05f;
+    private const float RoofHalfLength = 5.4f;
+    private const float WindowZ = RoofHalfWidth - .12f;
+    private const float WindowX = 3.68f;
+    private const float WindowWidth = 2.4f;
+    private const float HalfWidth = 3.55f;
     private const float NoseX = 11.85f;
-    private const float RampHalfWidth = 1.56f;
-    public static readonly Vector3 RampEntrance = new(10.6f, 0f, 0.50f);
-    public static readonly Vector3 RampCrest = new(4.4f, RoofHeight, 0.50f);
+    private const float RampHalfWidth = 1.95f;
+    public static readonly Vector3 RampEntrance = new(10.95f, 0f, .82f);
+    public static readonly Vector3 RampCrest = new(RoofHalfLength, RoofHeight, .82f);
 
     private readonly Rigidbody[] cars = new Rigidbody[CarCount];
     private readonly Pose[] current = new Pose[CarCount];
@@ -74,23 +80,36 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     }
 
     public static Vector3 DockPoint(int stop) =>
-        ColiseumGeometry.Polar(22.5f + stop * (360f / StopCount), 117f, DeckY);
+        ColiseumGeometry.Polar(22.5f + stop * (360f / StopCount), 115.6f, DeckY);
 
 
-    // The straight line meets the actual magenta sphere's west portal. The
-    // coach remains level on its incline. Port and starboard therefore stay walkable.
-    public static Vector3 ExpressTerminal(bool upper) =>
+    // The collision bake contains trim from the original route. Its authored
+    // coordinates are also the reference frame for the new level cabins.
+    private static Vector3 OriginalTerminal(bool upper) =>
         upper ? new Vector3(-11f, ColiseumLandmarks.StationFloor, -114.2f) : new Vector3(-135f, 12.20f, -165f);
 
     private static readonly Vector3 ExpressHeading =
-        Vector3.ProjectOnPlane(ExpressTerminal(true) - ExpressTerminal(false), Vector3.up).normalized;
+        Vector3.ProjectOnPlane(OriginalTerminal(true) - OriginalTerminal(false), Vector3.up).normalized;
     private static Quaternion ExpressYaw => Quaternion.LookRotation(ExpressSide);
     private static readonly Vector3 ExpressSide = Vector3.Cross(ExpressHeading, Vector3.up);
 
-    public static Vector3 ExpressDock(bool upper) => ExpressTerminal(upper) + ExpressSide * 4.78f;
+    private const float WalkHalfWidth = 1.9f;
+    private const float BerthOffset = HalfWidth + .22f + WalkHalfWidth;
+    private const float GuideHalfWidth = 3.28f;
+    private const float PadStart = 10f;
+    private const double ChargeSeconds = 1.65d;
+    private const double LaunchPhase = ExpressUpperArrival + ExpressDwellSeconds;
+    private const double BurstSeconds = .52d;
+
+    private static readonly Vector3 RouteOffset = -ExpressSide * 4.8f - ExpressHeading * 2.5f;
+
+    public static Vector3 ExpressTerminal(bool upper) =>
+        OriginalTerminal(upper) + RouteOffset + (upper ? Vector3.zero : Vector3.up * 1.7f);
+
+    public static Vector3 ExpressDock(bool upper) => ExpressTerminal(upper) + ExpressSide * BerthOffset;
 
     private static readonly float ExpressRun =
-        Vector3.ProjectOnPlane(ExpressTerminal(true) - ExpressTerminal(false), Vector3.up).magnitude;
+        Vector3.ProjectOnPlane(OriginalTerminal(true) - OriginalTerminal(false), Vector3.up).magnitude;
     private const float EntryGrade = 0.09f;
     private const float FinalGrade = 0.74f;
     private const float GradeTransition = 23f;
@@ -104,27 +123,27 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 
     // Integrate a linear change in grade. This keeps the car below the entire
     // pedestrian span, then climbs to the upper concourse without a pitch discontinuity.
-    public static Vector3 ExpressTrack(float fraction)
+    private static Vector3 Grade(float fraction)
     {
         float t = Mathf.Clamp01(fraction), run = t * ExpressRun;
-        Vector3 a = ExpressTerminal(false), b = ExpressTerminal(true);
+        Vector3 a = OriginalTerminal(false), b = OriginalTerminal(true);
         float middle = ExpressRun - (b.y - a.y - EntryGrade * ExpressRun) / (FinalGrade - EntryGrade);
         float within = run - (middle - 0.5f * GradeTransition);
         float bend = Mathf.Clamp(within, 0, GradeTransition);
         Vector3 point = Vector3.LerpUnclamped(a, b, t);
         point.y = a.y + EntryGrade * run + (FinalGrade - EntryGrade) *
             (bend * bend / (2f * GradeTransition) + Mathf.Max(0, within - GradeTransition));
-        return point + ExpressClearanceOffset(t);
+        return point;
     }
 
-    public static Vector3 ExpressWalkPoint(float fraction)
+    private static Vector3 OriginalWalk(float fraction)
     {
         float t = Mathf.Clamp01(fraction);
-        Vector3 start = ExpressDock(false) + ExpressHeading * 7f;
-        Vector3 end = ExpressDock(true) - ExpressHeading * 2.4f;
+        Vector3 start = OriginalTerminal(false) + ExpressSide * 4.78f + ExpressHeading * 7f;
+        Vector3 end = OriginalTerminal(true) + ExpressSide * 4.78f - ExpressHeading * 2.4f;
         Vector3 point = Vector3.LerpUnclamped(start, end, t);
         float recess = Mathf.Min(1f, Mathf.Min(t / 0.15f, (1f - t) / 0.4f));
-        point.y = ExpressTrack(t).y - 1.5f * recess;
+        point.y = Grade(t).y - 1.5f * recess;
         point += ExpressClearanceOffset(t);
         // Keep the maintenance path flush where it crosses the outer pedestrian ring.
         float radius = new Vector2(point.x, point.z).magnitude;
@@ -134,15 +153,47 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         return point;
     }
 
-    private static Vector3 GuideHead(float t)
+    private static Vector3 OriginalGuide(float t)
     {
-        Vector3 point = ExpressTrack(t);
+        Vector3 point = Grade(t) + ExpressClearanceOffset(t);
         // Only the lower undercarriage sits over the girder. A coach is level, so
         // allow extra stand-off under its nose where the guide climbs steeply.
         // This piece of guide is already under the nose while the coach center
         // is still downhill. Looking ahead gives zero clearance at the terminal.
-        float rise = point.y-ExpressTrack(Mathf.Max(0,t-NoseX/ExpressRun)).y;
+        float rise = point.y-Grade(Mathf.Max(0,t-NoseX/ExpressRun)).y;
         point.y -= 1.22f + rise;
+        return point;
+    }
+
+    // The lower deck passes over the promenade; the west bend stays outside
+    // the tower on the middle ring. The level coach never yaws into its walkway.
+    public static Vector3 ExpressTrack(float fraction)
+    {
+        float t = Mathf.Clamp01(fraction);
+        Vector3 point = Grade(t) + RouteOffset;
+        point.y += 1.7f * (1f - Mathf.SmoothStep(0, 1, t / .48f));
+        float outwards = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.12f, .29f, t));
+        float back = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.38f, .76f, t));
+        return point - ExpressSide * (12f * outwards * (1f - back));
+    }
+
+    public static Vector3 ExpressWalkPoint(float fraction)
+    {
+        float t = Mathf.Clamp01(fraction);
+        float along = Mathf.Lerp(7f, ExpressRun - 2.4f, t);
+        float u = along / ExpressRun;
+        Vector3 point = ExpressTrack(u) + ExpressSide * BerthOffset;
+        // Ease into each landing with a level joint. The shoulder stays below
+        // the level nose where the car cuts across the inside of a bend.
+        float recess = Mathf.Min(1f, Mathf.Min(t / .14f, (1f - t) / .32f));
+        point.y = ExpressTrack(t).y - 1.55f * recess;
+        return point;
+    }
+
+    private static Vector3 GuideHead(float t)
+    {
+        Vector3 point = ExpressTrack(t);
+        point.y = ExpressTrack(t - NoseX / ExpressRun).y - 1.17f;
         return point;
     }
 
@@ -159,7 +210,13 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         Vector3 high = ExpressTerminal(true), low = ExpressTerminal(false);
         Vector3 departure = new Vector3(high.x, 65f, high.z);
         Vector3 arrival = new Vector3(low.x, 65f, low.z);
-        if (t <= 3f) return Vector3.Lerp(high, departure, Mathf.SmoothStep(0, 1, t / 3f));
+        if (t <= 3f)
+        {
+            // A short impulse off the charged plate, then brake into the overhead rails.
+            float uJump = t / 3f;
+            float rise = 1f - (1f - uJump) * (1f - uJump) * (1f - uJump);
+            return Vector3.Lerp(high, departure, rise);
+        }
         if (t >= 40f) return Vector3.Lerp(arrival, low, Mathf.SmoothStep(0, 1, (t - 40f) / 4f));
 
         // Two seconds of acceleration and braking, with constant cruise speed between.
@@ -173,7 +230,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         Vector3 high = ExpressTerminal(true), low = ExpressTerminal(false);
         float angle = Vector3.SignedAngle(new Vector3(high.x, 0, high.z), new Vector3(low.x, 0, low.z), Vector3.up);
         Vector3 radial = new Vector3(high.x, 0, high.z);
-        float radius = Mathf.SmoothStep(radial.magnitude, 176f, u * 11f);
+        float radius = Mathf.SmoothStep(radial.magnitude, 180f, u * 11f);
         radius = Mathf.SmoothStep(radius, new Vector2(low.x, low.z).magnitude, (u - .95f) * 20f);
         return Vector3.up * 65f + Quaternion.AngleAxis((360f + angle) * u, Vector3.up) * radial.normalized * radius;
     }
@@ -184,7 +241,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         var bus = geo.Root.gameObject.AddComponent<ColiseumHoverBus>();
         Active = bus;
         for (int i = 0; i < StopCount; i++) BuildDock(geo, 22.5f + i * (360f / StopCount));
-        geo.BuildStation(BuildExpressLine);
+        geo.BuildStation(bus.BuildExpressLine);
+        if (geo.RendersCity) bus.BuildCharger(geo);
         BuildGuideway(geo);
         BuildExpressRails(geo);
         for (int i = 0; i < CarCount; i++)
@@ -197,7 +255,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             body.useGravity = false;
             body.interpolation = RigidbodyInterpolation.None;
             bus.cars[i] = body;
-            bus.BuildCabin(cabin, geo, i % OrbitalCarCount);
+            bus.BuildCabin(cabin, geo, i);
         }
         bus.SetClock(0, 0d);
     }
@@ -207,7 +265,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         Quaternion yaw = Quaternion.Euler(0, angle, 0);
         const float threshold = 110.25f;
         Vector3 high = ColiseumGeometry.Polar(angle, threshold, -3f);
-        Vector3 low = ColiseumGeometry.Polar(angle, 116.4f, DeckY);
+        Vector3 low = ColiseumGeometry.Polar(angle, RampFoot, DeckY);
         Vector3 slope = low - high;
         Quaternion incline = Quaternion.LookRotation(slope.normalized, Vector3.up);
         Vector3 rampMid = (high + low) * 0.5f;
@@ -216,8 +274,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         geo.Box(rampMid - incline * Vector3.up * 0.18f, new Vector3(9.2f, 0.36f, slope.magnitude),
             incline, ColiseumFinish.Slate, true);
         const float outerLip = Radius - HalfWidth - 0.18f;
-        Vector3 platform = ColiseumGeometry.Polar(angle, (116.4f + outerLip) * 0.5f, DeckY);
-        geo.Box(platform - Vector3.up * 0.18f, new Vector3(9.2f, 0.36f, outerLip - 116.4f),
+        Vector3 platform = ColiseumGeometry.Polar(angle, (RampFoot + outerLip) * 0.5f, DeckY);
+        geo.Box(platform - Vector3.up * 0.18f, new Vector3(9.2f, 0.36f, outerLip - RampFoot),
             yaw, ColiseumFinish.Metal, true);
         if (!geo.Visuals) return;
         // The short fins flank the exit; its center stays completely open to the cabin.
@@ -234,65 +292,29 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     }
 
 
-    private static void BuildExpressLine(ColiseumGeometry geo)
+    private static void ExcludeOldTrim(ColiseumGeometry geo)
     {
         static void Span(ColiseumGeometry g, Vector3 from, Vector3 to, float width,
-            float thickness, ColiseumFinish finish, bool solid)
+            float thickness, ColiseumFinish finish)
         {
             Vector3 line = to - from;
             Quaternion pitch = Quaternion.LookRotation(line, Vector3.up);
             g.Box((from + to) * 0.5f - pitch * Vector3.up * (thickness * 0.5f),
-                new Vector3(width, thickness, line.magnitude), pitch, finish, solid);
+                new Vector3(width, thickness, line.magnitude), pitch, finish);
         }
 
-        Vector3 platformA = ExpressDock(false), platformB = ExpressDock(true);
+        // Retire the old trim from the shipped collision bake on both peers.
+        // Reserve its batch positions so unrelated tower faces retain their IDs.
+        geo.OmittingDetails = true;
         foreach (bool high in new[] { false, true })
+            geo.Box(OriginalTerminal(high) + ExpressSide * 4.78f - ExpressSide * 1.68f + Vector3.up * .025f,
+                new Vector3(13f, .05f, .14f), ExpressYaw, ColiseumFinish.Cyan);
+        Vector3 lip = ExpressSide * 1.9f, down = Vector3.down * .7f;
+        for (int i = 0; i < 48; i++)
         {
-            Vector3 dock = high ? platformB : platformA;
-            // A side-loading platform clears the rotating ground contact bounds by
-            // 0.16 units. The far end curls past the nose and into the hub foyer.
-            if (high)
-            {
-                // Join the west walkway exactly at its south edge, without overlapping deck faces.
-                Vector3 start = dock - ExpressHeading * 2.4f;
-                Vector3 left = start - ExpressSide * 1.9f, right = start + ExpressSide * 1.9f;
-                Vector3 End(Vector3 p) => p + ExpressHeading * ((-107.95f - p.z) / ExpressHeading.z);
-                geo.Quad(left, right, End(right), End(left), ColiseumFinish.Obsidian, true);
-            }
-            else
-                geo.Box(dock - Vector3.up * .22f, new Vector3(14f, .44f, 3.8f),
-                    ExpressYaw, ColiseumFinish.Slate, true);
-            if (geo.Visuals)
-            {
-                geo.Box(dock - ExpressSide * 1.68f + Vector3.up * 0.025f,
-                    new Vector3(13f, 0.05f, 0.14f), ExpressYaw, ColiseumFinish.Cyan);
-            }
-        }
-        // Walk, shoot or race the coach along the maintenance deck beside its path.
-        Vector3 sideLip = ExpressSide * 1.9f;
-        const int panels = 48;
-        for (int segment = 0; segment < panels; segment++)
-        {
-            Vector3 a = ExpressWalkPoint(segment / (float)panels), b = ExpressWalkPoint((segment + 1) / (float)panels);
-            // One continuous exposed surface. It has no internal collider end faces
-            // between adjacent uphill and downhill segments for a capsule to catch.
-            geo.Quad(a - sideLip, a + sideLip, b + sideLip, b - sideLip, ColiseumFinish.Obsidian, true);
-            if (!geo.Visuals) continue;
-            Vector3 down = Vector3.down * 0.70f;
-            geo.Quad(a + sideLip, a + sideLip + down, b + sideLip + down, b + sideLip, ColiseumFinish.Edge);
-            geo.Quad(a - sideLip, b - sideLip, b - sideLip + down, a - sideLip + down, ColiseumFinish.Edge);
-        }
-
-        // Keep the promenade end above the deck trim as it rises to the dock.
-        AccessRamp(platformA + ExpressSide * 4.6f - Vector3.up * .08f,
-            platformA + ExpressSide * 1.9f, 8.6f, .32f);
-
-        void AccessRamp(Vector3 from, Vector3 to, float width, float thickness)
-        {
-            Vector3 run = to - from;
-            Quaternion pitch = Quaternion.LookRotation(run, Vector3.up);
-            geo.RampBox((from + to) * .5f - pitch * Vector3.up * (thickness * .5f),
-                new Vector3(width, thickness, run.magnitude), pitch);
+            Vector3 a = OriginalWalk(i / 48f), b = OriginalWalk((i + 1) / 48f);
+            geo.Quad(a + lip, a + lip + down, b + lip + down, b + lip, ColiseumFinish.Edge);
+            geo.Quad(a - lip, b - lip, b - lip + down, a - lip + down, ColiseumFinish.Edge);
         }
         static Vector3 ClearOuterPromenade(Vector3 point)
         {
@@ -304,20 +326,184 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 
         for (int strip = 0; strip < 40; strip++)
         {
-            Vector3 a = GuideHead(strip / 40f), b = GuideHead((strip + 1) / 40f);
+            Vector3 a = OriginalGuide(strip / 40f), b = OriginalGuide((strip + 1) / 40f);
             // Sink the girder under the pedestrian crossing without moving the coach or the dock.
             a = ClearOuterPromenade(a);
             b = ClearOuterPromenade(b);
-            Span(geo, a, b, 6.32f, 1.1f, ColiseumFinish.Obsidian, true);
-            Span(geo, a - Vector3.up * 1.1f, b - Vector3.up * 1.1f, 3.2f, 0.82f, ColiseumFinish.Edge, false);
+
+            Span(geo, a - Vector3.up * 1.1f, b - Vector3.up * 1.1f, 3.2f, 0.82f, ColiseumFinish.Edge);
             foreach (int side in BothSides)
             {
                 Vector3 rim = ExpressSide * (side * 2.9f);
-                Span(geo, a + rim + Vector3.up*.023f, b + rim + Vector3.up*.023f, 0.26f, 0.12f, ColiseumFinish.Edge, false);
+                Span(geo, a + rim + Vector3.up*.023f, b + rim + Vector3.up*.023f, 0.26f, 0.12f, ColiseumFinish.Edge);
                 Span(geo, a + rim + Vector3.up * 0.055f, Vector3.Lerp(a,b,0.38f) + rim + Vector3.up * 0.055f,
-                    0.095f, 0.05f, ColiseumFinish.Cyan, false);
+                    0.095f, 0.05f, ColiseumFinish.Cyan);
             }
         }
+        geo.OmittingDetails = false;
+    }
+
+    private void BuildExpressLine(ColiseumGeometry geo)
+    {
+        if (geo.Fracture) ExcludeOldTrim(geo);
+        Vector3 low = ExpressDock(false), high = ExpressDock(true);
+        Vector3 lip = ExpressSide * WalkHalfWidth;
+        geo.FinishedPanel(low - Vector3.up * .22f, new Vector3(14f, .44f, WalkHalfWidth * 2),
+            ExpressYaw, ColiseumFinish.Slate);
+        Vector3 start = high - ExpressHeading * 2.4f;
+        Vector3 left = start - lip, right = start + lip;
+        Vector3 end = high + ExpressHeading * 4f;
+        geo.Quad(left, right, end + lip, end - lip, ColiseumFinish.Obsidian, true);
+        geo.Quad(end - lip, end + lip, new Vector3(-11.5f, high.y, -107.95f),
+            new Vector3(-2.5f, high.y, -107.95f), ColiseumFinish.Obsidian, true);
+
+        Vector3 approach = low + lip + ExpressSide * 4.5f;
+        approach.y = 12.08f;
+        Vector3 run = low + lip - approach;
+        Quaternion pitch = Quaternion.LookRotation(run, Vector3.up);
+        geo.RampBox(approach + run * .5f - pitch * Vector3.up * .16f,
+            new Vector3(9.6f, .32f, run.magnitude), pitch);
+
+        // Adjacent strips share their entire end edge, including on a bend.
+        // The guide and pedestrian shoulder have disjoint lateral intervals.
+        void Strip(Vector3 a, Vector3 b, float width, float depth, ColiseumFinish finish)
+        {
+            Vector3 side = ExpressSide * width, drop = Vector3.down * depth;
+            geo.Quad(a - side, a + side, b + side, b - side, finish, true);
+            geo.Quad(a + side, a + side + drop, b + side + drop, b + side, ColiseumFinish.Edge, true);
+            geo.Quad(a - side, b - side, b - side + drop, a - side + drop, ColiseumFinish.Edge, true);
+            geo.Quad(a - side + drop, b - side + drop, b + side + drop, a + side + drop, ColiseumFinish.Edge, true);
+        }
+
+        var lights = geo.RendersCity ? new CoachMesh() : null;
+        const int panels = 64;
+        float limit = 1f - PadStart / ExpressRun;
+        for (int i = 0; i < panels; i++)
+        {
+            float a = i / (float)panels, b = (i + 1) / (float)panels;
+            Strip(ExpressWalkPoint(a), ExpressWalkPoint(b), WalkHalfWidth, .42f, ColiseumFinish.Obsidian);
+            Vector3 from = GuideHead(a * limit), to = GuideHead(b * limit);
+            Strip(from, to, GuideHalfWidth, .34f, ColiseumFinish.Slate);
+            if (lights == null) continue;
+            foreach (int side in BothSides)
+            {
+                Vector3 trim = ExpressSide * (side * (GuideHalfWidth - .18f)) + Vector3.up * .045f;
+                lights.Beam(from + trim, Vector3.Lerp(from, to, .81f) + trim, .08f);
+            }
+        }
+        if (lights != null) Attach(geo.Root, lights,
+            geo.Material(ColiseumFinish.Cyan), "Express running lights");
+        Vector3 pad = PadCenter;
+        geo.FinishedPanel(pad - Vector3.up * .36f, new Vector3(PadStart * 2f, .72f, 7.1f),
+            ExpressYaw, ColiseumFinish.Metal);
+    }
+
+    private static Vector3 PadCenter => GuideHead(1f - PadStart / ExpressRun) + ExpressHeading * PadStart;
+    private Transform inductionWave, chargeColumns;
+    private readonly MeshRenderer[] expressLights = new MeshRenderer[ExpressCarCount];
+    private Material coilLight, runningLight;
+    private int chargingCar = -1;
+    private float liftGap;
+
+    private void BuildCharger(ColiseumGeometry geo)
+    {
+        var pad = Child(transform, "Sphere induction platform");
+        pad.SetLocalPositionAndRotation(PadCenter, ExpressYaw);
+        liftGap = ExpressTerminal(true).y - PadCenter.y;
+        var alloy = new Material(geo.Material(ColiseumFinish.Metal)) { name = "Induction ceramic alloy" };
+        alloy.SetColor("_BaseColor", new Color32(35, 25, 61, 255));
+        alloy.SetFloat("_ArmorSheen", .85f);
+        coilLight = new Material(geo.Material(ColiseumFinish.Magenta)) { name = "Express charging coils" };
+        var lifetime = geo.Root.GetComponent<ColiseumMeshLifetime>();
+        lifetime.Own(alloy);
+        lifetime.Own(coilLight);
+
+        var tiles = new CoachMesh();
+        var traces = new CoachMesh();
+        var coils = new CoachMesh();
+        for (int i = -4; i <= 4; i++)
+        {
+            tiles.Panel(new Vector3(i * 2.2f, .04f, 0), new Vector3(2.12f, .08f, 6.94f), .3f);
+            foreach (int side in BothSides)
+            {
+                traces.Panel(new Vector3(i * 2.2f, .105f, side * 3.26f), new Vector3(1.77f, .05f, .11f));
+                if (Mathf.Abs(i) >= 2)
+                    coils.Beam(new Vector3(i * 2.2f, .14f, side * 2.6f),
+                        new Vector3(i * 2.2f - Mathf.Sign(i) * 1.24f, .14f, 0), .15f);
+            }
+        }
+        // The boarding apron repeats the circuit pattern at the passenger's feet.
+        for (int i = 0; i < 6; i++)
+        {
+            float x = -1.57f + i * 1.65f;
+            tiles.Panel(new Vector3(x, liftGap + .014f, BerthOffset), new Vector3(1.58f, .028f, 3.72f));
+            coils.Panel(new Vector3(x, liftGap + .043f, BerthOffset - 1.63f), new Vector3(1.41f, .03f, .16f));
+            foreach (int side in BothSides)
+                traces.Beam(new Vector3(x + side * .52f, liftGap + .061f, BerthOffset + .55f),
+                    new Vector3(x, liftGap + .061f, BerthOffset - .32f), .08f);
+        }
+        var wave = new CoachMesh();
+        const int segments = 36;
+        for (int i = 0; i < segments; i++)
+        {
+            float a = 2f * Mathf.PI * i / segments, b = 2f * Mathf.PI * (i + 1) / segments;
+            Vector3 u = new(Mathf.Cos(a), 0, Mathf.Sin(a)), v = new(Mathf.Cos(b), 0, Mathf.Sin(b));
+            Vector3 up = Vector3.up * .15f;
+            coils.Beam(up + u * 2.87f, up + v * 2.87f, .16f);
+            if (i % 6 != 0) traces.Beam(up + u * 2.38f, up + v * 2.38f, .085f);
+            wave.Beam(u * 2.7f, v * 2.7f, .115f);
+        }
+        var columns = new CoachMesh();
+        foreach (int side in BothSides)
+        for (int i = -3; i <= 3; i++)
+            columns.Panel(new Vector3(i * 2.58f, .5f, side * 3.39f), new Vector3(.095f, 1f, .095f));
+        Attach(pad, tiles, alloy, "Capacitor plates");
+        Attach(pad, traces, geo.Material(ColiseumFinish.Cyan), "Power feeds");
+        Attach(pad, coils, coilLight, "Induction coils");
+        inductionWave = Attach(pad, wave, coilLight, "Magnetic pulse");
+        chargeColumns = Attach(pad, columns, coilLight, "Energy columns");
+        runningLight = geo.Material(ColiseumFinish.Cyan);
+    }
+
+    private void UpdateCharger(double seconds)
+    {
+        // Evaluate the same epoch as the car so freezes and late observers see
+        // the right part of the pulse without timers, RPCs or particle replay.
+        int active = -1;
+        double sinceLaunch = double.MaxValue;
+        for (int i = ExpressCar; i < CarCount; i++)
+        {
+            double delta = ExpressPhase(i, seconds) - LaunchPhase;
+            if (delta < -ChargeSeconds || delta >= BurstSeconds) continue;
+            sinceLaunch = delta;
+            active = i - ExpressCar;
+            break;
+        }
+        // Echo the field on the cabin floor strips and ceiling for riders.
+        if (active != chargingCar)
+        {
+            if (chargingCar >= 0) expressLights[chargingCar].sharedMaterial = runningLight;
+            if (active >= 0) expressLights[active].sharedMaterial = coilLight;
+            chargingCar = active;
+        }
+        bool visible = active >= 0;
+        if (visible != chargeColumns.gameObject.activeSelf)
+        {
+            chargeColumns.gameObject.SetActive(visible);
+            inductionWave.gameObject.SetActive(visible);
+            if (!visible) coilLight.SetFloat("_Emission", .65f);
+        }
+        if (!visible) return;
+        float charge = Mathf.Clamp01(1f + (float)(sinceLaunch / ChargeSeconds));
+        float burst = Mathf.Clamp01((float)(sinceLaunch / BurstSeconds));
+        float pulse = Mathf.Repeat(charge * (2 + 2 * charge), 1f);
+        float power = charge * (1f - burst);
+        coilLight.SetFloat("_Emission", .65f + power * (2.6f + .65f * Mathf.Cos(pulse * Mathf.PI * 2f)));
+        float height = liftGap - 1.1f;
+        chargeColumns.localScale = new Vector3(power, height * charge * charge + burst * 12f, power);
+        inductionWave.localPosition = Vector3.up * (.3f + (sinceLaunch < 0 ? pulse * height : height + 14f * burst));
+        float radius = (1f - burst) * (.82f + .36f * charge);
+        inductionWave.localScale = new Vector3(2.45f * radius, 1f, radius);
     }
 
     private static readonly int[] BothSides = { -1, 1 };
@@ -335,8 +521,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             Vector3 side = Vector3.Cross(tangent.normalized, Vector3.up) * 1.65f;
             Vector3 left = center - side, right = center + side;
             // Leave the full swept length of the coach clear during vertical travel.
-            // Four spans at the upper berth and three at the lower berth cross the shafts.
-            if (i > 0 && (i <= 4 || i > segments - 3))
+            // Leave a gap through both shafts for the wider coaches.
+            if (i > 0 && (i <= 5 || i > segments - 6))
             {
                 geo.ReserveAlloyFaces(center, 5 * 12); // Two rails, two light strips and one tie.
             }
@@ -357,8 +543,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             Vector3 dock = ExpressTerminal(end > 0);
             foreach (int side in BothSides)
             {
-                Vector3 shaft = dock + ExpressHeading * (side * 6f) - ExpressSide * 3.6f;
-                Vector3 top = shaft + Vector3.up * (65f - shaft.y);
+                Vector3 shaft = dock + ExpressHeading * (side * 6f) - ExpressSide * 4.7f;
+                Vector3 top = shaft + Vector3.up * (63.25f - shaft.y);
                 geo.RailBeam(shaft, top, .44f, ColiseumFinish.Slate);
                 Vector3 trim = ExpressSide * .24f;
                 geo.RailBeam(shaft + trim, top + trim, .14f, ColiseumFinish.Magenta);
@@ -388,7 +574,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 
     private static readonly float[] GuideRadii = { Radius - 1.22f, Radius + 1.22f };
 
-    private void BuildCabin(Transform cabin, ColiseumGeometry geo, int service)
+    private void BuildCabin(Transform cabin, ColiseumGeometry geo, int car)
     {
         var hull = geo.Visuals ? new CoachMesh() : null;
         var frame = geo.Visuals ? new CoachMesh() : null;
@@ -397,8 +583,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         // Step up via the tapered front landing. Both long sides and the sightline
         // through the center stay open; the roof is an independent grounding surface.
         Surface(cabin, "Cabin deck", (NoseX - HalfLength) * 0.5f, 0, NoseX + HalfLength, HalfWidth * 2, 0.36f, hull);
-        Surface(cabin, "Cabin roof", 0, RoofHeight, 8.8f, 4.48f, 0.18f, hull);
-        // The wider near flank of the deck leads to the foot of a 28-degree
+        Surface(cabin, "Cabin roof", 0, RoofHeight, RoofHalfLength * 2, RoofHalfWidth * 2, 0.18f, hull);
+        // The wider near flank of the deck leads to the foot of a 31-degree
         // ramp. A rider can run all the way onto the roof with ordinary stick input.
         Vector3 rampDirection = RampCrest - RampEntrance;
         Quaternion incline = Quaternion.LookRotation(rampDirection, Vector3.up);
@@ -426,34 +612,34 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             child.gameObject.layer=3;
             child.gameObject.AddComponent<BoxCollider>().size=size;
         }
-        Support("Lower coach hull",new Vector3(0,-.48f,0),new Vector3(13.25f,.38f,4.84f));
+        Support("Lower coach hull",new Vector3(0,-.48f,0),new Vector3(16.6f,.38f,6.5f));
         Support("Coach keel",new Vector3(0,-.75f,0),new Vector3(9.5f,.22f,3.28f));
         for(int side=-1;side<=1;side+=2)
-            Support("Coach sill",new Vector3(0,-.2f,side*HalfWidth),new Vector3(12.9f,.65f,.10f));
+            Support("Coach sill",new Vector3(0,-.2f,side*HalfWidth),new Vector3(16.65f,.38f,.10f));
         for(int bay=-1;bay<=1;bay+=2)
-            Support("Side window",new Vector3(bay*2.58f,1.64f,2.12f),new Vector3(2.24f,2.03f,.075f));
-        Support("End window",new Vector3(-4.55f,1.70f,0),new Vector3(.085f,1.98f,3.72f));
+            Support("Side window",new Vector3(bay*WindowX,1.64f,WindowZ),new Vector3(WindowWidth,2.03f,.075f));
+        Support("End window",new Vector3(-5.6f,1.70f,0),new Vector3(.085f,1.98f,5.64f));
         if (!geo.Visuals) return;
-        hull.Panel(new Vector3(0, -0.48f, 0), new Vector3(13.25f, 0.38f, 4.84f), 0.9f);
+        hull.Panel(new Vector3(0, -0.48f, 0), new Vector3(16.6f, 0.38f, 6.5f), 0.9f);
         hull.Panel(new Vector3(0, -0.75f, 0), new Vector3(9.5f, 0.22f, 3.28f), 0.75f);
         for (int side = -1; side <= 1; side += 2)
         {
             float z = side * HalfWidth;
             // Match the reference coaches' bright cyan panels, with a dark rim and
             // mullions. These sit below the floor, outside the open passenger lane.
-            frame.Panel(new Vector3(0, -0.20f, z), new Vector3(12.9f, 0.65f, 0.10f));
+            frame.Panel(new Vector3(0, -0.20f, z), new Vector3(16.65f, 0.38f, 0.10f));
             for (int bay = -2; bay <= 2; bay++)
-                lamp.Panel(new Vector3(bay * 2.36f, -0.17f, z + side * 0.08f),
-                    new Vector3(2.10f, 0.34f, 0.08f));
+                lamp.Panel(new Vector3(bay * 3.06f, -0.17f, z + side * 0.08f),
+                    new Vector3(2.74f, 0.27f, 0.08f));
             // The glowing clerestory frames a two-unit-tall, uninterrupted opening.
             for (int bay = -2; bay <= 2; bay++)
-                lamp.Panel(new Vector3(bay * 1.62f, RoofHeight - 0.43f, side * 2.16f),
-                    new Vector3(1.45f, 0.39f, 0.08f));
-            lamp.Panel(new Vector3(0, RoofHeight - 0.08f, side * 2.24f), new Vector3(8.15f, 0.075f, 0.08f));
+                lamp.Panel(new Vector3(bay * 2.04f, RoofHeight - 0.43f, side * (RoofHalfWidth - .08f)),
+                    new Vector3(1.87f, 0.39f, 0.08f));
+            lamp.Panel(new Vector3(0, RoofHeight - 0.08f, side * RoofHalfWidth), new Vector3(10.35f, 0.075f, 0.08f));
             for (int end = -1; end <= 1; end += 2)
             {
-                frame.Beam(new Vector3(end * 5.65f, 0, side * 2.18f),
-                    new Vector3(end * 4.27f, RoofHeight - 0.10f, side * 2.09f), 0.19f);
+                frame.Beam(new Vector3(end * 6.85f, 0, side * RoofHalfWidth),
+                    new Vector3(end * 5.27f, RoofHeight - 0.10f, side * WindowZ), 0.19f);
                 gold.Panel(new Vector3(end * 6.7f, -0.12f, side * 1.86f), new Vector3(0.48f, 0.2f, 0.32f));
             }
         }
@@ -462,21 +648,21 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         var panes = new CoachMesh();
         for (int bay = -1; bay <= 1; bay+=2)
         {
-            float x = 2.58f * bay;
-            const float z = 2.12f;
-            panes.Panel(new Vector3(x, 1.64f, z), new Vector3(2.24f, 2.03f, 0.075f));
+            float x = WindowX * bay;
+            const float z = WindowZ;
+            panes.Panel(new Vector3(x, 1.64f, z), new Vector3(WindowWidth, 2.03f, 0.075f));
             for (int edge = -1; edge <= 1; edge += 2)
-                frame.Panel(new Vector3(x + edge * 1.16f, 1.67f, z - 0.02f),
+                frame.Panel(new Vector3(x + edge * 1.24f, 1.67f, z - 0.02f),
                     new Vector3(0.11f, 2.30f, 0.16f));
-            lamp.Panel(new Vector3(x, 0.57f, z - 0.03f), new Vector3(2.27f, 0.11f, 0.15f));
+            lamp.Panel(new Vector3(x, 0.57f, z - 0.03f), new Vector3(2.43f, 0.11f, 0.15f));
             lamp.Panel(new Vector3(x - 1.075f, 1.64f, z - 0.07f), new Vector3(0.045f, 1.97f, 0.06f));
         }
         // A short bank of end glass still leaves both boarding flanks fully open.
-        panes.Panel(new Vector3(-4.55f, 1.70f, 0f), new Vector3(0.085f, 1.98f, 3.72f));
-        frame.Panel(new Vector3(-4.55f, 1.68f, 0), new Vector3(0.18f, 2.13f, 0.16f));
+        panes.Panel(new Vector3(-5.6f, 1.70f, 0f), new Vector3(0.085f, 1.98f, 5.64f));
+        frame.Panel(new Vector3(-5.6f, 1.68f, 0), new Vector3(0.18f, 2.13f, 0.16f));
         for (int stripe = -1; stripe <= 1; stripe += 2)
         {
-            lamp.Panel(new Vector3(0, -0.39f, stripe * 2.78f), new Vector3(12.1f, 0.12f, 0.10f));
+            lamp.Panel(new Vector3(0, -0.39f, stripe * (HalfWidth + .06f)), new Vector3(16.1f, 0.12f, 0.10f));
             lamp.Panel(new Vector3(0, 0.014f, stripe * 1.42f), new Vector3(9.1f, 0.026f, 0.17f));
         }
         if (!coachGlass)
@@ -491,7 +677,9 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         Attach(cabin, panes, coachGlass, "Inscribed cyan glazing");
         Attach(cabin, hull, geo.Material(ColiseumFinish.Slate), "Armored hull");
         Attach(cabin, frame, geo.Material(ColiseumFinish.Obsidian), "Window framing");
-        Attach(cabin, lamp, geo.Material(ColiseumFinish.Cyan), "Cabin lighting");
+        Transform lights = Attach(cabin, lamp, geo.Material(ColiseumFinish.Cyan), "Cabin lighting");
+        if (car >= ExpressCar) expressLights[car - ExpressCar] = lights.GetComponent<MeshRenderer>();
+        int service = car % OrbitalCarCount;
         var marker = service == 0 ? ColiseumFinish.Gold : service == 1 ? ColiseumFinish.Magenta : ColiseumFinish.Violet;
         Attach(cabin, gold, geo.Material(marker), "Marker lights");
     }
@@ -510,7 +698,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         skin?.Panel(center, size, 0.28f);
     }
 
-    private void Attach(Transform root, CoachMesh skin, Material finish, string name)
+    private Transform Attach(Transform root, CoachMesh skin, Material finish, string name)
     {
         var child = Child(root, name).gameObject;
         Mesh mesh = skin.Make(name);
@@ -520,6 +708,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         renderer.sharedMaterial = finish;
         renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         renderer.receiveShadows = false;
+        return child.transform;
     }
 
     private static Transform Child(Transform parent, string name)
@@ -530,23 +719,61 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     }
 
     private readonly AudioSource[] motors = new AudioSource[CarCount];
+    private readonly AudioSource[] induction = new AudioSource[CarCount];
     private readonly bool[] underway = new bool[CarCount];
+    private readonly float[] thrust = new float[CarCount];
+    private float motorStepSeconds;
+
     private void LateUpdate()
     {
         var listener = BoundaryHUD.Listener;
+        bool audible = listener && !listener.Respawning && hasClock && Time.timeScale > 0 && SfxManager.Audible;
+        float blend = 1f - Mathf.Exp(-10f * Time.deltaTime);
         for (int i = 0; i < CarCount; i++)
         {
             if (!cars[i]) continue;
             var pos = current[i].position;
-            bool near = listener && hasClock && Time.timeScale > 0 &&
-                (listener.transform.position - pos).sqrMagnitude < 48 * 48;
-            bool moving = (pos - previous[i].position).sqrMagnitude > .000001f;
-            if (near && moving != underway[i])
-                SfxManager.At(moving ? Fx.Depart : Fx.Dock,pos,.35f,44);
+            if (!audible || (listener.transform.position - pos).sqrMagnitude >= 48 * 48)
+            {
+                if (motors[i] && motors[i].isPlaying) motors[i].Stop();
+                if (induction[i] && induction[i].isPlaying) induction[i].Stop();
+                continue;
+            }
+
+            bool express = i >= ExpressCar;
+            bool playing = motors[i] && motors[i].isPlaying;
+            // Use the same clock as the car. A held tick or a clock reset isn't a stop.
+            if (motorStepSeconds > 0f)
+            {
+                float speed = Vector3.Distance(pos, previous[i].position) / motorStepSeconds;
+                float load = Mathf.Clamp01(speed / (express ? 40f : 33f));
+                thrust[i] = playing ? Mathf.Lerp(thrust[i], load, blend) : load;
+            }
+            // Start braking just before the berth. The express also slows at altitude.
+            const double brakeLead = .35d;
+            double phase = express ? ExpressPhase(i, ElapsedSeconds) :
+                OrbitalPhase(i, ElapsedSeconds) % (DwellSeconds + TravelSeconds);
+            bool moving = express
+                ? (phase >= ExpressDwellSeconds && phase < ExpressUpperArrival - brakeLead) ||
+                  (phase >= LaunchPhase && phase < ExpressCycleSeconds - brakeLead)
+                : phase >= DwellSeconds && phase < DwellSeconds + TravelSeconds - brakeLead;
+            // Only the upper terminal uses the induction plate. Follow the bus up
+            // and seek into the pulse when the listener approaches mid-charge.
+            double sinceLaunch = phase - LaunchPhase;
+            if (express && sinceLaunch >= -ChargeSeconds && sinceLaunch < BurstSeconds)
+            {
+                bool charging = sinceLaunch < 0;
+                SfxManager.PlayInduction(ref induction[i], cars[i].transform,
+                    charging ? Fx.InductionCharge : Fx.InductionLift,
+                    (float)(charging ? sinceLaunch + ChargeSeconds : sinceLaunch));
+            }
+            else if (induction[i] && induction[i].isPlaying) induction[i].Stop();
+            if (playing && motorStepSeconds > 0f && moving != underway[i] &&
+                !(express && moving && phase >= LaunchPhase))
+                SfxManager.At(moving ? Fx.Depart : Fx.Dock, pos, .21f, 40);
             underway[i] = moving;
-            if (near || motors[i])
-                SfxManager.Sustain(ref motors[i],cars[i].transform,i >= ExpressCar ? Fx.ExpressLoop : Fx.CoachLoop,
-                    near ? moving ? .19f : .052f : 0,48,moving ? 1f : .74f);
+            SfxManager.Sustain(ref motors[i], cars[i].transform, express ? Fx.ExpressLoop : Fx.CoachLoop,
+                Mathf.Lerp(.043f, .155f, thrust[i]), 48, Mathf.Lerp(.83f, express ? 1.16f : 1.09f, thrust[i]));
         }
     }
 
@@ -576,6 +803,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     private void SetClock(uint departure, double time)
     {
         bool continuous = hasClock && epoch == departure && time >= ElapsedSeconds && time - ElapsedSeconds <= 0.25d;
+        motorStepSeconds = continuous ? (float)(time - ElapsedSeconds) : 0f;
         for (int i = 0; i < CarCount; i++)
         {
             bool express = i >= ExpressCar;
@@ -608,6 +836,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         }
         epoch = departure;
         ElapsedSeconds = time;
+        if (chargeColumns) UpdateCharger(time);
         hasClock = true;
     }
 
@@ -639,7 +868,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     {
         soleY = 0;
         bool Over(float y) => p.y >= y - 0.15f && p.y <= y + 0.18f;
-        if (Mathf.Abs(p.x) <= 4.425f && Mathf.Abs(p.z) <= 2.265f && Over(RoofHeight))
+        if (Mathf.Abs(p.x) <= RoofHalfLength + .025f && Mathf.Abs(p.z) <= RoofHalfWidth + .025f && Over(RoofHeight))
         {
             soleY = RoofHeight;
             return true;
@@ -650,7 +879,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             float rampY = RoofHeight * Mathf.Clamp01((RampEntrance.x - p.x) / (RampEntrance.x - RampCrest.x));
             if (p.y >= rampY - 0.15f && p.y <= rampY + 0.24f)
             {
-                // A rounded capsule touching this 28-degree plane has its bound
+                // A rounded capsule touching this 31-degree plane has its bound
                 // slightly higher than the plane at the centre of the capsule.
                 soleY = rampY + 0.065f;
                 return true;

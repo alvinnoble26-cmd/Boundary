@@ -87,56 +87,127 @@ public static partial class ColiseumPlayScenarios
         }
     }
 
-    public static System.Collections.IEnumerator SkinsButtonOpensAscentGalleryWithAudio()
+    public static System.Collections.IEnumerator AscentButtonOpensRoadAndShopWithAudio()
     {
-        yield return EnterPracticeMenu();
-        yield return Until(()=>Object.FindFirstObjectByType<AscentPanel>()!=null,"Ascent menu did not load",15);
-        var view=Object.FindFirstObjectByType<AscentPanel>();
-        // Wait for MainMenu's staggered entrance and the first layout maintenance pass.
-        yield return new WaitForSecondsRealtime(1.15f);
-        var skins=view.transform.parent.Find("SkinButton").GetComponent<UnityEngine.UI.Button>();
-        var source=SfxManager.I.GetComponent<AudioSource>();
+        var client=typeof(AscentCatalog).Assembly.GetType("AscentClient");
+        const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
+        var exchange=client.GetProperty("EditorExchange",flags);
+        var owner=client.GetField("owner",flags);
+        var state=client.GetField("state",flags);
+        object oldExchange=exchange.GetValue(null),oldOwner=owner.GetValue(null),oldState=state.GetValue(null);
         int sound=PlayerPrefs.GetInt("ascent.sound",-1);
+        var shots=System.Environment.GetEnvironmentVariable("ASCENT_SHOTS");
+        void Capture(string name)
+        {
+            if(!string.IsNullOrEmpty(shots))
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shots,name+".png"));
+        }
         try
         {
-            PlayerPrefs.SetInt("ascent.sound",0); // Old shop-only mute no longer overrides global volume.
+            const string fixture="{\"token\":\"menu\",\"remaining\":[5,3,1,1],\"earned\":30000,\"trophies\":50000,\"manualRoad\":true,\"roadClaims\":[],\"owned\":[\"road-200\"],\"banner\":\"road-200\"}";
+            exchange.SetValue(null,new System.Func<string,string>(_=>fixture));
+            yield return EnterPracticeMenu();
+            yield return Until(()=>Object.FindFirstObjectByType<AscentPanel>()!=null,"Ascent menu did not load",15);
+            var view=Object.FindFirstObjectByType<AscentPanel>();
+            yield return new WaitForSecondsRealtime(1.15f);
+            var main=view.transform.parent;
+            var entry=main.Find("SkinButton").GetComponent<UnityEngine.UI.Button>();
+            var play=main.Find("PlayButton");
+            var settings=main.Find("OptionsButton").GetComponent<UnityEngine.UI.Button>();
+            var tutorial=main.Find("EZ Tutorial Entry/Tutorial").GetComponent<UnityEngine.UI.Button>();
+            var ascentLabel=entry.GetComponentInChildren<TMPro.TMP_Text>();
+            var settingsLabel=settings.GetComponentInChildren<TMPro.TMP_Text>();
+            Assert.AreEqual("ASCENT",ascentLabel.text);
+            Assert.AreEqual("SETTINGS",settingsLabel.text);
+            Assert.AreEqual(settingsLabel.fontSize,ascentLabel.fontSize,.01f);
+            Assert.IsFalse(ascentLabel.isTextTruncated || settingsLabel.isTextTruncated);
+            Assert.AreEqual(1,ascentLabel.textInfo.lineCount);
+            Assert.AreEqual(1,settingsLabel.textInfo.lineCount);
+            var corners=new Vector3[4];
+            Rect Bounds(Transform t)
+            {
+                ((RectTransform)t).GetWorldCorners(corners);
+                return new Rect(corners[0],corners[2]-corners[0]);
+            }
+            var left=Bounds(entry.transform);
+            var right=Bounds(settings.transform);
+            var below=Bounds(tutorial.transform);
+            Assert.AreEqual((left.xMax+right.xMin)*.5f,below.center.x,1f);
+            Assert.AreEqual(Bounds(play).center.x,below.center.x,1f);
+            Assert.Less(below.yMax,Mathf.Min(left.yMin,right.yMin));
+            Assert.Less(main.InverseTransformPoint(entry.transform.position).y,main.InverseTransformPoint(play.position).y);
+            Assert.Less(main.InverseTransformPoint(entry.transform.position).x,main.InverseTransformPoint(play.position).x);
+            Assert.IsFalse(view.transform.Find("EZ Career"));
+            Assert.IsEmpty(view.GetComponentsInChildren<TMPro.TMP_Text>());
+            Assert.IsFalse(main.GetComponentsInChildren<TMPro.TMP_Text>().Any(t=>t.text=="SKINS"));
+            Assert.AreEqual(1,main.GetComponentsInChildren<TMPro.TMP_Text>().Count(t=>t.text=="ASCENT"));
+            var source=SfxManager.I.GetComponent<AudioSource>();
+            PlayerPrefs.SetInt("ascent.sound",0);
+            void CheckTarget(UnityEngine.UI.Button button)
+            {
+                Canvas.ForceUpdateCanvases();
+                var canvas=button.GetComponentInParent<Canvas>().rootCanvas;
+                var camera=canvas.renderMode==RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+                var system=UnityEngine.EventSystems.EventSystem.current;
+                var pointer=new UnityEngine.EventSystems.PointerEventData(system) {
+                    position=RectTransformUtility.WorldToScreenPoint(camera,button.transform.position)
+                };
+                var hits=new List<UnityEngine.EventSystems.RaycastResult>();
+                system.RaycastAll(pointer,hits);
+                Assert.IsNotEmpty(hits);
+                Assert.AreSame(button,hits[0].gameObject.GetComponentInParent<UnityEngine.UI.Button>(),
+                    "Tap intercepted by "+hits[0].gameObject.name);
+            }
+            void Tap(string text)
+            {
+                var labels=view.GetComponentsInChildren<TMPro.TMP_Text>();
+                Assert.IsFalse(labels.Any(t=>t.text.Contains("/")),"Slash in "+text+" view");
+                var button=labels.First(t=>t.text==text).GetComponentInParent<UnityEngine.UI.Button>();
+                CheckTarget(button);
+                button.onClick.Invoke();
+            }
+            CheckTarget(entry);
+            CheckTarget(settings);
+            CheckTarget(tutorial);
+            Capture("MENU");
+            yield return null;
             source.Stop();
-            skins.onClick.Invoke();
-            Assert.IsTrue(source.isPlaying,"The installed SkinButton should play the menu click");
-            for(int i=0;i<12;i++) yield return null;
-            yield return new WaitForSecondsRealtime(.5f);
-            Assert.IsNotNull(view.GetComponentsInChildren<Transform>().FirstOrDefault(t=>t.name=="EZ Gallery"));
-            Assert.AreEqual(9,view.GetComponentsInChildren<Transform>().Count(t=>t.name=="EZ Portrait"));
-            var emotes=view.GetComponentsInChildren<TMPro.TMP_Text>().First(t=>t.text=="EMOTES");
-            var canvas=emotes.GetComponentInParent<Canvas>().rootCanvas;
-            var camera=canvas.renderMode==RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-            var system=UnityEngine.EventSystems.EventSystem.current;
-            var pointer=new UnityEngine.EventSystems.PointerEventData(system) {
-                position=RectTransformUtility.WorldToScreenPoint(camera,emotes.transform.position)
-            };
-            var hits=new List<UnityEngine.EventSystems.RaycastResult>();
-            system.RaycastAll(pointer,hits);
-            Assert.IsNotEmpty(hits);
-            Assert.AreEqual(emotes.transform.parent.gameObject,hits[0].gameObject,"Shop must receive taps above the main menu");
-            var shots=System.Environment.GetEnvironmentVariable("ASCENT_SHOTS");
-            if(!string.IsNullOrEmpty(shots))
-                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shots,"MENU-SHOP.png"));
-            yield return new WaitForSecondsRealtime(.2f);
-            void Tap(string text)=>view.GetComponentsInChildren<TMPro.TMP_Text>().First(t=>t.text==text)
-                .GetComponentInParent<UnityEngine.UI.Button>().onClick.Invoke();
+            entry.onClick.Invoke();
+            Assert.IsTrue(source.isPlaying,"Ascent should play the menu click");
+            yield return new WaitForSecondsRealtime(.55f);
+            Assert.IsTrue(view.GetComponentsInChildren<Transform>().Any(t=>t.name=="EZ Track"));
+            Assert.IsTrue(view.GetComponentsInChildren<Transform>().Any(t=>t.name=="EZ Equipped"));
+            Capture("MENU-ROAD");
+            yield return null;
+            Tap("SHOP");
+            yield return new WaitForSecondsRealtime(.6f);
+            Assert.AreEqual(3,view.GetComponentsInChildren<Transform>().Count(t=>t.name=="EZ Portrait"));
+            Capture("MENU-SHOP");
+            yield return null;
             source.Stop();
             Tap("EMOTES");
             Assert.IsTrue(source.isPlaying,"Dynamically created controls must play audio");
             Assert.IsFalse(view.GetComponentsInChildren<TMPro.TMP_Text>().Any(t=>t.text.StartsWith("SOUND ")));
+            // Allow the replacement canvas graphics to render before the next pointer hit test.
+            yield return null;
             source.Stop();
             Tap("TINTS");
             Assert.IsTrue(source.isPlaying,"Old shop mute must not silence the shared click");
+            yield return null;
+            Tap("GOALS");
+            yield return null;
+            Tap("LOCKER");
+            yield return null;
             Tap("BACK");
             yield return null;
-            Assert.IsFalse(view.GetComponentsInChildren<Transform>().Any(t=>t.name=="EZ Gallery"));
+            CheckTarget(entry);
+            Assert.IsEmpty(view.GetComponentsInChildren<TMPro.TMP_Text>());
         }
         finally
         {
+            exchange.SetValue(null,oldExchange);
+            owner.SetValue(null,oldOwner);
+            state.SetValue(null,oldState);
             if(sound<0) PlayerPrefs.DeleteKey("ascent.sound");
             else PlayerPrefs.SetInt("ascent.sound",sound);
         }
@@ -330,7 +401,7 @@ public class AscentTests
         Assert.AreEqual(5,c.road.Last().dots);
         Assert.IsTrue(capsules.Where(x=>x.name=="Capsule").All(x=>x.Label==x.Level.name+" capsule"));
         Assert.AreEqual(52950,c.shop.Sum(x=>x.amount));
-        Assert.AreEqual(107250,c.skins.Sum(x=>x.amount));
+        Assert.AreEqual(79250,c.skins.Sum(x=>x.amount));
         Assert.AreEqual(185,c.shop.Concat(c.choices).Concat(c.road).Concat(c.mastery).Concat(c.skins).Select(x=>x.id).Distinct().Count());
         Assert.AreEqual(AscentCatalog.Chapters.Length,AscentCatalog.Thresholds.Length);
         for (int i=0;i<AscentCatalog.Thresholds.Length;i++) Assert.AreEqual(i,AscentCatalog.Chapter(AscentCatalog.Thresholds[i]));
@@ -348,7 +419,7 @@ public class AscentTests
         Assert.AreEqual(50000,c.Character("solmolt").at);
         Assert.AreEqual(8,c.skins.Count(x=>x.amount>0));
         Assert.AreEqual(0,c.Character("beard").amount);
-        CollectionAssert.AreEqual(new[]{7500,7500,15000,22500,15000,15000},
+        CollectionAssert.AreEqual(new[]{7500,7500,15000,22500,1000,1000},
             new[]{"sun_ducker","stripes","burponaut","flipshred","nova","ember"}.Select(id=>c.Character(id).amount));
         CollectionAssert.AreEqual(new[]{3,3,5},c.mastery.Select(x=>x.amount));
         foreach(var crest in c.mastery) Assert.AreSame(crest,c.Find(crest.id));
@@ -359,7 +430,7 @@ public class AscentTests
     {
         var catalog=AscentCatalog.Load();
         var stock=catalog.skins.Concat(catalog.shop).Where(x=>x.amount>0).ToDictionary(x=>x.id);
-        var totals=new Dictionary<string,int>{{"solar",12000},{"nova",19500},{"tidal",4650},{"void",1650}};
+        var totals=new Dictionary<string,int>{{"solar",12000},{"nova",5500},{"tidal",4650},{"void",1650}};
         CollectionAssert.AreEquivalent(totals.Keys,catalog.bundles.Select(x=>x.id));
         foreach(var set in catalog.bundles)
         {

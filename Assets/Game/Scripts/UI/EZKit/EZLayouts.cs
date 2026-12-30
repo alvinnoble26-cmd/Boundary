@@ -116,7 +116,7 @@ public static class EZLayouts
     }
 
     /// <summary>Title (bigger) + caption (smaller) inside a button get their own non-overlapping bands.</summary>
-    static void LayoutButtonTexts(Button b)
+    static void LayoutButtonTexts(Button b, float? singleLabelSize = null)
     {
         if (b == null) return;
         var texts = new List<TMP_Text>();
@@ -129,6 +129,11 @@ public static class EZLayouts
         {
             EZ.Stretch(texts[0].rectTransform, 20f, 8f, 20f, 8f);
             FitLabel(texts[0], 22f, 46f, TextAlignmentOptions.Center);
+            if (singleLabelSize.HasValue)
+            {
+                texts[0].enableAutoSizing = false;
+                texts[0].fontSize = singleLabelSize.Value;
+            }
             return;
         }
         RectTransform tr = texts[0].rectTransform;
@@ -246,18 +251,19 @@ public static class EZLayouts
             string k = (b.name + " " + EZ.LabelOf(b.transform)).ToUpperInvariant();
             if (k.Contains("PLAY") && !k.Contains("AGAIN")) { play = b; break; }
         }
-        Button skins = Find(p, "SKIN");
+        Button ascent = Find(p, "ASCENT", "SKIN");
         Button options = Find(p, "OPTION", "SETTING");
 
-        Place(p, play, leftX + 260f, -110f, 520f, 120f);
-        const float skinsLength = 250f;
-        Place(p, skins, leftX + skinsLength * .5f, -235f, skinsLength, 88f);
-        Place(p, options, leftX + 395f, -235f, 250f, 88f);
+        float centerX = leftX + 260f;
+        const float actionLabelSize = 34f;
+        Place(p, play, centerX, -110f, 520f, 120f);
+        Place(p, ascent, centerX - 135f, -235f, 250f, 96f);
+        Place(p, options, centerX + 135f, -235f, 250f, 96f);
         AscentPanel.Install(p);
-        StarTutorialWalkthrough.InstallEntry(p, play, skinsLength);
+        Place(p, StarTutorialWalkthrough.InstallEntry(p, play), centerX, -327f, 280f, 52f);
         LayoutButtonTexts(play);
-        LayoutButtonTexts(skins);
-        LayoutButtonTexts(options);
+        LayoutButtonTexts(ascent, actionLabelSize);
+        LayoutButtonTexts(options, actionLabelSize);
     }
 
     static void StartMenu(RectTransform p)
@@ -867,6 +873,15 @@ public sealed class EZSkinCarousel : MonoBehaviour
 public sealed class MatchMenuGlyph : MaskableGraphic
 {
     private bool queue, variant, selected;
+    private float swap;
+
+    private void Update()
+    {
+        float target = selected ? 1 : 0;
+        if (swap == target) return;
+        swap = EZTheme.MotionEnabled ? Mathf.MoveTowards(swap, target, Time.unscaledDeltaTime * 6) : target;
+        SetVerticesDirty();
+    }
 
     private static MatchMenuGlyph Attach(Button button)
     {
@@ -965,27 +980,28 @@ public sealed class MatchMenuGlyph : MaskableGraphic
             }
             if (variant) { Fighter(-23); Fighter(23); }
             else Fighter(0);
-            if (selected)
-            {
-                Line(new Vector2(right-12, 12), new Vector2(right+12, -12), 5, ink);
-                Line(new Vector2(right-12, -12), new Vector2(right+12, 12), 5, ink);
-            }
-            else
-            {
-                Line(new Vector2(right-7, 15), new Vector2(right+8, -1), 5, ink);
-                Line(new Vector2(right-7, -15), new Vector2(right+8, 1), 5, ink);
-            }
+            // Unfold the two arms of the chevron into the cancel cross.
+            float mix = Mathf.SmoothStep(0, 1, swap);
+            Vector2 Tip(float x, float y) => new Vector2(right + x, y);
+            Line(Tip(Mathf.Lerp(-7,-12,mix), Mathf.Lerp(15,12,mix)),
+                Tip(Mathf.Lerp(8,12,mix), Mathf.Lerp(-1,-12,mix)), 5, ink);
+            Line(Tip(Mathf.Lerp(-7,-12,mix), Mathf.Lerp(-15,-12,mix)),
+                Tip(Mathf.Lerp(8,12,mix), Mathf.Lerp(1,12,mix)), 5, ink);
             return;
         }
 
         Vector2 check = new Vector2(right, 0);
-        if (selected)
+        if (swap < 1) Arc(check, 19, 19, 0, 0, 360, 3, Color.Lerp(EZTheme.Muted, EZTheme.Accent, swap));
+        if (swap > 0)
         {
-            Disc(check, 21, EZTheme.Accent);
-            Line(check + new Vector2(-10, 1), check + new Vector2(-2, -7), 5, EZTheme.DarkOnAccent);
-            Line(check + new Vector2(-5, -7), check + new Vector2(11, 8), 5, EZTheme.DarkOnAccent);
+            Disc(check, 21 * EZ.EaseOutCubic(swap), EZTheme.Accent);
+            float stroke = Mathf.SmoothStep(0, 1, (swap - .3f) / .7f);
+            if (stroke > 0)
+            {
+                Line(check + new Vector2(-10, 1) * stroke, check + new Vector2(-2, -7) * stroke, 5 * stroke, EZTheme.DarkOnAccent);
+                Line(check + new Vector2(-5, -7) * stroke, check + new Vector2(11, 8) * stroke, 5 * stroke, EZTheme.DarkOnAccent);
+            }
         }
-        else Arc(check, 19, 19, 0, 0, 360, 3, EZTheme.Muted);
 
         var light = variant ? new Color32(177, 139, 255, 255) : new Color32(255, 160, 67, 255);
         Disc(Vector2.zero, 128, EZTheme.WithAlpha(light, .58f), true);

@@ -204,7 +204,7 @@ public class AscentPlayTests
                 var items=(Array)type.GetField("list",Instance).GetValue(view);
                 Assert.AreEqual(Array.IndexOf(new[]{"ICONS","BADGES","FRAMES","INSIGNIAS","PENNANTS"},group)>=0?0:1,items.Length,group);
             }
-            Tap(view,"FREE PICKS  /  2");
+            Tap(view,"FREE PICKS (2)");
             CollectionAssert.Contains(Labels(view),"SELECT REWARD");
             Tap(view,"GOALS");
             type.GetMethod("Select",Instance).Invoke(view,new object[]{0});
@@ -419,7 +419,7 @@ public class AscentPlayTests
             }
             Assert.IsEmpty(purchases);
             foreach(var (id,price) in new[]{("sun_ducker",7500),("turtle",2250),("solmolt",22500),
-                ("stripes",7500),("burponaut",15000),("flipshred",22500)})
+                ("stripes",7500),("burponaut",15000),("flipshred",22500),("nova",1000),("ember",1000)})
             {
                 Inspect(id);
                 int before=balance;
@@ -451,8 +451,8 @@ public class AscentPlayTests
                 Inspect(purchase.id);
                 CollectionAssert.Contains(Labels(Detail()),"In your collection");
             }
-            Assert.AreEqual(6,purchases.Count);
-            Assert.AreEqual(2500,balance);
+            Assert.AreEqual(8,purchases.Count);
+            Assert.AreEqual(500,balance);
         }
         finally
         {
@@ -506,9 +506,9 @@ public class AscentPlayTests
             oldGoal=PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key) : null;
             Tap(view,"GOALS");
             type.GetMethod("Select",Instance).Invoke(view,new object[]{1});
-            if(Labels(view).Contains("TRACK ON HOME")) Tap(view,"TRACK ON HOME");
+            if(Labels(view).Contains("TRACK GOAL")) Tap(view,"TRACK GOAL");
             Assert.AreEqual("mastery-2",PlayerPrefs.GetString(key));
-            Tap(view,"HIDE ON HOME");
+            Tap(view,"STOP TRACKING");
             Assert.AreEqual("hidden",PlayerPrefs.GetString(key));
             Tap(view,"RESET GOAL");
             Assert.IsFalse(PlayerPrefs.HasKey(key));
@@ -804,7 +804,7 @@ public class AscentPlayTests
                     {
                         Tap(view,"BUY WITH SHARDS");
                         Assert.IsNull(sent,"Confirmation debited the preview");
-                        Tap(view,$"CONFIRM   /   {step.price:N0} SHARDS");
+                        Tap(view,$"SPEND {step.price:N0} SHARDS?");
                         purchases++;
                     }
                     else if(tab==4) { Tap(view,"SELECT REWARD"); selections++; }
@@ -1003,27 +1003,38 @@ public class AscentPlayTests
                 if(starter!=null)
                     Assert.IsTrue(Labels(view).Any(x=>x.StartsWith("FREE AT ") && x.EndsWith(starter)),starter);
                 var grid=(Transform)type.GetField("content",Instance).GetValue(view);
+                if(group=="SKINS")
+                {
+                    foreach(var item in items.Take(9))
+                    {
+                        string name=Id(item).Replace('_',' ').ToUpperInvariant();
+                        yield return AscentGalleryTests.CenterSkin(view,name);
+                        int index=(int)type.GetField("selected",Instance).GetValue(view);
+                        Assert.IsTrue(visited.Add(Id(items[index])),name);
+                    }
+                    yield return null;
+                    yield return null;
+                    Assert.AreEqual(3,grid.GetComponentsInChildren(Game("SkinPreview3D")).Length);
+                    Assert.IsTrue(grid.GetComponentsInChildren(Game("SkinPreview3D")).Cast<Behaviour>().All(x=>!x.enabled));
+                    Capture(group);
+                    yield return null;
+                    continue;
+                }
                 for(int i=0;i<10;i++) yield return null;
                 foreach(Transform card in grid)
                 {
-                    if(!card.gameObject.activeSelf || card.name=="EZ Road shortcut")
-                        continue;
+                    if(!card.gameObject.activeSelf) continue;
                     var button=card.GetComponentInChildren(Type.GetType("UnityEngine.UI.Button, UnityEngine.UI",true));
                     Assert.IsNotNull(button);
                     ((UnityEngine.Events.UnityEvent)button.GetType().GetProperty("onClick").GetValue(button)).Invoke();
                     var selected=(int)type.GetField("selected",Instance).GetValue(view);
                     Assert.IsTrue(visited.Add(Id(items[selected])),Id(items[selected]));
                 }
-                if(group=="SKINS" || group=="EMOTES")
+                if(group=="EMOTES")
                 {
                     yield return null;
                     Capture(group);
                     yield return null;
-                }
-                if(group=="SKINS")
-                {
-                    Assert.AreEqual(9,grid.GetComponentsInChildren(Game("SkinPreview3D")).Length);
-                    Assert.IsTrue(grid.GetComponentsInChildren(Game("SkinPreview3D")).Cast<Behaviour>().All(x=>!x.enabled));
                 }
             }
             Assert.AreEqual(42,visited.Count);
@@ -1032,9 +1043,13 @@ public class AscentPlayTests
             Assert.IsTrue(labels.Contains("SKINS"));
             Assert.IsFalse(labels.Any(x=>x=="APP STORE" || x=="SUITS" || x=="SHARDS" || x=="TRY" || x=="ORIGINALS" || x=="CAPSULES" || x.StartsWith("SOUND ")));
             CollectionAssert.Contains(labels,"FREE AT 20,000 T");
-            CollectionAssert.Contains(labels,"FREE AT 50,000 T");
-            Assert.IsTrue(labels.Any(x=>x.Contains("7,500 SHARDS")));
             Assert.IsTrue(labels.Any(x=>x.Contains("2,250 SHARDS")));
+            yield return AscentGalleryTests.CenterSkin(view,"TURTLE");
+            Assert.IsTrue(Labels(view).Any(x=>x.Contains("7,500 SHARDS")));
+            yield return AscentGalleryTests.CenterSkin(view,"BEARD");
+            yield return AscentGalleryTests.CenterSkin(view,"EMBER");
+            yield return AscentGalleryTests.CenterSkin(view,"NOVA");
+            CollectionAssert.Contains(Labels(view),"FREE AT 50,000 T");
             Assert.IsFalse(labels.Any(x=>x.Contains("Connect to see purchase options")));
             Tap(view,"ROAD");
             Assert.IsFalse(Labels(view).Any(x=>x.Contains("OPEN") || x.Contains("REPLAY")));
@@ -1076,7 +1091,8 @@ public class AscentPlayTests
                 show.Invoke(view,new object[]{tab,tab==0?int.MaxValue:0});
                 yield return null;
                 var content=(Transform)type.GetField("content",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(view);
-                Assert.AreEqual(tab==1?10:8,content.childCount);
+                Assert.AreEqual(tab==1?3:8,content.childCount);
+                Assert.IsFalse(Labels(view).Any(text=>text.Contains("/")), "Slash on Ascent tab "+tab);
             }
             root.GetChild(0).gameObject.SetActive(false);
             yield return null;

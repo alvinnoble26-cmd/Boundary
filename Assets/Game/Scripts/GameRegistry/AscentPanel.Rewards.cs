@@ -123,7 +123,7 @@ public sealed partial class AscentPanel
             }
             if(arrived!=last)
             {
-                label.text=$"{Mathf.RoundToInt(Mathf.Lerp(before,after,arrived/(float)count)):N0} SHARDS";
+                if(last==0) EZTextRoll.Set(label,$"{after:N0} SHARDS",true,after<before);
                 label.transform.localScale=Vector3.one*1.1f;
                 if(arrived/4!=last/4) Cue(root,"Confirm",.22f,1+arrived*.035f);
                 last=arrived;
@@ -198,7 +198,7 @@ public sealed partial class AscentPanel
             var tone=item==null?Gold:CardColor(item);
             Art(slide,EZSprites.SoftGlow,Color.Lerp(Ink,tone,.4f),0,25,1360,1070);
             Text(slide,summary ? "REWARD SUMMARY" : replay ? "LOCKER REPLAY" :
-                at==50000?"ZENITH    /    50,000 TROPHIES":at>0?$"TROPHY ROAD    /    {at:N0}":
+                at==50000?"ZENITH AT 50,000 TROPHIES":at>0?$"{at:N0} TROPHIES":
                 daily?"DAILY SHARDS":money?"CAPSULE REWARD":LockerGroup(item)==1?"NEW SKIN":"NEW COSMETIC",36,IceBlue,0,349,742,62);
             if(!summary && count>1)
                 Text(slide,$"{count-pageIndex-1} REMAINING",21,Mist,-492,347,242,44);

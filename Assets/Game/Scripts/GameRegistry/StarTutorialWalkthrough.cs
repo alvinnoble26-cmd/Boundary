@@ -22,10 +22,12 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
     private string lastTactic;
     internal static bool StartedFromHome => active && active.isActiveAndEnabled;
 
-    internal static void InstallEntry(RectTransform mainMenu, Button play, float skinsLength)
+    internal static Button InstallEntry(RectTransform mainMenu, Button play)
     {
         const string name = "EZ Tutorial Entry";
-        if (!ColiseumMap.Selected || !play || mainMenu.Find(name)) return;
+        if (!ColiseumMap.Selected || !play) return null;
+        var existing = mainMenu.Find(name + "/Tutorial");
+        if (existing) return existing.GetComponent<Button>();
 
         var safe = CreateRect(mainMenu, name);
         EZ.Stretch(safe);
@@ -38,15 +40,10 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
                 game.HasStarTutorialFeat || game.LocalMatchesStarted > 0 || offeredThisSession) return;
             ShowChoice(mainMenu, play, true);
         });
-        var button = EZRestyle.MakeButton(safe, "Tutorial", "TUTORIAL", new Vector2(skinsLength, 52),
+        var button = EZRestyle.MakeButton(safe, "Tutorial", "TUTORIAL", Vector2.zero,
             EZRestyle.Variant.Secondary, () => ShowChoice(mainMenu, play, false));
-        var rect = (RectTransform)button.transform;
-        // Keep the tutorial entry in the same column as Play and the secondary actions.
-        rect.anchorMin = rect.anchorMax = new Vector2(0, .5f);
-        rect.pivot = new Vector2(0, .5f);
-        float leftMargin = Mathf.Max(96f, mainMenu.rect.width * .05f);
-        rect.anchoredPosition = new Vector2(leftMargin, -350f);
         FitButtonLabel(button);
+        return button;
     }
 
     private static void ShowChoice(RectTransform mainMenu, Button play, bool fromPlay)

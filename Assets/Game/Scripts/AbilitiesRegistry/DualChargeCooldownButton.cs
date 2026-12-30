@@ -29,6 +29,7 @@ public class DualChargeCooldownButton : MonoBehaviour
     private static readonly Color DividerColor = new Color(0f, 0f, 0f, 0.65f);
 
     private ColiseumTouchArc sector;
+    internal EZReadyPop readyPop;
     private Button button;
     private Image baseImage;
     private readonly Image[] halfShade = new Image[ChargeCount];
@@ -121,7 +122,10 @@ public class DualChargeCooldownButton : MonoBehaviour
             halfFill[charge].fillAmount = progress;
             if(sector) sector.SetRecovery(charge,progress);
             if (progress >= 1f)
+            {
                 ShowReadyState(charge);
+                if (readyPop) readyPop.Play();
+            }
         }
     }
 

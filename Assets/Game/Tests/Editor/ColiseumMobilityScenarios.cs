@@ -10,6 +10,88 @@ public static partial class ColiseumPlayScenarios
 
     private static Vector3 OrbitalFeet => ColiseumHoverBus.Active.PhysicsLocalPoint(0, rider.TransitPhysicsFeet);
 
+    public static IEnumerator HoverBusAudio()
+    {
+        yield return StartHost();
+        var bus = ColiseumHoverBus.Active;
+        yield return Until(() => bus.ElapsedSeconds > .1, "Missing transit clock", 10);
+        float saved = AudioListener.volume;
+        try
+        {
+            AudioListener.volume = .5f;
+            var car = bus.Car(0);
+            double leg = ColiseumHoverBus.DwellSeconds + ColiseumHoverBus.TravelSeconds;
+            double stop = (Math.Floor(bus.ElapsedSeconds / leg) + 1) * leg;
+            yield return Until(() => bus.ElapsedSeconds >= stop, "No boarding stop", 9);
+            Place(rider, car.TransformPoint(Vector3.back * 1.6f));
+            yield return new WaitForSeconds(.5f);
+            AudioSource Motor(Transform cabin, string clip) =>
+                Array.Find(cabin.GetComponentsInChildren<AudioSource>(), s => s.clip && s.clip.name == clip);
+            var motor = Motor(car, "CoachLoop");
+            Assert.IsTrue(motor && motor.isPlaying && motor.loop && !motor.ignoreListenerVolume);
+            Assert.AreEqual(1f, motor.spatialBlend);
+            float idle = motor.pitch, quiet = motor.volume;
+            bool CuePlaying(string clip) => Array.Exists(SfxManager.I.GetComponentsInChildren<AudioSource>(),
+                s => s.isPlaying && s.clip && s.clip.name == clip && !s.ignoreListenerVolume);
+            yield return Until(() => CuePlaying("Depart"), "Missing magnetic launch", 4);
+            yield return Until(() => motor.pitch > idle + .18f, "Motor did not spin up", 3);
+            Assert.Greater(motor.volume, quiet * 2);
+            yield return Until(() => CuePlaying("Dock"), "Missing braking sweep", 5);
+            yield return new WaitForSeconds(.6f);
+            Assert.AreEqual(idle, motor.pitch, .015f);
+            var express = bus.Car(ColiseumHoverBus.ExpressCar);
+            Place(rider, express.position + Vector3.up * ColiseumHoverBus.RoofHeight);
+            yield return new WaitForEndOfFrame();
+            var fast = Motor(express, "ExpressLoop");
+            Assert.IsTrue(fast && fast.isPlaying && fast.loop && !fast.ignoreListenerVolume);
+            AudioListener.volume = 0;
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            Assert.IsFalse(fast.isPlaying || motor.isPlaying);
+        }
+        finally { AudioListener.volume = saved; }
+    }
+
+    public static IEnumerator SphereInductionAudio()
+    {
+        yield return StartHost();
+        var bus = ColiseumHoverBus.Active;
+        var columns = bus.transform.Find("Sphere induction platform/Energy columns");
+        Assert.NotNull(columns);
+        float saved = AudioListener.volume;
+        try
+        {
+            AudioListener.volume = .5f;
+            Place(rider, ColiseumHoverBus.ExpressDock(true));
+            yield return Until(() => !columns.gameObject.activeSelf, "Previous launch did not clear", 4);
+            yield return Until(() => columns.gameObject.activeSelf, "No charge at the sphere", 19);
+            yield return new WaitForSeconds(.35f);
+            var voice = Array.Find(bus.GetComponentsInChildren<AudioSource>(),
+                s => s.isPlaying && s.clip && s.clip.name == "InductionCharge");
+            Assert.NotNull(voice);
+            Assert.IsFalse(voice.loop || voice.ignoreListenerVolume);
+            Assert.AreEqual(1f, voice.spatialBlend);
+            Assert.That(voice.clip.length, Is.EqualTo(1.65f).Within(.02f));
+            Assert.Less(Vector3.Distance(voice.transform.position, ColiseumHoverBus.ExpressTerminal(true)), .2f);
+            AudioListener.volume = 0;
+            yield return new WaitForSeconds(.2f);
+            Assert.IsFalse(voice.isPlaying);
+            AudioListener.volume = .5f;
+            yield return new WaitForSeconds(.15f);
+            Assert.IsTrue(voice.isPlaying && voice.time > .45f, "Charge restarted after unmuting");
+            yield return Until(() => voice.isPlaying && voice.clip.name == "InductionLift", "Missing launch", 2);
+            Assert.That(voice.clip.length, Is.EqualTo(.52f).Within(.02f));
+            Assert.IsTrue(columns.gameObject.activeSelf);
+            Assert.IsFalse(Array.Exists(SfxManager.I.GetComponentsInChildren<AudioSource>(),
+                s => s.isPlaying && s.clip && s.clip.name == "Depart"), "Doubled departure");
+            yield return new WaitForSeconds(.2f);
+            Assert.Greater(voice.transform.position.y, ColiseumHoverBus.ExpressTerminal(true).y + 2f);
+            yield return new WaitForSeconds(.5f);
+            Assert.IsFalse(voice.isPlaying || columns.gameObject.activeSelf);
+        }
+        finally { AudioListener.volume = saved; }
+    }
+
     public static IEnumerator VoidRecoveryClimb()
     {
         yield return StartHost();

@@ -199,8 +199,8 @@
   {"id":"burponaut","name":"Burponaut","amount":15000,"at":0},
   {"id":"flipshred","name":"Flipshred","amount":22500,"at":0},
   {"id":"solmolt","name":"Solmolt","amount":22500,"at":50000},
-  {"id":"nova","name":"Nova","amount":15000,"at":0},
-  {"id":"ember","name":"Ember","amount":15000,"at":0}
+  {"id":"nova","name":"Nova","amount":1000,"at":0},
+  {"id":"ember","name":"Ember","amount":1000,"at":0}
  ],
  "mastery": [
   {"id":"mastery-1","key":"dyson","name":"Ignition crest","amount":3,"goal":"Win 3 Dyson duels"},

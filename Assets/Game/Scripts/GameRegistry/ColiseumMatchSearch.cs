@@ -43,6 +43,14 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         public bool rankedCpu = false;
     }
     private Button control;
+    private EZEdgeGlow glow;
+
+    private void StopGlow()
+    {
+        if (glow) Destroy(glow.gameObject);
+        glow = null;
+    }
+
     private TMP_Text label;
     private string attempt, searchMode;
     private double started;
@@ -218,14 +226,17 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         int seconds = Mathf.Min(TimeoutSeconds,(int)(QueueTime-started));
         if (seconds == shown) return;
         shown = seconds;
+        string caption;
         if (searchSize == 4)
         {
             // Estimate only. Another player may already have been waiting longer.
             int left = TeamFillSeconds - seconds;
-            label.text = left > 0 ? $"2v2   {count}/4   CPU in {left/60}:{left%60:00}   Cancel" :
+            caption = left > 0 ? $"2v2   {count}/4   CPU in {left/60}:{left%60:00}   Cancel" :
                 $"Filling 2v2   {count}/4   Cancel";
         }
-        else label.text = $"Searching 1v1   {count}/2   {seconds/60}:{seconds%60:00}   Cancel";
+        else caption = $"Searching 1v1   {count}/2   {seconds/60}:{seconds%60:00}   Cancel";
+        if (seconds == 0) EZTextRoll.Set(label, caption);
+        else label.text = caption;
     }
 
     private void Press(int size)
@@ -235,7 +246,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
             if (size != searchSize || allocated || cancelRequested) return;
             cancelRequested = true;
             control.interactable = false;
-            label.text = "Cancelling…";
+            EZTextRoll.Set(label, "Cancelling…");
             SfxManager.Cue(Fx.Back);
             return;
         }
@@ -247,6 +258,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         allocated = false;
         count = 1;
         LockSelection(true);
+        glow = EZEdgeGlow.Show(transform, EZTheme.Accent);
         started = QueueTime;
         attempt = Guid.NewGuid().ToString("N");
         shown = -1;
@@ -258,6 +270,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 
     private void OnDisable()
     {
+        StopGlow();
         cancelRequested = true;
     }
 
@@ -314,14 +327,15 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                     cancelRequested = false;
                     allocated = true;
                     control.interactable = false;
-                    label.text = reply.rankedCpu ? "CPU duel · Starting server…" : "Match full · Starting server…";
+                    EZTextRoll.Set(label, reply.rankedCpu ? "CPU duel · Starting server…" : "Match full · Starting server…");
                 }
                 else if (reply.status == "paired")
                 {
                     if (isActiveAndEnabled)
                     {
                         attempt = null;
-                        label.text = "Match found";
+                        StopGlow();
+                        EZTextRoll.Set(label, "Match found");
                         SfxManager.Cue(Fx.Found);
                         AscentClient.Slot = reply.ascentSlot;
                         GameManager.I.JoinAllocation(reply.size, reply.seat, reply.host, reply.port, true, reply.mode == "rift",
@@ -333,7 +347,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
                 {
                     SfxManager.Cue(searchSize == 4 ? Fx.Reject : Fx.Fallback);
                     if (searchSize == 4) { label.text = "2v2 timed out · Retry"; return; }
-                    label.text = "No server found · Unranked CPU practice";
+                    EZTextRoll.Set(label, "Starting CPU practice · Unranked");
                     control.interactable = false;
                     await Task.Delay(850);
                     // Keep the attempt until finally unlocks the menu. Back during
@@ -372,6 +386,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
             if (this && attempt == id)
             {
                 attempt = null;
+                StopGlow();
                 LockSelection(false);
                 if (cancelRequested) ResetLabels();
             }

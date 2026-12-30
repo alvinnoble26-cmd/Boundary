@@ -89,10 +89,14 @@ public static class MenuUIVerificationHarness
                 if (panel != null) panel.gameObject.SetActive(true);
                 if (id == "host") MenuLobbyUI.I?.ShowHostLobby("4071");
             }
-            else if (id == "skins")
+            else if (id == "ascent" || id == "skins")
             {
-                Transform skin = canvas.transform.Find("MainMenu/SkinButton");
-                skin?.GetComponent<Button>()?.onClick.Invoke();
+                var main = (RectTransform)canvas.transform.Find("MainMenu");
+                main.gameObject.SetActive(true);
+                AscentPanel.Install(main);
+                var ascent = main.GetComponentInChildren<AscentPanel>();
+                if (id == "skins") ascent.OpenShop();
+                else ascent.Open();
             }
             else if (id == "practice")
             {

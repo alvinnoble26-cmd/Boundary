@@ -281,7 +281,7 @@ internal static class AscentClient
         AscentPanel.CloseReveal(label.transform.parent);
         var slot = Slot;
         var account = Uid;
-        if (string.IsNullOrEmpty(slot)) { label.text = "Unranked  /  No career rewards"; return; }
+        if (string.IsNullOrEmpty(slot)) { label.text = "Unranked game. No career rewards."; return; }
         label.text = "Confirming duel rewards...";
         for (int i = 0; i < 6 && label && Slot == slot && account==Uid; i++)
         {
@@ -306,10 +306,17 @@ internal static class AscentClient
                 {
                     var reward=catalog.Find(id);
                     if (reward!=null && reward.name!="Capsule" && reward.name!="Shards")
-                        summary += "    /    " + (catalog.Character(reward.skin)?.Label ?? reward.Label);
+                        summary += "   •   " + (catalog.Character(reward.skin)?.Label ?? reward.Label);
                 }
                 label.text=summary;
                 BindCapsules();
+                if (AscentPanel.GalleryMotion && string.IsNullOrEmpty(r.reason))
+                {
+                    string result = label.text;
+                    // Only animate the two awarded amounts, never the daily limit or a pending receipt.
+                    label.text = result.Replace($"+{r.trophies} trophies    +{r.shards} Shards", "+0 trophies    +0 Shards");
+                    EZTextRoll.Set(label, result, true);
+                }
 
                 void BindCapsules()
                 {
@@ -320,10 +327,10 @@ internal static class AscentClient
                     if(button) button.onClick.RemoveAllListeners();
                     if (pending==null)
                     {
-                        label.text=summary+((State.manualRoad || r.milestones>0) && r.drops?.Length>0 ? $"    /    Capsules +{r.drops.Sum()}" : "");
+                        label.text=summary+((State.manualRoad || r.milestones>0) && r.drops?.Length>0 ? $"   •   Capsules +{r.drops.Sum()}" : "");
                         return;
                     }
-                    label.text=summary+"    /    TAP TO OPEN";
+                    label.text=summary+"   •   TAP TO OPEN";
                     if (!button) button=label.gameObject.AddComponent<UnityEngine.UI.Button>();
                     button.onClick.AddListener(()=>{
                         if(!label || Slot!=slot || Uid!=account || State?.Pending(pending.id)!=true) return;
@@ -335,6 +342,6 @@ internal static class AscentClient
             }
             await Task.Delay(1500);
         }
-        if (label && slot == Slot && account==Uid) label.text = "Rewards pending  /  Check The Ascent";
+        if (label && slot == Slot && account==Uid) label.text = "Rewards pending. Check Ascent.";
     }
 }

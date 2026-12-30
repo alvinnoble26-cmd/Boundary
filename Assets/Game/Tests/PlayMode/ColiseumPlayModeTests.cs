@@ -56,7 +56,8 @@ public sealed class ColiseumPlayModeTests
         return (IEnumerator)method.Invoke(null, null);
     }
 
-    [UnityTest] public IEnumerator SkinsButtonOpensAscentGalleryWithAudio() => Run("SkinsButtonOpensAscentGalleryWithAudio");
+    [UnityTest] public IEnumerator LoadingAndMotionWhilePaused() => Run("LoadingAndMotionWhilePaused");
+    [UnityTest] public IEnumerator AscentButtonOpensRoadAndShopWithAudio() => Run("AscentButtonOpensRoadAndShopWithAudio");
     [UnityTest, Timeout(120000)] public IEnumerator DuelShowsEquippedFlairBeforePlay() => Run("DuelShowsEquippedFlairBeforePlay");
     [UnityTest] public IEnumerator MenuOpensWithoutLegacyFlash() => Run("MenuOpensWithoutLegacyFlash");
     [UnityTest, Timeout(120000)] public IEnumerator ResumeAfterTransportLoss() => Run("ResumeAfterTransportLoss");
@@ -184,6 +185,8 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator EverySpokeAtriumAndMonolithHasCameraClearance() => Run("Clearance");
     [UnityTest] public IEnumerator PhysicalCapsulesFollowAllDeviceTrajectories() => Run("PhysicalDeviceTrajectories");
     [UnityTest] public IEnumerator CaptureGameCameras() => Run("Capture");
+    [UnityTest] public IEnumerator HoverBusAudio() => Run("HoverBusAudio");
+    [UnityTest] public IEnumerator SphereInductionAudio() => Run("SphereInductionAudio");
     [UnityTest, Timeout(180000)] public IEnumerator BoardRideFullOrbitAndDisembark() => Run("Bus");
     [UnityTest, Timeout(125000)] public IEnumerator ClimbRoofAndJumpOnMovingCoach() => Run("Roof");
     [UnityTest, Timeout(175000)] public IEnumerator SphereExpressBoardsAndDisembarksAtBothStations() => Run("Express");

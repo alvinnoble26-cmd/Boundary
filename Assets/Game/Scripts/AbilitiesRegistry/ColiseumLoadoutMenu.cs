@@ -65,21 +65,24 @@ public sealed class ColiseumLoadoutMenu : MonoBehaviour
             cards[i]=card.gameObject.AddComponent<Image>();
             var select=card.gameObject.AddComponent<Button>();
             select.targetGraphic=cards[i];
+            var sigil=Rect(card,"Icon",new Vector2(0.025f,0.54f),new Vector2(0.13f,0.93f)).gameObject.AddComponent<CosmicSigil>();
             select.onClick.AddListener(() =>
             {
                 var loadout = LoadoutManager.I;
                 if (loadout)
                 {
                     bool before = loadout.IsSelected(entry.Id);
+                    Vector3 source=before ? SlotPoint(entry.Id) : sigil.transform.position;
                     loadout.Toggle(entry.Id);
                     bool equipped = loadout.IsSelected(entry.Id);
                     int slot = System.Array.IndexOf(loadout.GetSelectedAbilities(), entry.Id);
+                    if (before != equipped && EZTheme.MotionEnabled && isActiveAndEnabled)
+                        StartCoroutine(Fly(sigil,source,equipped ? SlotPoint(entry.Id) : sigil.transform.position));
                     SfxManager.Cue(equipped == before ? Fx.Reject : equipped ? Fx.Equip : Fx.Remove,
                         .44f, 1f + .07f * (slot + 1));
                 }
                 StarTutorialWalkthrough.InspectAbility(entry.Name, entry.Tactics);
             });
-            var sigil=Rect(card,"Icon",new Vector2(0.025f,0.54f),new Vector2(0.13f,0.93f)).gameObject.AddComponent<CosmicSigil>();
             sigil.ability=entry.Id;
             sigil.color=ColiseumResonancePillar.Cyan;
             sigil.raycastTarget=false;
@@ -95,15 +98,55 @@ public sealed class ColiseumLoadoutMenu : MonoBehaviour
             hint.text=entry.Tactics;
         }
         Refresh();
+        RevealCards();
     }
+
+    private Vector3 SlotPoint(AbilityId ability)
+    {
+        selection.ForceMeshUpdate();
+        int at = selection.text.IndexOf(AbilityRegistry.DisplayName(ability), System.StringComparison.Ordinal);
+        if (at < 0 || at >= selection.textInfo.characterCount) return selection.transform.position;
+        var glyph = selection.textInfo.characterInfo[at];
+        return selection.transform.TransformPoint((glyph.bottomLeft + glyph.topRight) * .5f);
+    }
+
+    private System.Collections.IEnumerator Fly(CosmicSigil icon, Vector3 from, Vector3 to)
+    {
+        var rect = Rect(transform,"EZ Flying ability",Vector2.one*.5f,Vector2.one*.5f);
+        rect.sizeDelta = Vector2.one * 55;
+        var glyph = rect.gameObject.AddComponent<CosmicSigil>();
+        glyph.raycastTarget = false;
+        glyph.ability = icon.ability;
+        glyph.color = icon.color;
+        Vector3 start = transform.InverseTransformPoint(from), end = transform.InverseTransformPoint(to);
+        for (float t=0; t<1 && EZTheme.MotionEnabled; t+=Time.unscaledDeltaTime/.38f)
+        {
+            float u = Mathf.SmoothStep(0,1,t);
+            rect.localPosition = Vector3.Lerp(start,end,u) + Vector3.up * (280*u*(1-u));
+            rect.localScale = Vector3.one * (1-u*u);
+            yield return null;
+        }
+        Destroy(rect.gameObject);
+    }
+
+    private void RevealCards()
+    {
+        for (int i=0;i<cards.Length;i++)
+            if (cards[i]) EZCascade.Reveal(cards[i].rectTransform,i);
+    }
+
     private void OnEnable()
     {
         if (LoadoutManager.I != null) LoadoutManager.I.OnLoadoutChanged += Refresh;
         Refresh();
+        RevealCards();
     }
     private void OnDisable()
     {
         if (LoadoutManager.I != null) LoadoutManager.I.OnLoadoutChanged -= Refresh;
+        StopAllCoroutines();
+        foreach (Transform child in transform)
+            if (child.name == "EZ Flying ability") Destroy(child.gameObject);
     }
     private void Refresh()
     {

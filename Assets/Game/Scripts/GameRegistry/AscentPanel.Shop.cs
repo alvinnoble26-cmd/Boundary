@@ -14,9 +14,16 @@ public sealed partial class AscentPanel
         new Color32(180,120,255,255),new Color32(52,224,213,255),new Color32(255,81,154,255),
         new Color32(255,186,52,255),new Color32(166,115,255,255),new Color32(255,93,42,255)
     };
-    readonly Row[] cards=new Row[10];
+    const float SkinPitch=314;
+    Row[] cards;
     RectTransform shelf;
     int shelfIndex;
+    RectTransform cachedSkins;
+    TMP_Text skinTitle;
+    Image[] skinDots;
+    float skinCursor,nextSkinScroll;
+    bool slidingSkins;
+    Coroutine skinSnap;
 
     static int Shelf(Item item)
     {
@@ -37,16 +44,16 @@ public sealed partial class AscentPanel
     internal static bool GalleryMotion => EZTheme.MotionEnabled && SettingsMenu.ScreenShakeEnabled && PlayerPrefs.GetInt("ascent.motion",1)!=0;
 
     static string CategoryLabel(Item item) => Shelf(item) switch {
-        1 => "BEARD TINT     /     DRAG TO ROTATE",
-        0 => "SKIN     /     DRAG TO ROTATE",
+        1 => "DRAG TO ROTATE BEARD",
+        0 => "DRAG TO ROTATE",
         2 => "AUTOMATIC ARENA EMOTE",
         3 => AscentStyle.Pose(item.id) switch {
-            1 => "VICTORY POSE    /    SPIN LANDING",
-            2 => "VICTORY POSE    /    SOMERSAULT",
-            3 => "VICTORY POSE    /    WAVE RIDE",
+            1 => "SPIN LANDING VICTORY POSE",
+            2 => "SOMERSAULT VICTORY POSE",
+            3 => "WAVE RIDE VICTORY POSE",
             _ => "MOVEMENT TRAIL"
         },
-        4 => "ICON   /   SHOWN BESIDE THE ASCENT", _ => "BANNER   /   DUEL NAMEPLATE"
+        4 => "SHOWN IN THE ASCENT HEADER", _ => "DUEL NAMEPLATE BANNER"
     };
 
     RectTransform DetailPanel()
@@ -65,32 +72,183 @@ public sealed partial class AscentPanel
         MarketRail(shelf,shelfIndex+Departments,Navigate);
         var grid=Box(shelf,"EZ Rack",-212,-14,910,660);
         grid.localScale=Vector3.one*.8f;
-        Text(grid,Shelves[shelfIndex]+"    /    "+Array.FindAll(list,x=>Shelf(x)==shelfIndex).Length,34,Snow,-196,326,500,50,TextAlignmentOptions.Left);
+        var items=Array.FindAll(list,x=>Shelf(x)==shelfIndex);
+        cards=new Row[items.Length];
+        var title=Text(grid,Shelves[shelfIndex]+"   ("+items.Length+")",34,Snow,-196,326,500,50,TextAlignmentOptions.Left);
         Text(grid,"SWIPE TO BROWSE",23,IceBlue,260,326,370,47,TextAlignmentOptions.Right);
+        if(shelfIndex==0)
+        {
+            SkinRack(grid,title);
+            return;
+        }
         content=Box(grid,"EZ Cards",0,-20,910,585);
         var swipe=content.gameObject.AddComponent<SkinCarouselSwipe>();
         swipe.Initialize(()=>ShiftShelf(-1),()=>ShiftShelf(1));
-        var indices=Array.FindAll(list,x=>Shelf(x)==shelfIndex);
-        int columns=shelfIndex==0 ? 5 : indices.Length>6 ? 4 : 3;
-        for(int i=0;i<cards.Length;i++)
+        int columns=items.Length>6 ? 4 : 3;
+        for(int i=0;i<items.Length;i++)
         {
-            // Four trails above three wider victory poses. Only Skins gets a Road shortcut.
-            int across=shelfIndex==3 && indices.Length==7 && i>=columns ? 3 : columns;
+            // Four trails above three wider victory poses.
+            int across=shelfIndex==3 && items.Length==7 && i>=columns ? 3 : columns;
             float pitch=910f/across;
             var row=cards[i]=new Row();
             row.root=Box(content,"EZ Card",pitch*(i%columns-(across-1)*.5f),i<columns?148:-148,pitch-14,280);
-            if(columns==5) row.root.localScale=Vector3.one*.80f;
-            if(i>=indices.Length)
-            {
-                if(i==9 && shelfIndex==0) RoadCard(row.root);
-                else row.root.gameObject.SetActive(false);
-                continue;
-            }
-            row.data=Array.IndexOf(list,indices[i]);
-            Card(row,indices[i],columns==5 ? 213 : pitch-14);
+            row.data=Array.IndexOf(list,items[i]);
+            Card(row,items[i],pitch-14);
+            if(GalleryMotion) EZCascade.Reveal(row.root,i);
         }
         SelectCard();
         if(Application.isPlaying) StartCoroutine(Portraits(content));
+    }
+
+    void SkinRack(RectTransform grid,TMP_Text title)
+    {
+        skinTitle=title;
+        skinCursor=selected;
+        slidingSkins=false;
+        cachedSkins=Box(grid,"EZ Offstage skins",0,0,1,1);
+        cachedSkins.gameObject.SetActive(false);
+        Art(grid,EZSprites.SoftGlow,new Color(.32f,.64f,1f,.65f),0,55,720,540);
+        var viewport=Art(grid,null,Color.clear,0,43,914,512);
+        viewport.raycastTarget=true;
+        viewport.gameObject.AddComponent<RectMask2D>();
+        content=Box(viewport.transform,"EZ Cards",0,12,910,490);
+        skinDots=new Image[cards.Length];
+        for(int i=0;i<cards.Length;i++)
+            skinDots[i]=Art(grid,EZSprites.Disc,Mist,(i-(cards.Length-1)*.5f)*40,-205,15,15);
+        RoadCard(Box(grid,"EZ Road shortcut",0,-291,890,108));
+
+        var swipe=viewport.gameObject.AddComponent<SkinCarouselSwipe>();
+        float start=0;
+        bool grabbed=false;
+        swipe.BeginSlide=()=>{
+            StopSkinSnap();
+            slidingSkins=true;
+            grabbed=false;
+            start=skinCursor;
+        };
+        swipe.Slide=dx=>{
+            if(!slidingSkins || busy) return;
+            skinCursor-=dx/SkinPitch;
+            if(!grabbed && Mathf.Abs(skinCursor-start)>.1f)
+            {
+                grabbed=true;
+                SfxManager.Cue(Fx.Grab,.18f,1.08f);
+            }
+            int nearest=WrapSkin(Mathf.FloorToInt(skinCursor+.5f));
+            if(nearest!=selected) BrowseSkin(nearest);
+            else PositionSkins();
+        };
+        swipe.EndSlide=()=>{
+            slidingSkins=false;
+            float travel=skinCursor-start;
+            // A short, deliberate flick should still advance one skin. Longer drags
+            // already selected each passing card and snap to the nearest center.
+            if(!busy && Mathf.Abs(travel)>=.22f && Mathf.Abs(travel)<.5f &&
+                WrapSkin(Mathf.FloorToInt(start+.5f))==selected)
+                BrowseSkin(WrapSkin(selected+(travel>0 ? 1 : -1)));
+            else SnapSkin();
+        };
+        swipe.ScrollCards=delta=>{
+            if(busy || Time.unscaledTime<nextSkinScroll) return;
+            float amount=Mathf.Abs(delta.x)>Mathf.Abs(delta.y) ? delta.x : -delta.y;
+            if(Mathf.Abs(amount)<.01f) return;
+            nextSkinScroll=Time.unscaledTime+.16f;
+            BrowseSkin(WrapSkin(selected+(amount>0 ? 1 : -1)));
+        };
+        SelectCard();
+    }
+
+    int WrapSkin(int index) => (index%cards.Length+cards.Length)%cards.Length;
+    float SkinDistance(int index) => Mathf.Repeat(index-skinCursor+cards.Length*.5f,cards.Length)-cards.Length*.5f;
+
+    void BrowseSkin(int index)
+    {
+        bool forward=WrapSkin(index-selected)<=cards.Length/2;
+        SfxManager.Cue(Fx.Browse,.34f,forward ? 1.04f : .96f);
+        Select(index);
+    }
+
+    void StopSkinSnap()
+    {
+        if(skinSnap!=null) StopCoroutine(skinSnap);
+        skinSnap=null;
+    }
+
+    void SnapSkin()
+    {
+        StopSkinSnap();
+        float distance=SkinDistance(selected);
+        if(!Application.isPlaying || !GalleryMotion || Mathf.Abs(distance)<.001f || Mathf.Abs(distance)>1.6f)
+        {
+            skinCursor=selected;
+            PositionSkins();
+            return;
+        }
+        skinSnap=StartCoroutine(Settle(content,skinCursor,distance));
+
+        IEnumerator Settle(RectTransform rack,float from,float travel)
+        {
+            float duration=Mathf.Lerp(.12f,.25f,Mathf.Abs(travel));
+            for(float t=0;t<1;t+=Time.unscaledDeltaTime/duration)
+            {
+                if(!rack || rack!=content || !rack.gameObject.activeInHierarchy) yield break;
+                skinCursor=from+travel*(1-(1-t)*(1-t)*(1-t));
+                PositionSkins();
+                yield return null;
+            }
+            if(!rack || rack!=content || !rack.gameObject.activeInHierarchy) yield break;
+            skinCursor=selected;
+            PositionSkins();
+            skinSnap=null;
+        }
+    }
+
+    void PositionSkins()
+    {
+        // The first and last skins are neighbors. At each half-step the departing
+        // card is already clipped, so only three live slots are ever needed.
+        for(int i=0;i<cards.Length;i++)
+        {
+            float offset=SkinDistance(i);
+            var row=cards[i];
+            if(offset<=-1.5f || offset>1.5f)
+            {
+                if(row!=null && row.root.parent==content) row.root.SetParent(cachedSkins,false);
+                continue;
+            }
+            bool entering=row==null || row.root.parent!=content;
+            if(row==null)
+            {
+                row=cards[i]=new Row { data=i, root=Box(content,"EZ Card",0,0,216,280) };
+                Card(row,list[i],216);
+                var frame=Box(row.face.transform,"EZ Portrait",0,5,132,176);
+                row.portrait=frame.gameObject.AddComponent<SkinPreview3D>();
+                row.portrait.Initialize(list[i].id,true,true);
+            }
+            else if(entering) row.root.SetParent(content,false);
+
+            // Cached cards retain the rendered texture, not a running second camera.
+            if(entering && Application.isPlaying)
+            {
+                if(row.portrait.enabled) row.face.StartCoroutine(FreezeSkin(row.portrait));
+                var image=(RectTransform)row.portrait.transform;
+                image.anchoredPosition=Vector2.up*5;
+                if(GalleryMotion) row.face.StartCoroutine(Bob(image,i*1.6f,4));
+            }
+            float d=Mathf.Abs(offset);
+            float focus=1-Mathf.SmoothStep(0,1,d);
+            float edge=Mathf.Max(0,d-1);
+            row.root.anchoredPosition=new Vector2(offset*SkinPitch+Mathf.Sign(offset)*edge*180,-14*(1-focus));
+            row.root.localScale=Vector3.one*(1.09f+.51f*focus-.3f*edge);
+            row.face.color=Color.Lerp(Color.Lerp(Panel,OriginalColors[row.data],.82f),Gold,focus);
+            row.jewel.gameObject.SetActive(row.data==selected);
+        }
+
+        static IEnumerator FreezeSkin(SkinPreview3D preview)
+        {
+            yield return null;
+            if(preview && preview.isActiveAndEnabled) preview.FreezePortrait();
+        }
     }
 
     void ShiftShelf(int step)
@@ -107,6 +265,18 @@ public sealed partial class AscentPanel
     void SelectCard()
     {
         if(Shelf(list[selected])!=shelfIndex) { Gallery(); return; }
+        if(shelfIndex==0)
+        {
+            skinTitle.text=$"SKINS   {selected+1} OF {cards.Length}";
+            for(int i=0;i<skinDots.Length;i++)
+            {
+                skinDots[i].color=i==selected ? Gold : Mist;
+                skinDots[i].rectTransform.localScale=Vector3.one*(i==selected ? 1.55f : 1);
+            }
+            if(slidingSkins) PositionSkins();
+            else SnapSkin();
+            return;
+        }
         foreach(var row in cards)
         {
             if(row.data<0) continue;
@@ -125,7 +295,13 @@ public sealed partial class AscentPanel
         var root=row.root;
         Art(root,EZSprites.Rounded,new Color32(2,6,26,255),0,-6,width,280);
         row.face=Art(root,EZSprites.Rounded,tone,0,0,width,280);
-        Action(row.face,()=>Select(row.data),true);
+        Action(row.face,()=>
+        {
+            Vector3 source=row.root.position;
+            Select(row.data);
+            if(detail && Application.isPlaying && GalleryMotion)
+                StartCoroutine(Genie(detail,source,false));
+        },true);
         if(GalleryMotion)
             row.face.gameObject.AddComponent<EZButtonFX>().Configure(false,null,null,null,Ink,Blue,Blue);
         var card=row.face.transform;
@@ -171,7 +347,6 @@ public sealed partial class AscentPanel
 
     IEnumerator Portraits(RectTransform grid)
     {
-        // Render at most one new miniature per frame. Only the large preview stays live.
         foreach(var row in cards)
         {
             if(!grid || !grid.gameObject.activeInHierarchy || grid!=content) yield break;
@@ -198,29 +373,26 @@ public sealed partial class AscentPanel
 
     void RoadCard(RectTransform card)
     {
-        card.name="EZ Road shortcut";
         // A prior Apple owner can jump straight to the next unowned character milestone.
         var target=Array.Find(Originals,x=>x.at>user.trophies && !OwnsOriginal(x));
         int node=target==null ? -1 : Array.FindIndex(catalog.road,x=>x.at==target.at);
         int ready=Array.FindIndex(catalog.road,x=>user.Ready(x) || user.RoadDrop(x.id)!=null);
         if(ready>=0) node=ready;
-        var edge=Art(card,EZSprites.Rounded,Gold,0,0,213,280);
+        var edge=Art(card,EZSprites.Rounded,Gold,0,0,890,108);
         Action(edge,()=>Show(0,node));
-        Art(edge.transform,EZSprites.Rounded,NightBlue,0,0,203,270);
-        AscentShopArt.Draw(edge.transform,Design.Card,new Color32(82,107,252,255),0,0,203,270);
-        Text(edge.transform,"TROPHY ROAD",27,Snow,0,107,182,38).fontStyle|=FontStyles.Italic;
-        Art(edge.transform,EZSprites.SoftGlow,Gold,0,26,184,146);
-        AscentShopArt.Draw(edge.transform,Design.Cup,Gold,0,29,105,105);
-        AscentShopArt.Draw(edge.transform,Design.Spark,Snow,46,65,20,20);
-        AscentShopArt.Draw(edge.transform,Design.Spark,Gold,-58,19,17,17);
+        Art(edge.transform,EZSprites.Rounded,NightBlue,0,0,882,100);
+        Art(edge.transform,EZSprites.SoftGlow,Gold,-382,0,114,96);
+        AscentShopArt.Draw(edge.transform,Design.Cup,Gold,-382,0,74,74);
+        AscentShopArt.Draw(edge.transform,Design.Spark,Snow,-347,28,17,17);
+        Text(edge.transform,"TROPHY ROAD",32,Snow,-230,0,213,52).fontStyle|=FontStyles.Italic;
         string goal=ready>=0?"REWARD READY":target==null ? $"{user.trophies:N0} TROPHIES" :
             $"{SkinAssetCatalog.Skins[OriginalIndex(target)].name.ToUpperInvariant()} IN {target.at-user.trophies:N0}";
-        Text(edge.transform,goal,18,Snow,0,-39,187,30);
+        Text(edge.transform,goal,23,Snow,48,11,306,44);
         float progress=Mathf.Clamp01((float)user.trophies/(target?.at ?? catalog.road[^1].at));
-        Art(edge.transform,EZSprites.Rounded,Ink,0,-63,173,10);
-        if(progress>0) Art(edge.transform,EZSprites.Rounded,Gold,86.5f*(progress-1),-63,173*progress,10);
-        Art(edge.transform,EZSprites.Rounded,Gold,0,-103,191,48);
-        Text(edge.transform,ready>=0?"FREE   /   ROAD":"VIEW ROAD",21,Ink,0,-103,180,40);
+        Art(edge.transform,EZSprites.Rounded,Selected,48,-18,276,10);
+        if(progress>0) Art(edge.transform,EZSprites.Rounded,Gold,48+138*(progress-1),-18,276*progress,10);
+        Art(edge.transform,EZSprites.Rounded,Gold,320,0,206,66);
+        Text(edge.transform,ready>=0?"VIEW REWARD":"VIEW ROAD",23,Ink,320,0,191,50);
     }
 
     void Spotlight(RectTransform hero,Color accent)

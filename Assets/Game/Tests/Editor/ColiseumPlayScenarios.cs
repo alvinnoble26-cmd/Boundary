@@ -14,6 +14,62 @@ using Object = UnityEngine.Object;
 
 public static partial class ColiseumPlayScenarios
 {
+    public static IEnumerator LoadingAndMotionWhilePaused()
+    {
+        float scale = Time.timeScale;
+        bool motion = EZTheme.MotionEnabled;
+        MatchLoadingScreen screen = null;
+        try
+        {
+            Time.timeScale = 0;
+            EZTheme.MotionEnabled = true;
+            screen = MatchLoadingScreen.Create("RIFT RINGS   2v2", false);
+            var labels = screen.GetComponentsInChildren<TMPro.TMP_Text>();
+            CollectionAssert.AreEquivalent(new[] { "ENTROPY", "ZERO", "RIFT RINGS   2v2", "Connecting to server" },
+                Array.ConvertAll(labels, t => t.text));
+            Assert.IsNotNull(screen.GetComponentInChildren<RawImage>().texture);
+            var status = Array.Find(labels, t => t.text == "Connecting to server");
+            Assert.IsNotNull(status);
+            screen.Advance(1);
+            Assert.AreEqual("Loading arena", status.text);
+            screen.Waiting(2, 4);
+            screen.Advance(1); // A late transport callback must not regress the view.
+            StringAssert.Contains("2 / 4", status.text);
+            yield return new WaitForSecondsRealtime(.3f);
+            Assert.IsFalse(status.GetComponent<EZTextRoll>().enabled);
+            yield return null;
+            Assert.Greater(status.textInfo.meshInfo[0].colors32[0].a, 240, "The waiting label must be visible after the roll.");
+            string shots = Environment.GetEnvironmentVariable("BOUNDARY_PLAYTEST_OUTPUT");
+            if (!string.IsNullOrEmpty(shots) && !Application.isBatchMode)
+            {
+                Directory.CreateDirectory(shots);
+                ScreenCapture.CaptureScreenshot(Path.Combine(shots, "loading.png"));
+                yield return null;
+                yield return null;
+            }
+            screen.Waiting(4, 4);
+            Assert.AreEqual("Preparing round", status.text);
+            EZTextRoll.Set(status, "124 SHARDS", true);
+            EZTextRoll.Set(status, "98 SHARDS", true, true);
+            yield return new WaitForSecondsRealtime(.6f);
+            Assert.AreEqual("98 SHARDS", status.text);
+            Assert.AreEqual(1, status.GetComponentsInChildren<TMPro.TMP_Text>().Length);
+            EZTheme.MotionEnabled = false;
+            EZTextRoll.Set(status, "Done");
+            Assert.IsFalse(status.GetComponent<EZTextRoll>().enabled);
+            screen.Dismiss();
+            Assert.IsFalse(screen.gameObject.activeSelf);
+            yield return null;
+            Assert.IsTrue(!screen);
+        }
+        finally
+        {
+            if (screen) screen.Dismiss();
+            EZTheme.MotionEnabled = motion;
+            Time.timeScale = scale;
+        }
+    }
+
     private const int Ground = 1 << 3;
     private const float Eye = 2.5f;
     private static GameObject candidate;
