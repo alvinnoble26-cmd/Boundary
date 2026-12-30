@@ -82,7 +82,7 @@ public class GameManager : MonoBehaviour
         HideMatchLoading();
         string mode = IsStarTutorial ? "TUTORIAL" : IsPlayground ? "PLAYGROUND" :
             (RiftMatch ? "RIFT RINGS" : "DYSON") + (TeamMatch ? "   2v2" : "   1v1");
-        loadingScreen = MatchLoadingScreen.Create(mode, isPracticeMode);
+        loadingScreen = MatchLoadingScreen.Create(mode, isPracticeMode && FallbackCpuTrophies < 0);
     }
 
     private void HideMatchLoading()
@@ -99,6 +99,13 @@ public class GameManager : MonoBehaviour
     private bool returningToMenu;
     private bool checkSession;
     private bool connectionInterrupted;
+    private bool suspended;
+    internal ColiseumMatchSearch.Ticket Search { get; set; }
+    internal bool CanStartSearch => State == GameState.Menu && !isBusy && !returningToMenu &&
+        !suspended && (!net || (net.clientState == ConnectionState.Disconnected &&
+            net.serverState == ConnectionState.Disconnected));
+    internal bool CanLeavePractice => !isBusy && !returningToMenu && !suspended &&
+        (State == GameState.Playing || State == GameState.GameOver);
 
     public bool IsPracticeMode => isPracticeMode;
     public bool IsCpuPractice { get; private set; }
@@ -124,8 +131,16 @@ public class GameManager : MonoBehaviour
     private int sampledFrames;
     private float sampledSeconds;
 
+    private ITransport resumeTransport;
+    private double resumedAt;
+
     private void Update()
     {
+        if (resumeTransport != null && Time.realtimeSinceStartupAsDouble - resumedAt >= 8)
+        {
+            StopResumeCheck();
+            CheckClientSession(silent: true);
+        }
         // Check after PurrNet has processed its callbacks. A disconnect event
         // fires before the transport has marked its scene cleanup in progress.
         if (checkSession)
@@ -134,6 +149,7 @@ public class GameManager : MonoBehaviour
             CheckClientSession();
             connectionInterrupted = false;
         }
+        if (!suspended) Search?.Tick();
         if (Application.isBatchMode || State != GameState.Playing || Time.timeScale <= 0f ||
             !Application.isFocused || Time.unscaledDeltaTime <= 0f) return;
         sampledFrames++;
@@ -142,12 +158,51 @@ public class GameManager : MonoBehaviour
 
     private void OnApplicationPause(bool paused)
     {
-        if (!paused) checkSession = true;
+        bool wasSuspended = suspended;
+        suspended = paused;
+        StopResumeCheck();
+        if (paused)
+        {
+            ReleaseLocalInput();
+            return;
+        }
+        checkSession = true;
+        // A mobile socket can still report Connected after a network switch.
+        // Listen only on resume, using the normal replication traffic.
+        if (!wasSuspended || !net || !net.isClient || net.isServer ||
+            (State != GameState.Loading && State != GameState.Playing)) return;
+        resumedAt = Time.realtimeSinceStartupAsDouble;
+        resumeTransport = net.currentTransport;
+        if (resumeTransport != null) resumeTransport.onDataReceived += OnResumedPacket;
+    }
+
+    private void OnResumedPacket(Connection connection, ByteData data, bool asServer)
+    {
+        // Let buffered packets drain before treating a packet as fresh.
+        if (!asServer && Time.realtimeSinceStartupAsDouble - resumedAt >= .25) StopResumeCheck();
+    }
+
+    private void StopResumeCheck()
+    {
+        if (resumeTransport == null) return;
+        resumeTransport.onDataReceived -= OnResumedPacket;
+        resumeTransport = null;
     }
 
     private void OnApplicationFocus(bool focused)
     {
         if (focused) checkSession = true;
+        else if (!suspended) ReleaseLocalInput();
+    }
+
+    private void ReleaseLocalInput()
+    {
+        if (State != GameState.Playing || returningToMenu || IsServerBuild()) return;
+        var local = BoundaryPlayerState.LocalHuman(SceneManager.GetActiveScene());
+        if (!local || !local.isSpawned) return;
+        if (local.TryGetComponent<PlayerInputReader>(out var reader)) reader.ReleaseControls();
+        if (local.TryGetComponent<PlayerAbilities>(out var abilities)) abilities.CancelHeldInputForVoidShot();
+        BoundaryHUD.CancelStarInput();
     }
 
     private void OnClientConnectionState(ConnectionState state)
@@ -156,7 +211,7 @@ public class GameManager : MonoBehaviour
         if (connectionInterrupted) checkSession = true;
     }
 
-    private void CheckClientSession()
+    private void CheckClientSession(bool silent = false)
     {
         // The first Boot belongs to account startup. Later Boots can be loaded
         // by network cleanup, when the persistent managers won't run Start again.
@@ -167,8 +222,9 @@ public class GameManager : MonoBehaviour
         // disconnect can interrupt that wait, never a focus callback alone.
         bool lostConnection = State == GameState.Connecting && connectionInterrupted && !isPracticeMode;
         bool lostMatch = (State == GameState.Playing || State == GameState.Loading) &&
-                         (!net || !net.isClient || (isPracticeMode && !net.isServer));
-        bool staleClient = idleMenu && net && (net.isClient || net.clientState == ConnectionState.Connecting);
+                         (!net || !net.isClient || (isPracticeMode && !net.isServer) ||
+                          (silent && !isPracticeMode && !net.isServer));
+        bool staleClient = idleMenu && net && (!net.isOffline || net.clientState == ConnectionState.Connecting);
         if (State != GameState.Boot && !lostConnection && !lostMatch && !staleClient) return;
 
         Debug.Log("[GameManager] Interrupted session. Returning to Menu.");
@@ -245,6 +301,7 @@ public class GameManager : MonoBehaviour
         I = this;
         if (ColiseumAdmission.Capacity == 2 && ColiseumAdmission.CpuCount == 1)
             CpuOpponentName = BoundaryCpuRules.DuelName(ColiseumAdmission.DuelCpuName);
+        if (Application.isMobilePlatform) Application.targetFrameRate = 60;
         HasStarTutorialFeat = !IsServerBuild() && PlayerPrefs.GetInt(StarTutorialFeatPreference, 0) == 1;
         DontDestroyOnLoad(gameObject);
 
@@ -293,6 +350,7 @@ public class GameManager : MonoBehaviour
 
     private void OnDestroy()
     {
+        StopResumeCheck();
         if (I == this)
         {
             HideMatchLoading();
@@ -940,8 +998,8 @@ private bool IsConnectedToServer()
 
         if (net.isClient)
         {
-            Debug.Log("[GameManager] Client already running.");
-            isBusy = false;
+            ReportConnectionFailure("Previous connection still active. Please try again.");
+            yield return DisconnectRoutine();
             yield break;
         }
 
@@ -969,6 +1027,9 @@ private bool IsConnectedToServer()
             yield break;
         }
 
+        // A nearby server can finish loading Game during the first transport
+        // poll. OnSceneLoaded has already opened the round gate in that case.
+        if (hasLoadedGameScene && State == GameState.Playing) yield break;
         Debug.Log("[GameManager] UDP transport connected. Waiting for PurrNet player registration and Game scene.");
         SetState(GameState.Loading);
 
@@ -991,7 +1052,7 @@ private bool IsConnectedToServer()
             {
                 Debug.Log("[GameManager] Game scene confirmed loaded.");
                 hasLoadedGameScene = true;
-                SetState(GameState.Playing);
+                if (State != GameState.Playing) SetState(GameState.Playing);
                 isBusy = false;
                 yield break;
             }
@@ -1089,6 +1150,7 @@ private bool IsConnectedToServer()
             int index = UnityEngine.Random.Range(0, previousFallbackName < 0 ? count : count - 1);
             if (previousFallbackName >= 0 && index >= previousFallbackName) index++;
             previousFallbackName = index;
+            RememberAllocation(true, false);
             CpuOpponentName = BoundaryCpuRules.DuelName(index);
             FallbackCpuTrophies = Mathf.Clamp(AscentClient.State?.trophies ?? 0, 0, 50000);
         }
@@ -1193,13 +1255,11 @@ private bool IsConnectedToServer()
             RestoreMenuAfterPracticeStartupFailure(stopHost: true);
             yield break;
         }
-        if (!cpu) yield break;
-
         // Keep an independent recovery path even if a sceneLoaded callback or
         // the spawn coroutine fails while the simulation clock is paused.
         yield return sceneLoad;
         double deadline = Time.realtimeSinceStartupAsDouble + 25;
-        while (IsCpuPractice && SceneManager.GetActiveScene().name == gameSceneName &&
+        while (isPracticeMode && SceneManager.GetActiveScene().name == gameSceneName &&
                (State == GameState.Loading || (State == GameState.Playing && !isBusy)))
         {
             var director = BoundaryMatchController.Instance;
@@ -1208,7 +1268,7 @@ private bool IsConnectedToServer()
                 yield break;
             if (Time.realtimeSinceStartupAsDouble >= deadline)
             {
-                Debug.LogWarning("[GameManager] CPU arena startup incomplete. Returning to Menu.");
+                Debug.LogWarning("[GameManager] Practice arena startup incomplete. Returning to Menu.");
                 if (roundStartGateRoutine != null) StopCoroutine(roundStartGateRoutine);
                 roundStartGateRoutine = null;
                 Time.timeScale = 1f;
@@ -1248,7 +1308,7 @@ private bool IsConnectedToServer()
             return;
 
         ClearLastResult();
-        returnToServerSelector = false;
+        returnToServerSelector = Search != null;
         StopListeningForMatchResult();
         StopListeningForRematch();
         if (rematchDeadlineRoutine != null)
@@ -1266,7 +1326,13 @@ private bool IsConnectedToServer()
     private IEnumerator DisconnectRoutine()
     {
         if (returningToMenu) yield break;
+        StopResumeCheck();
         returningToMenu = true;
+        if (roundStartGateRoutine != null)
+        {
+            StopCoroutine(roundStartGateRoutine);
+            roundStartGateRoutine = null;
+        }
         HideMatchLoading();
         waitingForRandomOpponent = false;
         if (pendingMenuReturn != null)
@@ -1390,7 +1456,7 @@ private bool IsConnectedToServer()
         if (!UsesServerDomainResult && !isPracticeMode && FirebaseManager.I != null && !string.IsNullOrEmpty(currentLobbyCode))
             FirebaseManager.I.RecordMatchResult(currentLobbyCode, rematchRound);
 
-        LastMatchWasCpu = IsCpuPractice;
+        LastMatchWasCpu = IsCpuPractice && FallbackCpuTrophies < 0;
         LastMatchWasPlayground = playgroundFall;
         if (IsPlayground && !playgroundFall)
         {
@@ -1497,8 +1563,7 @@ private bool IsConnectedToServer()
 
         if (LastMatchWasCpu && lastMatchResult != MatchResult.None)
         {
-            if (FallbackCpuTrophies >= 0) PlayFallbackCpuMatch(RiftMatch);
-            else PlayCpuMatch(RiftMatch,TeamMatch);
+            PlayCpuMatch(RiftMatch,TeamMatch);
             return;
         }
 

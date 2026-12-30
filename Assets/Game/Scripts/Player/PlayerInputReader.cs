@@ -10,6 +10,9 @@ public class PlayerInputReader : NetworkBehaviour
     public InputActionReference jump;
 
     private Cam ownerView;
+    private PlayerMovement player;
+    private OnScreenButton jumpButton;
+    private OnScreenStick moveStick;
     private Vector2 moveValue;
     private bool CinematicInputSuppressed => BoundaryMatchController.GameplayPaused || VictoryCinematic.BlocksMatchInput ||
         (ownerView && ownerView.VoidShotActive);
@@ -26,7 +29,7 @@ public class PlayerInputReader : NetworkBehaviour
 
     IEnumerator SetupLocalInput()
     {
-        PlayerMovement player = GetComponent<PlayerMovement>();
+        player = GetComponent<PlayerMovement>();
         if (player != null && player.IsCpuControlled) yield break;
         // Wait until ownership is actually assigned
         yield return new WaitUntil(() => isOwner);
@@ -67,12 +70,35 @@ public class PlayerInputReader : NetworkBehaviour
     }
 
     void Update()
-{
-    if (!isOwner) return;
+    {
+        if (!isOwner || !enabledActions) return;
+        moveValue = move != null ? move.action.ReadValue<Vector2>() : Vector2.zero;
+        if (player && !isServer && BoundarySkyline.Enabled) player.SendOwnerInput();
+    }
 
-    moveValue = move != null ? move.action.ReadValue<Vector2>() : Vector2.zero;
-
-}
+    internal void ReleaseControls()
+    {
+        if (!isOwner || !enabledActions) return;
+        jumpQueued = false;
+        moveValue = Vector2.zero;
+        if (ownerView)
+        {
+            if (ownerView.swipe) ownerView.swipe.CancelLook();
+            ownerView.CancelDashPreview();
+        }
+        // The OS can suspend us before the event system sees a pointer-up.
+        if (jumpButton)
+        {
+            jumpButton.GetComponent<AbilityTouchTransferSource>()?.OnCancel(null);
+            jumpButton.OnPointerUp(null);
+        }
+        if (moveStick)
+        {
+            moveStick.GetComponent<AbilityTouchTransferSource>()?.OnCancel(null);
+            moveStick.OnPointerUp(null);
+        }
+        if (player) player.ReleaseOwnerInput();
+    }
 
 
     void OnJump(InputAction.CallbackContext ctx)
@@ -88,16 +114,17 @@ public class PlayerInputReader : NetworkBehaviour
         return !CinematicInputSuppressed;
     }
 
-    private static void ConfigureJumpLookDrag(PlayerMovement ownerMovement)
+    private void ConfigureJumpLookDrag(PlayerMovement ownerMovement)
     {
         foreach (OnScreenButton button in Object.FindObjectsByType<OnScreenButton>(FindObjectsSortMode.None))
         {
             if (button.controlPath != "<Gamepad>/rightTrigger")
                 continue;
 
-            var jumpButton = button.GetComponent<JumpLookButton>();
-            if (jumpButton == null) jumpButton = button.gameObject.AddComponent<JumpLookButton>();
-            if (BoundarySkyline.Enabled) jumpButton.ShowCityAirBrakeFor(ownerMovement);
+            jumpButton = button;
+            var look = button.GetComponent<JumpLookButton>();
+            if (look == null) look = button.gameObject.AddComponent<JumpLookButton>();
+            if (BoundarySkyline.Enabled) look.ShowCityAirBrakeFor(ownerMovement);
             if (button.GetComponent<AbilityTouchTransferSource>() == null)
                 button.gameObject.AddComponent<AbilityTouchTransferSource>();
         }
@@ -106,6 +133,7 @@ public class PlayerInputReader : NetworkBehaviour
         {
             if (stick.controlPath != "<Gamepad>/leftStick")
                 continue;
+            moveStick = stick;
             if (stick.GetComponent<AbilityTouchTransferSource>() == null)
                 stick.gameObject.AddComponent<AbilityTouchTransferSource>();
         }

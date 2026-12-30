@@ -65,9 +65,10 @@ public partial class PlayerAbilities
     // is deployment time and launchTime is the instant the server accepts the shot.
     private const int GravityWellSlot = 8;
     private const float GravityWellAimRange = 120f;
-    private const float GravityWellAnchorRange = 24f;
+    private const float GravityWellEmptyRange = 24f;
     private const float GravityWellOrbSpeed = 64f;
-    private const float GravityWellMaxHold = 10f;
+    private const float GravityWellMaxHold = 20f;
+    private int autoReleasedWell = -1;
     private Vector3 gravityWellTarget;
     private double nextWellCapture;
     private int gravityWellEquippedSlot = -1;
@@ -77,7 +78,12 @@ public partial class PlayerAbilities
     private Vector3 LocalWellAimDirection()
     {
         var camera = GetLocalCameraController();
-        return camera ? camera.CrosshairRay().direction : transform.forward;
+        if (!camera) return transform.forward;
+        Ray ray = camera.CrosshairRay();
+        if (!RaycastPlacement(ray.origin, ray.direction, GravityWellAimRange, out var hit, WellAimMask))
+            return ray.direction;
+        Vector3 delta = hit.point - GravityWellEye(ray.direction);
+        return delta.sqrMagnitude > .0001f ? delta.normalized : ray.direction;
     }
 
     private static int? wellAimMask;
@@ -144,7 +150,7 @@ public partial class PlayerAbilities
         Vector3 eye = GravityWellEye(aim);
         PhysicsScene physics = gameObject.scene.GetPhysicsScene();
         eye = CityShotAim.ClipLaunch(physics, transform.position, eye, .2f);
-        Vector3 anchor = CityShotAim.ClipLaunch(physics, eye, eye + aim * GravityWellAnchorRange, .65f);
+        Vector3 anchor = GravityWellAnchor(eye, aim);
         well = new CosmicFieldState
         {
             ability = AbilityId.AttractThrow, serial = ++nextCosmicSerial,
@@ -161,6 +167,14 @@ public partial class PlayerAbilities
         return true;
     }
 
+    private Vector3 GravityWellAnchor(Vector3 eye, Vector3 aim)
+    {
+        // Keep the pull origin just outside the surface so the hit itself cannot occlude the pull.
+        return RaycastPlacement(eye, aim, GravityWellAimRange, out var hit, WellAimMask)
+            ? hit.point + hit.normal * .025f
+            : eye + aim * GravityWellEmptyRange;
+    }
+
     private Vector3 GravityWellEye(Vector3 direction) =>
         CityShotAim.CameraOrigin(transform.position, direction, transform.position + Vector3.up *
             PlayerMovement.ScaleDistance(HollowAbility.EyeHeight));
@@ -168,11 +182,14 @@ public partial class PlayerAbilities
     private bool ValidateGravityWellTarget(Vector3 input, Vector3 fallback, out Vector3 target)
     {
         target = gravityWellTarget;
-        Vector3 eye = GravityWellEye(fallback);
+        Vector3 aim = input - transform.position;
+        Vector3 eye = GravityWellEye(aim.sqrMagnitude > .001f ? aim.normalized : fallback);
         Vector3 delta = input - eye;
         float length = delta.magnitude;
         if (!(length > .01f && length <= GravityWellAimRange + 8f)) return false;
-        target = CityShotAim.ClipLaunch(gameObject.scene.GetPhysicsScene(), eye, eye + delta, 0f);
+        // Preserve the rendered crosshair hit, including a fighter in front of cover.
+        // Recheck nearer obstructions from the authoritative eye.
+        target = RaycastPlacement(eye, delta / length, length, out var hit, WellAimMask) ? hit.point : input;
         return true;
     }
 
@@ -188,7 +205,7 @@ public partial class PlayerAbilities
         well.launched = true;
         cosmicFields[GravityWellSlot] = well;
         CityFractureWorld.InScene(gameObject.scene)?.FireGravityWell(fieldCaster, well, gravityWellTarget,
-            GravityWellDamage((float)(now - well.started)), now);
+            GravityWellDamage(well.siphon), now);
     }
 
     internal static Vector3 GravityWellPosition(CosmicFieldState well, double now) =>
@@ -196,12 +213,8 @@ public partial class PlayerAbilities
             Mathf.Max(0f, (float)(now - well.started)) * GravityWellOrbSpeed);
 
     // Only a single accepted direct hit from each volley is applied per opponent.
-    internal static float GravityWellDamage(float holdSeconds)
-    {
-        float normalized = Mathf.Clamp01(holdSeconds / GravityWellMaxHold);
-        float expFactor = (Mathf.Exp(3.25f * normalized) - 1f) / (Mathf.Exp(3.25f) - 1f);
-        return Mathf.Lerp(18f, 54f, expFactor);
-    }
+    internal static float GravityWellDamage(int captured) =>
+        Mathf.Lerp(18f, 65f, captured / (float)CityFractureWorld.WellVolleyCount);
 
     internal bool TryGetGravityWell(out CosmicFieldState well) => cosmicFields.TryGetValue(GravityWellSlot, out well);
 
@@ -223,8 +236,13 @@ public partial class PlayerAbilities
         var city = CityFractureWorld.InScene(gameObject.scene);
         Vector3 center = well.first.point;
         float hold = (float)(now - well.started);
-        if (hold >= GravityWellMaxHold || (fieldCaster.IsCpu && hold >= 2.5f))
+        // Remote owners send one final crosshair sample via the normal release request.
+        // Allow its transit before falling back to the original aim on a missing request.
+        float deadline = GravityWellMaxHold + (isOwner ? 0f : .25f);
+        if (hold >= deadline || (fieldCaster.IsCpu && hold >= 2.5f))
         {
+            if (isOwner && !fieldCaster.IsCpu)
+                ValidateGravityWellTarget(LocalWellAimTarget(), well.direction, out gravityWellTarget);
             LaunchGravityWell(well, now);
             return;
         }
@@ -236,11 +254,17 @@ public partial class PlayerAbilities
         {
             bool firstPulse = nextWellCapture == well.started;
             nextWellCapture = now + .10;
-            city.CaptureGravityWell(fieldCaster, center, now);
+            int captured = city.CaptureGravityWell(fieldCaster, center, now);
             if (firstPulse)
             {
                 city.ImplodeStructure(center, well.direction);
-                city.CaptureGravityWell(fieldCaster, center, now);
+                captured = city.CaptureGravityWell(fieldCaster, center, now);
+            }
+            // Reuse the field's replicated energy count. Filler shards only exist after launch.
+            if (well.siphon != captured)
+            {
+                well.siphon = captured;
+                cosmicFields[GravityWellSlot] = well;
             }
         }
     }
@@ -302,7 +326,7 @@ public partial class PlayerAbilities
                 for (int i = 0; i < targets.Count; i++)
                     if (fieldCaster.IsOpponent(targets[i]) && CosmicFieldRules.SegmentDistance(
                         targets[i].transform.position, a, b) <= ColiseumCosmicAbility.MagnetarHitRadius)
-                        HitField(targets[i], AbilityId.Magnetar, 22f, aim * 13f);
+                        HitField(targets[i], AbilityId.Magnetar, 30f, aim * 13f);
                 BoundaryMatchController.Instance?.StarImpulse(fieldCaster, a, (b - a).normalized,
                     (b - a).magnitude, ColiseumCosmicAbility.MagnetarStarRadius, 35f);
                 CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Hollow,a,b-a,7f,58f,(b-a).magnitude);
@@ -382,7 +406,7 @@ public partial class PlayerAbilities
 
     private bool RaycastPlacement(Vector3 eye,Vector3 direction,float range,out RaycastHit hit, int mask = ~0)
     {
-        int count = Physics.RaycastNonAlloc(eye,direction,placementHits,range,mask,QueryTriggerInteraction.Ignore);
+        int count = gameObject.scene.GetPhysicsScene().Raycast(eye,direction,placementHits,range,mask,QueryTriggerInteraction.Ignore);
         hit = default;
         float nearest = float.PositiveInfinity;
         for (int i=0;i<count;i++)
@@ -604,6 +628,13 @@ public partial class PlayerAbilities
             gravityWellVisual = CosmicFieldVisual.Create(transform, new CosmicFieldState { ability = AbilityId.AttractThrow });
         bool active = TryGetGravityWell(out var well);
         if (active) awaitingWellDeployment = false;
+        if (active && !well.launched && isOwner && !isServer && autoReleasedWell != well.serial &&
+            FieldTime - well.started >= GravityWellMaxHold)
+        {
+            autoReleasedWell = well.serial;
+            int slot = System.Array.IndexOf<AbilityId?>(slots, AbilityId.AttractThrow);
+            if (slot >= 0) RequestCosmicCast(AbilityId.AttractThrow, slot, LocalWellAimTarget(), true);
+        }
         if (gravityWellVisual.gameObject.activeSelf != active)
             gravityWellVisual.gameObject.SetActive(active);
         if (active) gravityWellVisual.DrawGravityWell(well, FieldTime);
@@ -682,6 +713,7 @@ public partial class PlayerAbilities
     private void ClearCosmicFields()
     {
         objectiveWellUntil = 0;
+        autoReleasedWell = -1;
         wellRecastHeld = awaitingWellDeployment = false;
         if (gravityWellVisual) gravityWellVisual.gameObject.SetActive(false);
         ClearEcho();

@@ -21,15 +21,15 @@ public sealed class ColiseumCosmicAbility : IAbility
 
     public static readonly ColiseumCosmicAbility[] Tactical =
     {
-        new(AbilityId.AttractThrow, "Gravity Well", 3, "Gather debris. Hold again to aim and release to fire. Damage builds from 18 to 54 over 10s, then the orb fires automatically."),
+        new(AbilityId.AttractThrow, "Gravity Well", 3, "Gather debris for up to 20s. Aim and release again to fire early. Damage rises from 18 to 65. Purple means all four pieces are ready."),
         new(AbilityId.Hollow, "Star Flare", HollowAbility.CooldownSeconds, "Carve a 70m sightline with a two-second beam."),
         new(AbilityId.BlackThrow, "Singularity Orb", BlackThrow.ColiseumCooldown, "The orb consumes debris and denies a lane for 5s."),
         new(AbilityId.Base, "Spatial Platform", 4, "Two spring platforms. Each intercepts shots for 3s."),
-        new(AbilityId.Teleport, "Wormhole", 4, "Teleport along your crosshair, stopping before solid obstacles."),
+        new(AbilityId.Teleport, "Wormhole", 4, "Teleport 50 m through obstacles. If blocked at 50 m, emerge beyond the obstruction."),
         new(AbilityId.Void, "Void", VoidAbility.CooldownSeconds, "Charge with damage. Open a domain for doubled cooldown recovery."),
         new(AbilityId.Charge, "Charge", ChargeAbility.CooldownSeconds, $"Fire an orb that deals {ChargeAbility.FirstTickDamage} damage, then {ChargeAbility.SecondTickDamage} more after {ChargeAbility.SecondTickDelay}s."),
         new(AbilityId.Echo, "Echo", 10, "Open a 10s window. Press again to rewind to your position 5s ago."),
-        new(AbilityId.Magnetar, "Magnetar Flux", 4, "Tag two poles, then surge the moving arc before 10s."),
+        new(AbilityId.Magnetar, "Magnetar Flux", 4, "Tag two poles, then surge the moving arc before 10s for 30 damage."),
         new(AbilityId.AccretionJet, "Accretion Jet", 3, "Mark a column. A plasma pillar pierces all floors after 2s.")
     };
 

@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEditor;
 using System.Reflection;
 using System.Collections.Generic;
+using UnityEngine.Purchasing;
 
 #if UNITY_EDITOR && !BOUNDARY_LEGACY_STADIUM
 public static partial class ColiseumPlayScenarios
@@ -218,6 +219,34 @@ public static partial class ColiseumPlayScenarios
 public class AscentTests
 {
     [Test]
+    public void PartialStoreRefreshKeepsPricesForSuccessfulShardProducts()
+    {
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        const string prefix="com.alvin.entropy.shards.";
+        var root=new GameObject("Price refresh fixture");
+        root.SetActive(false); // Avoid connecting to the store.
+        try
+        {
+            var store=root.AddComponent<SkinPurchaseManager>();
+            var type=typeof(SkinPurchaseManager);
+            var prices=(Dictionary<string,string>)type.GetField("localizedPrices",flags).GetValue(store);
+            prices[prefix+"500"]="$0.49";
+            prices[prefix+"2600"]="$2.49";
+            prices[prefix+"5300"]="$4.99";
+            prices[prefix+"25000"]="$19.99";
+            var missing=new List<ProductDefinition>{new ProductDefinition(prefix+"500",ProductType.Consumable)};
+            var failure=System.Activator.CreateInstance(typeof(ProductFetchFailed),flags,null,new object[]{missing,"Partial fetch"},null);
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning,"[SkinShop] Product fetch failed: "+failure);
+            type.GetMethod("OnProductsFetchFailed",flags).Invoke(store,new[]{failure});
+            Assert.IsFalse(prices.ContainsKey(prefix+"500"));
+            Assert.AreEqual("$2.49",prices[prefix+"2600"]);
+            Assert.AreEqual("$4.99",prices[prefix+"5300"]);
+            Assert.AreEqual("$19.99",prices[prefix+"25000"]);
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [Test]
     public void RestoreOnlyAcceptsAppleNonConsumableSkins()
     {
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
@@ -271,7 +300,7 @@ public class AscentTests
     {
         decimal[] prices={.49m,2.49m,4.99m};
         CollectionAssert.AreEqual(new[]{3,0,0},SkinPurchaseManager.LowestCost(1500,prices));
-        CollectionAssert.AreEqual(new[]{9,2,1},SkinPurchaseManager.LowestCost(15000,prices));
+        CollectionAssert.AreEqual(new[]{6,0,2},SkinPurchaseManager.LowestCost(15000,prices));
         CollectionAssert.AreEqual(new[]{5,0,0},SkinPurchaseManager.LowestCost(2500,prices));
         CollectionAssert.AreEqual(new[]{10,0,0},SkinPurchaseManager.LowestCost(5000,prices));
         CollectionAssert.AreEqual(new[]{0,1,0},SkinPurchaseManager.LowestCost(2501,prices));
@@ -285,13 +314,13 @@ public class AscentTests
         Assert.IsFalse(SkinPurchaseManager.IsSupportedProduct("com.alvin.entropy.shards.25001"));
         decimal[] prices={.49m,2.49m,4.99m,19.99m};
         CollectionAssert.AreEqual(new[]{0,0,0,1},SkinPurchaseManager.LowestCost(24750,prices));
-        CollectionAssert.AreEqual(new[]{0,0,0,1},SkinPurchaseManager.LowestCost(25000,prices));
-        CollectionAssert.AreEqual(new[]{1,0,0,1},SkinPurchaseManager.LowestCost(25001,prices));
-        CollectionAssert.AreEqual(new[]{0,0,4,0},SkinPurchaseManager.LowestCost(21200,prices));
+        CollectionAssert.AreEqual(new[]{0,0,0,1},SkinPurchaseManager.LowestCost(32000,prices));
+        CollectionAssert.AreEqual(new[]{1,0,0,1},SkinPurchaseManager.LowestCost(32001,prices));
+        CollectionAssert.AreEqual(new[]{0,0,4,0},SkinPurchaseManager.LowestCost(24000,prices));
         prices[3]=0;
-        Assert.AreEqual(0,SkinPurchaseManager.LowestCost(25000,prices)[3]);
+        Assert.AreEqual(0,SkinPurchaseManager.LowestCost(32000,prices)[3]);
         prices[3]=29.99m;
-        Assert.AreEqual(0,SkinPurchaseManager.LowestCost(25000,prices)[3]);
+        Assert.AreEqual(0,SkinPurchaseManager.LowestCost(32000,prices)[3]);
     }
 
     [Test]

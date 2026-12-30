@@ -57,8 +57,15 @@ async function provision(ref, api, sleep, routing = {route, compatible}) {
   const data = await db.runTransaction(async tx => {
     const slot = (await tx.get(ref)).data();
     if (!routing.compatible(slot) || !slot.active || slot.state !== "reserved" || slot.deadline <= Date.now()) return;
+    // Account deletion clears the UID without shifting the remaining seats.
+    // Do not look up a deleted player or launch an unjoinable allocation.
+    if (routing.takePlacement && slot.players.some(uid => !uid)) {
+      tx.update(ref, {state: "failed", ready: false, deadline: Date.now()});
+      return;
+    }
+    const addresses = routing.takePlacement ? await routing.takePlacement(tx, ref.parent.parent, slot.players) : [];
     tx.update(ref, {state: "starting"});
-    return slot;
+    return {...slot, addresses};
   });
   if (!data) return;
   const lobby = data.lobby && db.collection("coliseumLobbies117").doc(data.lobby);
@@ -79,7 +86,9 @@ async function provision(ref, api, sleep, routing = {route, compatible}) {
     }
     const response = await api("/v2/deployments", {method: "POST", body: JSON.stringify({
       application: "entropy", version: routing.route.serverVersion, require_cached_locations: false,
-      users: [{user_type: "geo_coordinates", user_data: {latitude: 42.3314, longitude: -83.0458}}],
+      users: data.addresses.length ? data.addresses.map(ip => ({
+        user_type: "ip_address", user_data: {ip_address: ip},
+      })) : [{user_type: "geo_coordinates", user_data: {latitude: 42.3314, longitude: -83.0458}}],
       // Edgegap v2 accepts a deployment without these values, but the server
       // cannot authenticate any seats unless the field is environment_variables.
       ...(data.seats ? {environment_variables: [{key: "BOUNDARY_SEATS", value: data.seats.join(","), is_hidden: true},
@@ -129,6 +138,8 @@ async function provision(ref, api, sleep, routing = {route, compatible}) {
   } catch (error) {
     await ref.update({state: "failed", ready: false, deadline: Date.now()});
     if (lobby) await lobby.update({serverStatus: "error", serverError: "Server unavailable. Please retry."});
+    // An Edgegap validation response can echo deployment parameters.
+    if (data.addresses.length) throw new Error("Match deployment failed");
     throw error;
   }
 }
@@ -154,6 +165,7 @@ async function cleanup(db, api, routing = {route, compatible}) {
     }
     await ref.update({active: false, state: "terminated", expiresAt: Timestamp.fromMillis(Date.now() + lifetime)});
   }
+  if (routing.cleanupPlacement) await routing.cleanupPlacement(db);
 }
 
 module.exports = {route, compatible, privateServer, reserve, provision, cleanup};

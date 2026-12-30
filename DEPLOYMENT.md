@@ -86,6 +86,20 @@ token. Record the image tag and successful Edgegap response in the release
 record. If the image has not already been published to the configured registry,
 stop before running this command.
 
+For a tag-only update on the organization's Edgegap registry, keep the
+existing pull credentials by passing the digest printed by the push.
+
+```sh
+node tools/update-edgegap-image.mjs --firebase-secret --registry-digest <sha256:digest> entropy v23 <image-tag>
+```
+
+This mode verifies the registry, project, tag and exact artifact digest before
+sending only the tag. It stops if the tag is absent from the first 100 results.
+Do not substitute a temporary push login for the version's durable pull access.
+Confirm the version by reading it back, start a native test deployment, verify
+UDP 7777 and signed-seat client movement, then stop the test deployment.
+If the new image fails to start, restore the recorded prior tag and digest.
+
 ## Rollback
 
 1. Identify the last verified tag.

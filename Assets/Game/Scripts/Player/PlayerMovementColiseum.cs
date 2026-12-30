@@ -79,7 +79,9 @@ public partial class PlayerMovement
     internal Vector3 ColiseumDashAim(Vector3 aim)
     {
         Vector3 forward = Vector3.ProjectOnPlane(CityFacing, Vector3.up).normalized;
-        Vector3 stick = forward * moveInput.y + Vector3.Cross(Vector3.up, forward) * moveInput.x;
+        // A joining client never runs the server's stick-smoothing physics step.
+        Vector2 steering = isOwner && input && !IsPracticeAutopilot ? input.Move : moveInput;
+        Vector3 stick = forward * steering.y + Vector3.Cross(Vector3.up, forward) * steering.x;
         return stick.sqrMagnitude > 0.01f ? stick.normalized : aim;
     }
 

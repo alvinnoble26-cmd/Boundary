@@ -58,9 +58,9 @@ public sealed class HollowAbilityTests
     }
 
     [Test]
-    public void BlastRadiusIsFixedAtTheRequestedReducedSize()
+    public void StarFlareHasFixedDamageRadius()
     {
-        Assert.AreEqual(3.24f, HollowAbility.BlastRadius, 0.001f);
+        Assert.AreEqual(4.86f, HollowAbility.BlastRadius, 0.001f);
     }
 
     [Test]

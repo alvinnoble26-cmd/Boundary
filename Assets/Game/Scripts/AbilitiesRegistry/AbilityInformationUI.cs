@@ -11,7 +11,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
 
     private static readonly string[] AbilityDescriptions =
     {
-        "<b>TELEPORT</b>  •  4s cooldown\nAim where you want to go, then activate. After a 0.25s wind-up, you teleport to a valid open destination. A failed destination still uses the cooldown.",
+        "<b>TELEPORT</b>  •  4s cooldown\nAfter a 0.25s wind-up, teleport 50m through obstacles along your aim. If the landing is blocked, emerge beyond it. Failed casts cost no cooldown.",
         // Slide is currently disabled and intentionally omitted from the guide.
         $"<b>DASH</b>  •  {DashAbility.ColiseumCooldownSeconds:0.##}s cooldown\nUse on the ground or in the air. Dash immediately in your movement/aim direction for a 0.5s burst while preserving useful sideways momentum.",
         "<b>BLACK HOLE</b>  •  3.5s cooldown\nThrow a five-second black hole straight along your aim. It damages players immediately on contact and can consume movable arena cubes. Each loadout spawn carries five throws.",
@@ -29,7 +29,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>HOLLOW</b>\nAim and release to charge the City Carver. The beam vaporizes a corridor, throws molten rim fragments into stasis and blacks out damaged sectors.",
 #else
-        "<b>HOLLOW</b>  •  5s cooldown\nAim and fire a fixed-width 70m void beam after a 0.75s charge. Its 3.24m damage radius lasts 2s and deals continuous damage; the larger magic circles are visual only.",
+        "<b>HOLLOW</b>  •  5s cooldown\nAim and fire a fixed-width 70m void beam after a 0.75s charge. Its 4.86m damage radius lasts 2s and deals continuous damage; the larger magic circles are visual only.",
 #endif
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>VOID</b>\nDeal or receive combat damage to charge the violet gauge. Activate a dark Domain that halves cooldowns. During overlapping Domains the first fighter hit loses their Domain and is stunned.",

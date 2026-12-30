@@ -490,7 +490,7 @@ public sealed partial class AscentPanel : MonoBehaviour
             float width=664f*collected/list.Length;
             Art(page,EZSprites.Rounded,Blue,-298+width*.5f,-407,width,9);
         }
-        else if(tab==2) message.text="Ranked Find Match duels count against players and CPUs. Practice and team games give no progress.";
+        else if(tab==2) message.text="Ranked Find Match duels count toward your goals. Practice and team games give no progress.";
         else if(tab==PickReward) message.text="Choose an item, then tap SELECT REWARD. Each pick costs 0 Shards.";
         else if(tab==3 && !offline && AscentClient.State!=null)
         {
@@ -1022,16 +1022,21 @@ public sealed partial class AscentPanel : MonoBehaviour
         else Clear(closing);
     }
 
-    string PackPrice(string id)
+    bool PackOffered(string id) => WalletReady && !busy && !user.review &&
+        !(SkinPurchaseManager.I && SkinPurchaseManager.I.PurchaseBusy) &&
+        user.storeState!="disabled" && user.storeState!="link" && user.MatchesPack(id) &&
+        user.offers!=null && Array.IndexOf(user.offers,id)>=0;
+
+    string PackPrice(string id) => PackOffered(id) ? StorePrice(id) : null;
+
+    string StorePrice(string id)
     {
-        if(!WalletReady || busy || user.storeState=="disabled" || user.storeState=="link" ||
-           !AscentClient.Pack(id) || user.offers==null || Array.IndexOf(user.offers,id)<0) return null;
 #if UNITY_EDITOR
         if(AscentClient.EditorExchange!=null) return EditorPackPrice?.Invoke(id);
 #endif
 #if UNITY_IOS && !UNITY_EDITOR
         var store=SkinPurchaseManager.I;
-        return store && !store.PurchaseBusy ? store.AvailablePrice(id) : null;
+        return store ? store.AvailablePrice(id) : null;
 #else
         return null;
 #endif
@@ -1081,30 +1086,49 @@ public sealed partial class AscentPanel : MonoBehaviour
         var shop=Art(wallet,EZSprites.Rounded,Panel,382,-24,730,636).rectTransform;
         Text(shop,user.sandboxStore ? "BUY SHARDS (SANDBOX)" : "BUY SHARDS",35,Gold,0,255,660,65);
         var store=SkinPurchaseManager.I;
+        bool link=WalletReady && (user.storeState=="link" || (string.IsNullOrEmpty(user.storeState) &&
+            FirebaseManager.I && FirebaseManager.I.CurrentUser?.IsAnonymous==true));
+        bool limited=false;
         int available=0;
         for(int i=0;i<AscentClient.Packs.Length;i++)
         {
             string pack=AscentClient.Packs[i];
-            string price=PackPrice(pack);
-            if(string.IsNullOrWhiteSpace(price)) continue;
+            string price=StorePrice(pack);
             int amount=AscentClient.PackAmounts[i];
             bool vault=amount==AscentClient.VaultShards;
-            int y=173-available++*94;
+            int y=173-i*94;
             if(vault) Art(shop,EZSprites.Rounded,Gold,0,y,665,88);
             Art(shop,EZSprites.Rounded,vault ? NightBlue : Ink,0,y,vault?659:665,84);
             DrawPack(shop,i,y);
             Text(shop,$"{amount:N0} SHARDS",29,vault?Gold:Snow,-83,y+(vault?12:0),280,43,TextAlignmentOptions.Left);
             if(vault) Text(shop,"SHARD VAULT",17,IceBlue,-83,y-20,280,26,TextAlignmentOptions.Left);
+            // Keep the catalog stable while the wallet and StoreKit load independently.
+            if(link || !PackOffered(pack) || string.IsNullOrWhiteSpace(price))
+            {
+                string reason;
+                if(busy || (store && store.PurchaseBusy)) reason="CHECKING...";
+                else if(!WalletReady) reason="WALLET OFFLINE";
+                else if(link) reason="LINK TO BUY";
+                else if(user.storeState=="disabled") reason="SALES PAUSED";
+                else if(user.review) reason="UNDER REVIEW";
+                else if(!user.MatchesPack(pack)) reason="REFRESH OFFER";
+                else if(!PackOffered(pack)) { reason="OVER LIMIT"; limited=true; }
+                else reason="PRICE UNAVAILABLE";
+                bool quoted=!string.IsNullOrWhiteSpace(price);
+                if(quoted) Text(shop,price,23,Snow,185,y+15,244,34);
+                Text(shop,reason,19,Mist,185,y-(quoted?16:0),244,32);
+                continue;
+            }
+            available++;
             ButtonAt(shop,"BUY FOR "+price,185,y,244,61,true,()=>{
                 if(source && wallet==source && PackPrice(pack)==price) ConfirmPack(pack,price);
             });
         }
-        bool link=WalletReady && (user.storeState=="link" || (string.IsNullOrEmpty(user.storeState) &&
-            FirebaseManager.I && FirebaseManager.I.CurrentUser?.IsAnonymous==true));
         string note;
         if(busy) note="Checking your account and store prices...";
         else if(!WalletReady) note=WalletStatus;
         else if(store && store.PurchaseBusy) note="Checking your purchase...";
+        else if(limited && available>0) note="Pack limits depend on your balance, pending purchases and items left to unlock.";
         else if(available>0) note=user.sandboxStore ? "Apple sandbox test. No real charge." : "One-time purchases. Shards are saved to your game account.";
         else if(link) note="Link your guest account to buy Shards.";
         else if(user.storeState=="disabled") note="Shard sales are turned off. You can still earn Shards by playing.";
@@ -1118,23 +1142,22 @@ public sealed partial class AscentPanel : MonoBehaviour
                 string status=store.StatusForProduct(pack);
                 if(!string.IsNullOrEmpty(status)) { note=status; break; }
             }
-        if(available==0)
-        {
-            AscentShopArt.Draw(shop,AscentShopArt.Design.Shard,Blue,0,102,110,129);
-            Text(shop,note,24,Snow,0,-22,641,82).textWrappingMode=TextWrappingModes.Normal;
-            Text(shop,"Shards unlock skins, emotes, banners and other cosmetics.",20,Mist,0,-112,622,60);
-        }
-        else Text(shop,note,21,Mist,0,-186,673,55);
+        Text(shop,note,21,Mist,0,-189,673,65).textWrappingMode=TextWrappingModes.Normal;
+        float refreshX=0,refreshWidth=660;
 #if UNITY_IOS && !UNITY_EDITOR
         var account=AscentClient.Uid;
         if(link && !busy && FirebaseManager.I)
-            ButtonAt(shop,"LINK ACCOUNT",0,-180,660,58,true,()=>{
+        {
+            refreshX=170;
+            refreshWidth=320;
+            ButtonAt(shop,"LINK ACCOUNT",-170,-257,320,62,true,()=>{
                 if(source && source==wallet && WalletReady && account==AscentClient.Uid && FirebaseManager.I)
                     FirebaseManager.I.OpenAccount(true);
             });
+        }
 #endif
-        ButtonAt(shop,busy ? "CHECKING..." : "REFRESH",0,-257,660,62,false,()=>_=Refresh(true));
-        Text(wallet,"Ranked 1v1 includes Find Match CPUs. Daily rewards reset at midnight UTC. Practice and 2v2 give no rewards.",
+        ButtonAt(shop,busy ? "CHECKING..." : "REFRESH",refreshX,-257,refreshWidth,62,false,()=>_=Refresh(true));
+        Text(wallet,"Play ranked 1v1 through Find Match. Daily rewards reset at midnight UTC. Practice and 2v2 give no rewards.",
             21,Mist,0,-381,1470,58);
     }
 

@@ -773,7 +773,8 @@ public sealed partial class BoundaryPlayerState : NetworkBehaviour
         if (IsCpu)
         {
             if (GameManager.I != null && GameManager.I.IsCpuPractice)
-                GameManager.I.EndGameWin(CpuDefeatReason(reason));
+                GameManager.I.EndGameWin(GameManager.I.CpuOpponentName != null ?
+                    "You defeated " + GameManager.I.CpuOpponentName + "." : CpuDefeatReason(reason));
             return;
         }
         PlayLocalLethalFeedback();
@@ -1124,7 +1125,7 @@ internal sealed class BoundaryDamageNumber : MonoBehaviour
     private void SetDamageText()
     {
         if (label != null)
-            label.text = (crit ? "<size=44>CRIT!</size>\n-" : "-") + AbilityHitFeedback.FormatDamage(totalDamage);
+            label.text = (crit ? "<size=44>CRIT!</size>\n" : string.Empty) + AbilityHitFeedback.FormatDamage(totalDamage);
     }
 
     private void LateUpdate()

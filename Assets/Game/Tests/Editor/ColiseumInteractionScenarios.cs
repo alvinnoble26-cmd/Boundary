@@ -63,7 +63,7 @@ public static partial class ColiseumPlayScenarios
         yield return Until(() => foe.CurrentHealth < hp - ChargeAbility.FirstTickDamage, "Missing delayed blast", 4f);
         yield return ExpectDamage("CHARGE", ChargeAbility.SecondTickDamage);
         Assert.AreEqual(hp - 24f, foe.CurrentHealth, .01f);
-        Assert.AreEqual("-14", GameObject.Find("Opponent Damage Number").GetComponentInChildren<UnityEngine.UI.Text>().text);
+        Assert.AreEqual("14", GameObject.Find("Opponent Damage Number").GetComponentInChildren<UnityEngine.UI.Text>().text);
 
         Vector3 origin = rider.transform.position + Vector3.up * PlayerMovement.ScaleDistance(HollowAbility.TargetCenterHeight);
         Vector3 aim = (enemy.transform.position - rider.transform.position).normalized;
@@ -110,7 +110,7 @@ public static partial class ColiseumPlayScenarios
         Server(enemy, "ServerUpdateHealth");
         Assert.AreEqual(18f, before - enemy.CurrentHealth, .01f);
         yield return ExpectDamage("SINGULARITY ORB", 6f);
-        Assert.AreEqual("-6", GameObject.Find("Opponent Damage Number").GetComponentInChildren<UnityEngine.UI.Text>().text);
+        Assert.AreEqual("6", GameObject.Find("Opponent Damage Number").GetComponentInChildren<UnityEngine.UI.Text>().text);
         Assert.IsTrue(other.ServerTryApplyCityHit(self, 3));
         Assert.IsTrue(enemy.ServerTryApplyCityHit(self, 8));
         yield return ExpectDamage("IMPACT", 3f);
@@ -1401,8 +1401,8 @@ public static partial class ColiseumPlayScenarios
             yield return null;
             yield return null;
             Assert.Greater(Vector3.Angle(before, camera.GameplayCamera.transform.forward), 1f, "Dragging Well must turn the camera");
-            yield return Until(() => match.NetworkTime - well.started > 5.1, "Charge clock stopped", 7f);
-            Assert.IsFalse(fields[8].launched, "Well fired at the old five-second limit");
+            yield return Until(() => match.NetworkTime - well.started > 10.1, "Charge clock stopped", 12f);
+            Assert.IsFalse(fields[8].launched, "Well fired at the old ten-second limit");
             var target = (Vector3)Server(kit, "LocalWellAimTarget");
             Finger(device, 3, point, TouchPhase.Ended);
             yield return null;
@@ -1416,8 +1416,8 @@ public static partial class ColiseumPlayScenarios
             double started = fields[8].started;
             point = RectTransformUtility.WorldToScreenPoint(null, control.TransformPoint(control.rect.center));
             Finger(device, 4, point, TouchPhase.Began);
-            yield return Until(() => fields.TryGetValue(8, out var orb) && orb.launched, "No auto-fire", 12f);
-            Assert.That(fields[8].launchTime - started, Is.InRange(10d, 10.25d));
+            yield return Until(() => fields.TryGetValue(8, out var orb) && orb.launched, "No auto-fire", 22f);
+            Assert.That(fields[8].launchTime - started, Is.InRange(20d, 20.25d));
             yield return Until(() => !fields.ContainsKey(8), "Automatic volley did not expire", 2.5f);
             Finger(device, 4, point, TouchPhase.Ended);
             yield return null;
@@ -1440,6 +1440,22 @@ public static partial class ColiseumPlayScenarios
         var director = BoundaryMatchController.Instance;
         var victim = enemy.GetComponent<BoundaryPlayerState>();
         yield return Until(() => !victim.IsServerInvulnerable, "Wait for the combat spawn shield", 3f);
+        var enemyBody = enemy.GetComponent<CapsuleCollider>();
+        Vector3 eye = (Vector3)Server(kit, "GravityWellEye", Vector3.forward);
+        Vector3 towardEnemy = (enemyBody.bounds.center - eye).normalized;
+        Vector3 playerHit = (Vector3)Server(kit, "GravityWellAnchor", eye, towardEnemy);
+        Assert.Less(Vector3.Distance(playerHit, enemyBody.ClosestPoint(playerHit)), .04f);
+        Vector3 floorHit = (Vector3)Server(kit, "GravityWellAnchor", eye, Vector3.down);
+        Assert.That(floorHit.y, Is.EqualTo(GameObject.Find("Controlled duel floor").GetComponent<Collider>().bounds.max.y).Within(.04f));
+        var wall = new GameObject("Well aim facade").AddComponent<BoxCollider>();
+        wall.gameObject.layer = 3;
+        wall.transform.position = eye + Vector3.right * 32f;
+        wall.size = new Vector3(1f, 8f, 8f);
+        Physics.SyncTransforms();
+        Vector3 wallHit = (Vector3)Server(kit, "GravityWellAnchor", eye, Vector3.right);
+        Assert.That(wallHit.x, Is.EqualTo(wall.bounds.min.x).Within(.04f));
+        wall.enabled = false;
+        Object.Destroy(wall.gameObject);
         var roundField = typeof(BoundaryMatchController).GetField("round", PrivateInstance);
         var velocityField = typeof(BoundaryMatchController).GetField("ballVelocity", PrivateInstance);
         var fields = (SyncDictionary<int, CosmicFieldState>)typeof(PlayerAbilities)
@@ -1483,6 +1499,22 @@ public static partial class ColiseumPlayScenarios
         Assert.Greater(((Vector3)velocityField.GetValue(director)).z, 1f, "Pull should preserve tangential momentum");
         Assert.AreEqual(0, director.Stars.carrier);
 
+        Assert.That(fields[8].siphon, Is.InRange(2, 4));
+        for (int i = 1; i <= 2; i++)
+        {
+            var extra = chunks[looseSlot];
+            extra.motion = CityChunkMotion.Stasis;
+            extra.origin = anchor + Vector3.up * i;
+            extra.velocity = Vector3.zero;
+            extra.fighter = null;
+            extra.seed += i;
+            chunks[looseSlot + i] = extra;
+        }
+        yield return Until(() => fields[8].siphon == 4, "Well did not reach full debris charge", 2f);
+        yield return null;
+        var perimeter = rider.transform.Find("AttractThrow/Field perimeter").GetComponent<LineRenderer>();
+        Assert.Greater(perimeter.startColor.b, perimeter.startColor.r, "Full well should glow purple");
+
         float before = victim.CurrentHealth;
         Vector3 target = enemy.GetComponent<CapsuleCollider>().bounds.center;
         double released = director.NetworkTime;
@@ -1499,10 +1531,8 @@ public static partial class ColiseumPlayScenarios
         yield return Until(() => victim.CurrentHealth < before, "The swept barrage should hit the enemy", 1.5f);
         yield return ExpectDamage("GRAVITY WELL", before - victim.CurrentHealth);
         yield return Until(() => !fields.ContainsKey(8), "The volley and orb must expire", 2f);
-        float hold = Mathf.Clamp01((float)(well.launchTime - well.started) / 10f);
-        float expected = Mathf.Lerp(18f, 54f, (Mathf.Exp(3.25f * hold) - 1f) / (Mathf.Exp(3.25f) - 1f));
-        Assert.That(before - victim.CurrentHealth, Is.EqualTo(expected).Within(.02f),
-            "Multiple chunks in a volley must award a single duration-based hit");
+        Assert.That(before - victim.CurrentHealth, Is.EqualTo(65f).Within(.02f),
+            "Only captured debris scales the single hit per opponent");
         Assert.IsFalse(chunks.ContainsKey(looseSlot));
         Assert.IsFalse(body.isKinematic);
         Object.Destroy(prop);

@@ -74,6 +74,8 @@ public partial class PlayerAbilities
         return true;
     }
 
+    private float dashPreviewAt = float.NegativeInfinity;
+    private bool DashPreviewPending => Time.unscaledTime - dashPreviewAt <= 2f;
     private float bladeReadyAt;
     internal void BasePress(AbilityId id)
     {
@@ -103,8 +105,27 @@ public partial class PlayerAbilities
         else if (id == AbilityId.Dash)
         {
             var movement = GetComponent<PlayerMovement>();
-            var aim = localCameraController != null ? localCameraController.transform.forward : movement.CityFacing;
-            RequestActivateAbility(id, transform.position, movement.ColiseumDashAim(aim));
+            var aim = localCameraController != null ? localCameraController.CrosshairRay().direction : movement.CityFacing;
+            var direction = movement.ColiseumDashAim(aim);
+            if (isServer)
+            {
+                ServerActivateAbility(id, transform.position, direction);
+                return;
+            }
+            // Speculate only on the owner view. Do not consume a cooldown,
+            // move a body, record a cast, or send a second RPC on confirmation.
+            if (!cooling && !CityTeleportWinding && !movement.IsStunned &&
+                !DashPreviewPending && registry != null &&
+                registry.TryGet(id, out var ability) && ability is DashAbility dash)
+            {
+                dashPreviewAt = Time.unscaledTime;
+                if (!Application.isBatchMode)
+                {
+                    dash.PlayObserverPresentation(direction);
+                    GetLocalCameraController()?.PreviewDash(direction);
+                }
+            }
+            RequestActivateAbility(id, transform.position, direction);
         }
     }
 
@@ -134,6 +155,7 @@ public partial class PlayerAbilities
     [ObserversRpc(runLocally:true)]
     private void EndOverthrowLife()
     {
+        dashPreviewAt = float.NegativeInfinity;
         clashFollowupUntil = float.NegativeInfinity;
         if (TryGetComponent<BlackThrow>(out var orb))
         {

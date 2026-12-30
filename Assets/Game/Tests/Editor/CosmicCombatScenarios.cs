@@ -88,8 +88,8 @@ public static partial class ColiseumPlayScenarios
         Place(cpu,Vector3.Lerp(busPoint,towerPoint,0.5f)-Vector3.up*PlayerMovement.StandingCenterHeight);
         float hp=foe.CurrentHealth;
         Assert.IsTrue(CastField(kit,AbilityId.Magnetar,1,axis));
-        Assert.That(hp-foe.CurrentHealth,Is.EqualTo(22f).Within(0.1f));
-        yield return ExpectDamage("MAGNETAR FLUX", 22f);
+        Assert.That(hp-foe.CurrentHealth,Is.EqualTo(30f).Within(0.1f));
+        yield return ExpectDamage("MAGNETAR FLUX", 30f);
     }
 
     public static IEnumerator ReservedFieldsAndWormholeAnchor()
@@ -107,11 +107,35 @@ public static partial class ColiseumPlayScenarios
         Vector3 entryVelocity = Vector3.right * 14f;
         Vector3 origin = rider.rb.position;
         rider.rb.linearVelocity = entryVelocity;
-        Server(kit, "BeginServerTeleportWindup", origin, Vector3.up);
+        var teleport = rider.GetComponent<TeleportAbility>();
+        var cooldowns = (IDictionary)typeof(PlayerAbilities).GetField("serverAbilityCooldownEnds", PrivateInstance).GetValue(kit);
+        var slots = (float[])typeof(PlayerAbilities).GetField("slotCooldownEnds", PrivateInstance).GetValue(kit);
+        var equipped = (AbilityId?[])typeof(PlayerAbilities).GetField("slots", PrivateInstance).GetValue(kit);
+        int slot = Array.IndexOf<AbilityId?>(equipped, AbilityId.Teleport);
+        Assert.GreaterOrEqual(slot, 0);
+        Server(kit, "ServerActivateAbility", AbilityId.Teleport, origin, Vector3.zero);
+        Assert.IsFalse(kit.CityTeleportWinding);
+        Assert.IsFalse(cooldowns.Contains(AbilityId.Teleport));
+        Assert.LessOrEqual(slots[slot], Time.time);
+        var obstruction = new GameObject("Wormhole wall").AddComponent<BoxCollider>();
+        obstruction.transform.position = origin + Vector3.up * 20f;
+        obstruction.size = new Vector3(20, 8, 20);
+        Physics.SyncTransforms();
+        Assert.IsTrue(teleport.TryPrepareWindup(origin + Vector3.right, Vector3.up, out _, out var end, out _));
+        Assert.That(Vector3.Distance(end, origin + Vector3.up * 50f), Is.LessThan(.001f));
+
+        Server(kit, "ServerActivateAbility", AbilityId.Teleport, origin, Vector3.up);
         Assert.IsTrue(rider.MovementSuppressed);
+        obstruction.transform.position = end;
+        Physics.SyncTransforms();
         yield return Until(() => !rider.MovementSuppressed, "Wormhole windup did not finish", 2);
-        Assert.Greater(rider.rb.position.y - origin.y, 2f);
+        Assert.Greater(rider.GetComponent<CapsuleCollider>().bounds.min.y, obstruction.bounds.max.y - .01f);
+        Assert.Less(rider.rb.position.y - origin.y, 58f);
+        Object.Destroy(obstruction.gameObject);
+        Assert.Greater((float)cooldowns[AbilityId.Teleport], Time.time);
+        Assert.IsFalse(teleport.TryPrepareWindup(rider.rb.position, Vector3.up, out _, out _, out _));
         Assert.Greater(Vector3.Dot(rider.rb.linearVelocity, entryVelocity.normalized), 8f);
+        yield return Until(() => slots[slot] > Time.time, "Owner did not receive Wormhole cooldown", 2);
     }
     public static IEnumerator EchoRecallAndTimeout()
     {

@@ -36,6 +36,7 @@ public sealed class PracticeModePanel : MonoBehaviour
         root.AddComponent<SafeAreaFitter>();
         PracticeModePanel panel = root.GetComponent<PracticeModePanel>();
         panel.sourcePanel = sourcePanel;
+        if (GameManager.I) GameManager.I.Search?.ShowInPractice();
         Canvas.ForceUpdateCanvases();
         panel.Build();
         StarTutorialWalkthrough.TrackPractice(panel);

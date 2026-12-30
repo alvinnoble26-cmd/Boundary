@@ -47,7 +47,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     public string StatusMessage { get; private set; } = "";
 
     private StoreController controller;
-    private bool connecting, ordersRequested;
+    private bool connecting, fetchingProducts, ordersRequested;
     private readonly Dictionary<string, PendingOrder> pendingSkinOrders = new Dictionary<string, PendingOrder>();
     private readonly HashSet<string> verifyingProducts = new HashSet<string>();
     // A transaction status belongs to one storefront item. Keeping this with
@@ -92,7 +92,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     internal async void RefreshPrices()
     {
-        if (connecting || PurchaseBusy) return;
+        if (connecting || fetchingProducts || PurchaseBusy) return;
         connecting = true;
         try
         {
@@ -104,10 +104,15 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             }
             if (controller.GetConnectionState() != UnityEngine.Purchasing.ConnectionState.Connected)
                 await controller.Connect();
-            if (this) FetchSkinProducts();
+            if (this)
+            {
+                fetchingProducts = true;
+                FetchSkinProducts();
+            }
         }
         catch (Exception e)
         {
+            fetchingProducts = false;
             SetStatus("APP STORE INITIALIZATION FAILED — TRY AGAIN");
             Debug.LogWarning("[SkinShop] Store initialization failed: " + e.Message);
             Changed?.Invoke();
@@ -182,7 +187,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
             string id=AscentClient.Packs[i];
             if(Array.IndexOf(offers,id)<0) continue;
             var product=controller.GetProductById(id);
-            if(product!=null && product.availableToPurchase) costs[i]=product.metadata.localizedPrice;
+            if(product!=null && AvailablePrice(id)!=null) costs[i]=product.metadata.localizedPrice;
         }
         var count=LowestCost(gap,costs);
         var lines=new List<string>();
@@ -227,7 +232,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         var account=AscentClient.Uid;
         var wallet=AscentClient.State;
         if (PurchaseBusy || !AscentClient.Pack(productId) || controller?.AppleStoreExtendedService == null ||
-            account==null || wallet?.offers==null || Array.IndexOf(wallet.offers,productId)<0 ||
+            account==null || wallet?.offers==null || !wallet.MatchesPack(productId) || Array.IndexOf(wallet.offers,productId)<0 ||
             string.IsNullOrEmpty(price) || AvailablePrice(productId)!=price) return;
         if (pendingSkinOrders.TryGetValue(productId, out var pending)) { VerifyAndFinishAsync(pending); return; }
         purchasing = true;
@@ -236,6 +241,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
         var ok = await AscentClient.Send("intent",productId);
         purchasing = verifyingProducts.Count>0;
         if (!ok || PurchaseBusy || account!=AscentClient.Uid || wallet.token!=AscentClient.State?.token ||
+            AscentClient.State?.MatchesPack(productId)!=true ||
             !Guid.TryParse(wallet.token,out var token) || AvailablePrice(productId)!=price ||
             controller?.AppleStoreExtendedService==null)
         {
@@ -355,14 +361,17 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private void OnProductsFetched(List<Product> products)
     {
+        fetchingProducts = false;
         if (Application.platform == RuntimePlatform.IPhonePlayer)
         {
-            localizedPrices.Clear();
             foreach (var product in products)
             {
+                if (!IsSupportedProduct(product.definition.id)) continue;
                 string price = product.metadata?.localizedPriceString;
-                if (IsSupportedProduct(product.definition.id) && !string.IsNullOrWhiteSpace(price))
+                if (product.availableToPurchase && !string.IsNullOrWhiteSpace(price))
                     localizedPrices[product.definition.id] = price;
+                else
+                    localizedPrices.Remove(product.definition.id);
             }
         }
         // A price refresh need not replay every restored skin transaction.
@@ -378,7 +387,10 @@ public sealed class SkinPurchaseManager : MonoBehaviour
 
     private void OnProductsFetchFailed(ProductFetchFailed failure)
     {
-        localizedPrices.Clear();
+        fetchingProducts = false;
+        // Unity IAP reports the missing subset after delivering the successful products.
+        foreach (var product in failure.FailedFetchProducts)
+            localizedPrices.Remove(product.id);
         SetStatus("COULD NOT LOAD APP STORE PRICES — REFRESH");
         Debug.LogWarning("[SkinShop] Product fetch failed: " + failure);
         Changed?.Invoke();
@@ -387,7 +399,7 @@ public sealed class SkinPurchaseManager : MonoBehaviour
     private void OnStoreDisconnected(StoreConnectionFailureDescription failure)
     {
         localizedPrices.Clear();
-        fetchingOrders = ordersRequested = false;
+        fetchingProducts = fetchingOrders = ordersRequested = false;
         if (requestedRecovery) FinishRecovery("App Store disconnected. Try again.", Fx.Reject);
         SetStatus("APP STORE CONNECTION FAILED — TRY AGAIN");
         Debug.LogWarning("[SkinShop] Store disconnected: " + failure);

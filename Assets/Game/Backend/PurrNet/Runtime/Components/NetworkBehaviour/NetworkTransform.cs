@@ -218,7 +218,10 @@ namespace PurrNet
                 return;
 
             if (!_ownerAuth)
+            {
+                if (!asServer) SetBufferLimit();
                 return;
+            }
 
             if (asServer)
             {
@@ -277,11 +280,20 @@ namespace PurrNet
             ntModule.Unregister(this);
         }
 
-        protected override void OnSpawned()
+        protected override void OnSpawned() => SetBufferLimit();
+
+        private void SetBufferLimit()
         {
             int ticksPerSec = networkManager.tickModule.tickRate;
             int ticksPerBuffer = Mathf.CeilToInt(ticksPerSec * 0.15f) * 2;
 
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+            // Keep the prefab's short queue for an owner viewing its own
+            // server-simulated body. A burst after a stall must not leave the
+            // local camera replaying up to 300 ms of old positions.
+            if (!isServer && isOwner && !_ownerAuth && TryGetComponent<IServerSimulatedTransform>(out _))
+                ticksPerBuffer = Mathf.Max(_minBufferSize + 1, _maxBufferSize);
+#endif
             if (syncPosition) _position.maxBufferSize = ticksPerBuffer;
             if (syncRotation) _rotation.maxBufferSize = ticksPerBuffer;
             if (syncScale) _scale.maxBufferSize = ticksPerBuffer;

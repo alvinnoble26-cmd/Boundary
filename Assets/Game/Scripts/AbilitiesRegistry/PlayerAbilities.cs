@@ -46,6 +46,7 @@ public partial class PlayerAbilities : NetworkBehaviour
         if (ColiseumMap.Selected && id == AbilityId.Magnetar && cosmicFields.ContainsKey(5)) return true;
         if (ColiseumMap.Selected && id == AbilityId.AttractThrow && cosmicFields.ContainsKey(GravityWellSlot)) return false;
 #endif
+        if (id == AbilityId.Teleport && serverTeleportWindup != null) return false;
         switch (id)
         {
             case AbilityId.Base: return BaseAbility.FindReadyCharge(
@@ -1019,7 +1020,10 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         if (CityCastLocked) return;
         if (!IsFiniteVector(spawnPosition) || !IsFiniteVector(aimDirection) ||
             aimDirection.sqrMagnitude < 0.0001f ||
-            Vector3.Distance(spawnPosition, transform.position) > MaximumSubmittedAbilityOriginOffset ||
+            // City Dash uses only the server's current body. A moving client may
+            // be several metres behind when its request reaches this frame.
+            (!(BoundarySkyline.Enabled && id == AbilityId.Dash) &&
+             Vector3.Distance(spawnPosition, transform.position) > MaximumSubmittedAbilityOriginOffset) ||
             !IsAbilityEquipped(id))
             return;
 
@@ -1028,7 +1032,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
             id != AbilityId.BlackThrow && id != AbilityId.AttractThrow && id != AbilityId.RepelThrow)
             return;
 #endif
-        if ((id == AbilityId.Dash || id == AbilityId.Slide || id == AbilityId.Teleport) &&
+        if ((id == AbilityId.Dash || id == AbilityId.Slide) &&
             !TryConsumeServerAbilityCooldown(id))
             return;
 
@@ -2621,7 +2625,9 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
 
     private void BeginServerTeleportWindup(Vector3 aimOrigin, Vector3 aimDirection)
     {
-        if (serverTeleportWindup != null || registry == null ||
+        if (serverTeleportWindup != null ||
+            (serverAbilityCooldownEnds.TryGetValue(AbilityId.Teleport, out float until) && Time.time < until) ||
+            registry == null ||
             !registry.TryGet(AbilityId.Teleport, out var ability) ||
             !(ability is TeleportAbility teleport))
             return;
@@ -2658,6 +2664,7 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
         cityWindingTeleport = null;
         if (phaseValid && teleport != null && teleport.TryCompleteServerTeleport(ref destination))
         {
+            serverAbilityCooldownEnds[AbilityId.Teleport] = Time.time + teleport.RecoveryAfterWindup;
             if (carryMomentum) teleport.RestoreCityPortalMomentum(entryVelocity);
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
             CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Repel,destination,direction,7f,38f);
@@ -2682,7 +2689,17 @@ private void SyncLoadoutToObservers(AbilityId[] selectedIds)
     {
         if (registry != null && registry.TryGet(AbilityId.Teleport, out var ability) &&
             ability is TeleportAbility teleport)
+        {
             teleport.CompleteWindupPresentation(destination, direction);
+            if (!isOwner || IsLocalCpu) return;
+            float duration = teleport.RecoveryAfterWindup;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (slots[i] != AbilityId.Teleport) continue;
+                slotCooldownEnds[i] = Time.time + duration;
+                cooldownVisuals[i]?.BeginCooldown(duration);
+            }
+        }
     }
 
     [ObserversRpc]
@@ -2726,7 +2743,9 @@ private void ObserversActivateAbility(AbilityId id, Vector3 aimDirection)
     {
         if (BoundarySkyline.Enabled)
         {
-            if (!isServer) dash.PlayObserverPresentation(aimDirection);
+            bool previewed = isOwner && DashPreviewPending;
+            dashPreviewAt = float.NegativeInfinity;
+            if (!isServer && !previewed) dash.PlayObserverPresentation(aimDirection);
         }
         else if (isOwner || IsLocalCpu)
             dash.Activate();
@@ -3204,7 +3223,7 @@ void UseSlot(int slotIndex)
 
     float cooldownDuration = 0f;
     if (id != AbilityId.Grapple && id != AbilityId.Void && id != AbilityId.Base &&
-        id != AbilityId.Spider)
+        id != AbilityId.Spider && id != AbilityId.Teleport)
     {
         cooldownDuration = GetCooldownDuration(id.Value);
         BoundaryMatchController match = BoundaryMatchController.Instance;
@@ -4241,6 +4260,8 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
     private System.Action onPress;
     private System.Action onCancel;
     private int holdingPointerId = int.MinValue;
+    private Graphic pressedFace;
+    private Color normalTint;
     private TouchLookHandler touchLook;
     private RectTransform cancelZone;
     public void SetCancelZone(RectTransform zone) => cancelZone = zone;
@@ -4268,7 +4289,7 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
         onRelease = releaseAction;
         onPress = pressAction;
         onCancel = cancelAction;
-        holdingPointerId = int.MinValue;
+        ReleasePress();
     }
 
     public void OnPointerDown(PointerEventData eventData)
@@ -4284,6 +4305,12 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
             return;
 
         holdingPointerId = eventData.pointerId;
+        if (TryGetComponent(out pressedFace) && !TryGetComponent<Button>(out _))
+        {
+            normalTint = pressedFace.canvasRenderer.GetColor();
+            pressedFace.canvasRenderer.SetColor(new Color(.54f, .9f, 1f, .85f));
+        }
+        else pressedFace = null;
         if (touchLook == null)
             touchLook = FindFirstObjectByType<TouchLookHandler>();
         onPress?.Invoke();
@@ -4300,8 +4327,15 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
         if (TryCancelAt(eventData) || eventData.pointerId != holdingPointerId)
             return;
 
-        holdingPointerId = int.MinValue;
+        ReleasePress();
         onRelease?.Invoke();
+    }
+
+    private void ReleasePress()
+    {
+        if (pressedFace) pressedFace.canvasRenderer.SetColor(normalTint);
+        pressedFace = null;
+        holdingPointerId = int.MinValue;
     }
 
     private void OnDisable() => OnCancel(null);
@@ -4310,7 +4344,7 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
     {
         if (holdingPointerId != int.MinValue)
             onCancel?.Invoke();
-        holdingPointerId = int.MinValue;
+        ReleasePress();
     }
 }
 

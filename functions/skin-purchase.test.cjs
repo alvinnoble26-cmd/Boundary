@@ -188,10 +188,10 @@ test("Existing paid products retain their mapping", async () => {
   }
 });
 
-for (const skin of ["burponaut", "flipshred", "solmolt"]) {
+for (const environment of ["Production", "Sandbox"]) for (const skin of ["burponaut", "flipshred", "solmolt", "nova", "ember"]) {
   const id = "com.alvin.entropy.skin." + skin;
-  test(skin + " verifies and restores only the purchased skin", async () => {
-    const f = fixture({signed: {productId: id}});
+  test(environment + " " + skin + " verifies and restores only the purchased skin", async () => {
+    const f = fixture({signed: {productId: id, environment}});
     assert.equal((await f.request({productId: product, jws: f.jws})).status, 400);
     assert.equal(f.records.size, 0);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -201,7 +201,7 @@ for (const skin of ["burponaut", "flipshred", "solmolt"]) {
     }
     assert.equal(f.records.size, 2);
     assert.equal(f.records.get("players/buyer/skins/" + skin).owned, true);
-    const restored = fixture({uid: "replacement", receipt: {status: 0, environment: "Sandbox",
+    const restored = fixture({uid: "replacement", receipt: {status: 0, environment,
       receipt: {bundle_id: "com.alvin.entropy", in_app: [{product_id: id,
         transaction_id: "legacy", original_transaction_id: "legacy-original"}]}}});
     assert.equal((await restored.request({productId: id, receipt: JSON.stringify({

@@ -243,7 +243,7 @@ public sealed class CityPracticeAbilityTests
         CpuCast(0, AbilityId.Teleport, wall.bounds.center);
         Assert.IsTrue(cpuKit.CityTeleportWinding, "Server locked the teleport windup");
         yield return Until(() => !cpuKit.CityTeleportWinding && cpu.transform.position.x > 10, "CPU teleported");
-        Assert.Less(cpu.transform.position.x, wall.bounds.min.x, "Teleport stopped at the near side of the wall");
+        Assert.Greater(cpu.transform.position.x, wall.bounds.max.x, "Wormhole should pass through the wall");
 
         yield return Arrange(-7);
         Move(player, Vector3.up * 7);

@@ -386,8 +386,6 @@ exports.verifyAppleSkinPurchase = onRequest({
     }
     if (jws) {
       const transaction = await verifyAppleJws(jws);
-      if ((skinId === "nova" || skinId === "ember") && transaction.environment !== "Sandbox")
-        throw new Error("This skin is sandbox only");
       if (transaction.bundleId !== APPLE_BUNDLE_ID) throw new Error("Transaction bundle ID does not match");
       if (transaction.productId !== productId) throw new Error("Transaction product ID does not match");
       // Older receipts may omit type. The allowlist still requires an exact
@@ -418,8 +416,6 @@ exports.verifyAppleSkinPurchase = onRequest({
     if (!unityReceipt || unityReceipt.Store !== "AppleAppStore" || !unityReceipt.Payload)
       throw new Error("A StoreKit 2 transaction JWS is required");
     const verification = await verifyAppleReceipt(unityReceipt.Payload);
-    if ((skinId === "nova" || skinId === "ember") && verification.environment !== "Sandbox")
-      throw new Error("This skin is sandbox only");
     if (verification.status !== 0) throw new Error(`Apple receipt status ${verification.status}`);
     const receipt = verification.receipt || {};
     if (receipt.bundle_id !== APPLE_BUNDLE_ID) throw new Error("Receipt bundle ID does not match");
@@ -472,7 +468,7 @@ exports.verifyAppleSkinPurchase = onRequest({
     });
     return sendJson(res, 200, {owned: true, skinId});
   } catch (error) {
-    logger.warn("Apple skin purchase rejected", {uid: caller.uid, error: error.message});
+    logger.warn("Apple skin purchase rejected");
     return sendJson(res, 400, {error: error.message});
   }
 });
@@ -532,6 +528,7 @@ exports.deletePlayerAccount = onRequest({
 });
 
 exports.recordMatchResult = onRequest({
+  maxInstances: 20, // Preserve the live 1.16 limit on redeploy.
   region: "us-central1",
   timeoutSeconds: 30,
   memory: "256MiB",
@@ -622,7 +619,7 @@ exports.recordMatchResult = onRequest({
 
     return sendJson(res, 200, {status: outcome});
   } catch (error) {
-    logger.warn("Match result was not recorded", {uid: caller.uid, lobbyCode, error: error.message});
+    logger.warn("Match result was not recorded");
     return sendJson(res, 400, {error: error.message});
   }
 });
@@ -770,7 +767,7 @@ exports.teamMatch = onRequest({region: "us-central1", timeoutSeconds: 20, invoke
   let caller;
   try { caller = await getAuth().verifyIdToken(token[1]); }
   catch { return sendJson(res, 401, {error: "Invalid sign-in"}); }
-  try { return sendJson(res, 200, {...teams.route, ...await teams.update(db, caller.uid, req.body)}); }
+  try { return sendJson(res, 200, {...teams.route, ...await teams.update(db, caller.uid, req.body, Date.now, teams.placementIp(req))}); }
   catch { return sendJson(res, 503, {error: "Please retry"}); }
 });
 
@@ -810,7 +807,7 @@ exports.ascentAccount = onRequest(ascentCommerce, async (req,res) => {
       if (!configured || !linked) throw new Error("Unavailable");
       const t = await verifyAppleJws(req.body.jws);
       if (t.productId !== req.body.id) throw new Error("Product mismatch");
-      return sendJson(res,200,await ascent.apple(db,caller.uid,t,environment));
+      return sendJson(res,200,await ascent.apple(db,caller.uid,t,environment,true));
     }
     const sales = configured && process.env.ASCENT_SALES === "1";
     const sandbox = environment === Environment.SANDBOX;
@@ -832,7 +829,11 @@ exports.ascentRefund = onRequest(ascentCommerce, async (req,res) => {
   if (req.method !== "POST" || ![Environment.PRODUCTION,Environment.SANDBOX].includes(env))
     return sendJson(res,403,{});
   try {
-    const verifier = new SignedDataVerifier([APPLE_ROOT_CA],true,env,APPLE_BUNDLE_ID,Number(process.env.APPLE_APP_ID));
+    // Apple can deliver both environments to one URL. The hint selects a
+    // verifier only. Both the notification and the nested transaction must verify.
+    const hint = decodeJwsPayload(req.body.signedPayload).data?.environment;
+    const signedEnv = hint === Environment.SANDBOX ? Environment.SANDBOX : env;
+    const verifier = new SignedDataVerifier([APPLE_ROOT_CA],true,signedEnv,APPLE_BUNDLE_ID,Number(process.env.APPLE_APP_ID));
     const notice = await verifier.verifyAndDecodeNotification(req.body.signedPayload);
     if (notice.notificationType !== "REFUND") return sendJson(res,200,{});
     const t = await verifier.verifyAndDecodeTransaction(notice.data.signedTransactionInfo);
@@ -844,9 +845,9 @@ exports.ascentRefund = onRequest(ascentCommerce, async (req,res) => {
       const owners = await db.collection("ascentPlayers")
           .where("token","==",t.appAccountToken.toLowerCase()).limit(2).get();
       if (owners.size !== 1) return sendJson(res,503,{});
-      return sendJson(res,200,await ascent.apple(db,owners.docs[0].id,t,env));
+      return sendJson(res,200,await ascent.apple(db,owners.docs[0].id,t,env,true));
     }
     if (order.get("deleted")) return sendJson(res,200,{});
-    return sendJson(res,200,await ascent.apple(db,order.get("uid"),t,env));
+    return sendJson(res,200,await ascent.apple(db,order.get("uid"),t,env,true));
   } catch { return sendJson(res,503,{}); }
 });

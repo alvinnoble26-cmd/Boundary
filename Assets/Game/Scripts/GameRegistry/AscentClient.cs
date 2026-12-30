@@ -109,6 +109,15 @@ internal class AscentProgress
     }
     public int[] remaining = {5,3,1,1};
     public string[] owned = Array.Empty<string>(), offers = Array.Empty<string>();
+    public int[] packAmounts;
+    public bool MatchesPack(string id)
+    {
+        int index=Array.IndexOf(AscentClient.Packs,id);
+        if(index<0) return false;
+        // Only the starter pack has the same payout on the previous backend.
+        if(packAmounts==null || packAmounts.Length==0) return index==0;
+        return index<packAmounts.Length && packAmounts[index]==AscentClient.PackAmounts[index];
+    }
     public Receipt last, reveal;
     public int Balance => earned + paid;
     public bool Owns(string id) => owned != null && Array.IndexOf(owned,id) >= 0;
@@ -141,10 +150,13 @@ internal static class AscentClient
         }
     }
     internal static AscentProgress State => Uid != null && owner == Uid ? state : null;
-    internal const int VaultShards = 25000;
-    internal static readonly int[] PackAmounts = {500,2600,5300,VaultShards};
-    internal static readonly string[] Packs = Array.ConvertAll(PackAmounts,
-        amount => "com.alvin.entropy.shards."+amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    internal const int VaultShards = 32000;
+    internal static readonly int[] PackAmounts = {500,2800,6000,VaultShards};
+    // The original StoreKit identifiers remain fixed when a pack gains Shards.
+    internal static readonly string[] Packs = {
+        "com.alvin.entropy.shards.500","com.alvin.entropy.shards.2600",
+        "com.alvin.entropy.shards.5300","com.alvin.entropy.shards.25000"
+    };
     internal static bool Pack(string id) => Array.IndexOf(Packs,id) >= 0;
     [Serializable] class Request
     {
@@ -291,7 +303,7 @@ internal static class AscentClient
             if (r?.slot == slot)
             {
                 var catalog=AscentCatalog.Load();
-                string limit = r.left < 0 ? "CPU duel" : $"{r.left} rewarded games left vs this rival today";
+                string limit = r.left < 0 ? "Find Match" : $"{r.left} rewarded games left vs this rival today";
                 string summary = !string.IsNullOrEmpty(r.reason) ? r.reason :
                     $"+{r.trophies} trophies    +{r.shards} Shards    {limit}\n" +
                     $"Match {r.match}    Daily {r.daily}    Road {r.milestones}";

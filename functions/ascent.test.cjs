@@ -327,7 +327,7 @@ test("pack excess boundary, exact coverage and no spendable catalog",()=>{
   const p=a.fresh();
   p.earned=102199;
   assert.equal(a.allowed(p,500),true);
-  assert.equal(a.allowed(p,2600),false);
+  assert.equal(a.allowed(p,2800),false);
   p.earned++;
   assert.equal(a.allowed(p,500),false);
   p.earned=0;
@@ -335,7 +335,47 @@ test("pack excess boundary, exact coverage and no spendable catalog",()=>{
   assert.equal(a.allowed(p,500),false);
 });
 
-integration("25,000-Shard Vault requires a current offer and settles exactly once, including refunds",async()=>{
+integration("refresh keeps eligible Shard packs after a 500 intent and each verified top-up",async()=>{
+  const uid=id(),account=a.fresh(),amounts=[500,2800,6000,32000];
+  const products=[500,2600,5300,25000].map(n=>"com.alvin.entropy.shards."+n);
+  await wallet(uid).create(account);
+  const refresh=()=>a.account(db,uid,{action:"read"},true,true);
+  let balance=0;
+  for (const [index,productId] of products.entries()) {
+    await a.account(db,uid,{action:"intent",id:productId},true,true);
+    const pending=await refresh();
+    assert.deepEqual(pending.packAmounts,amounts);
+    assert.deepEqual(pending.offers,products);
+    assert.equal(pending.paid,balance);
+    const order={productId,appAccountToken:account.token,quantity:1,type:"Consumable",bundleId:"com.alvin.entropy",
+      environment:"Sandbox",purchaseDate:Date.now(),transactionId:String(Date.now())+index};
+    await a.apple(db,uid,order,"Sandbox");
+    await a.apple(db,uid,order,"Sandbox");
+    balance+=amounts[index];
+    const settled=await refresh();
+    assert.equal(settled.paid,balance);
+    assert.deepEqual(settled.offers,products);
+  }
+});
+
+integration("original reservations deliver the new total and old refunds use the original credit",async()=>{
+  const uid=id(),ref=wallet(uid),productId="com.alvin.entropy.shards.25000";
+  const transactionId=String(Date.now())+"777",now=Date.now(),p=a.fresh();
+  await ref.create({...p,paid:25000,lots:[{id:transactionId,left:25000}],
+    intents:{25000:{created:now,count:1,held:1,holdUntil:now+120000}}});
+  await db.collection("ascentOrders").doc(transactionId).create({uid,product:productId,paid:25000,environment:"Sandbox"});
+  const t={productId,appAccountToken:p.token,quantity:1,type:"Consumable",bundleId:"com.alvin.entropy",
+    environment:"Sandbox",purchaseDate:now,transactionId};
+  await a.apple(db,uid,t,"Sandbox");
+  assert.equal((await read(uid)).paid,25000);
+  await a.apple(db,uid,{...t,revocationDate:now},"Sandbox");
+  const refunded=await read(uid);
+  assert.deepEqual([refunded.paid,refunded.review],[0,false]);
+  await a.apple(db,uid,{...t,transactionId:transactionId+"1"},"Sandbox");
+  assert.equal((await read(uid)).paid,32000);
+});
+
+integration("32,000-Shard Vault requires a current offer and settles exactly once, including refunds",async()=>{
   const uid=id(),ref=wallet(uid),productId="com.alvin.entropy.shards.25000";
   const query=(action="read",id=productId)=>a.account(db,uid,{action,id,manualRoad:true,version:1},true,true,true);
   const account={...a.fresh(),sandboxTester:true,roadClaims:[]};
@@ -352,13 +392,13 @@ integration("25,000-Shard Vault requires a current offer and settles exactly onc
   await assert.rejects(a.apple(db,uid,{...t,appAccountToken:a.fresh().token},"Sandbox"));
   await Promise.all([a.apple(db,uid,t,"Sandbox"),a.apple(db,uid,t,"Sandbox")]);
   const paid=await query();
-  assert.deepEqual([paid.paid,paid.earned,paid.trophies,paid.boxes],[25000,0,0,0]);
+  assert.deepEqual([paid.paid,paid.earned,paid.trophies,paid.boxes],[32000,0,0,0]);
   assert.equal((await ref.collection("ledger").get()).size,1);
   for (const id of ["solmolt","turtle"]) {
     const price=catalog.skins.find(x=>x.id===id).amount;
     await a.account(db,uid,{action:"buy",id,price,version:1,manualRoad:true});
   }
-  assert.equal((await query()).paid,250);
+  assert.equal((await query()).paid,7250);
   const reversed={...t,revocationDate:Date.now()};
   await a.apple(db,uid,reversed,"Sandbox");
   await a.apple(db,uid,reversed,"Sandbox");
@@ -372,10 +412,10 @@ integration("Vault honors the 499-Shard cap and pending reservations across devi
   const uid=id(),ref=wallet(uid),productId="com.alvin.entropy.shards.25000";
   const stock=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins].reduce((sum,x)=>sum+x.amount,0);
   const request=action=>a.account(db,uid,{action,id:productId,manualRoad:true},true,true,true);
-  await ref.set({...a.fresh(),sandboxTester:true,earned:stock-24500});
+  await ref.set({...a.fresh(),sandboxTester:true,earned:stock-31500});
   assert.ok(!(await request("read")).offers.includes(productId));
   await assert.rejects(request("intent"));
-  await ref.update({earned:stock-24501});
+  await ref.update({earned:stock-31501});
   assert.ok((await request("read")).offers.includes(productId));
   const attempts=await Promise.allSettled([request("intent"),request("intent")]);
   assert.equal(attempts.filter(x=>x.status==="fulfilled").length,1);
@@ -1143,4 +1183,31 @@ integration("daily shop rollover is server timed, preserves prior receipts and w
   assert.equal((await ref.collection("ledger").get()).size,2);
   assert.ok(!(await at(second,"opened",today)).pending.some(c=>c.id===today));
   assert.ok((await ref.collection("capsules").doc(yesterday).get()).exists);
+});
+
+integration("production pack receipts, isolated review purchases, retries and refunds",async()=>{
+  for (const [key,amount] of [[500,500],[2600,2800],[5300,6000],[25000,32000]]) {
+    const uid=id(), ref=wallet(uid), productId="com.alvin.entropy.shards."+key;
+    const request={action:"intent",id:productId,manualRoad:true,version:1};
+    await assert.rejects(a.account(db,uid,request,false,true,false));
+    const view=await a.account(db,uid,request,true,true,false);
+    const t={productId,appAccountToken:view.token,quantity:1,type:"Consumable",bundleId:"com.alvin.entropy",
+      environment:"Production",purchaseDate:Date.now(),transactionId:String(Date.now())+amount};
+    const deliver=transaction=>a.apple(db,uid,transaction,"Production",true);
+    await assert.rejects(deliver({...t,environment:"Sandbox"}));
+    await assert.rejects(deliver({...t,environment:"Xcode"}));
+    await Promise.all([deliver(t),deliver(t)]);
+    assert.equal((await ref.get()).get("paid"),amount);
+    await deliver({...t,revocationDate:Date.now()});
+    await deliver({...t,revocationDate:Date.now()});
+    assert.equal((await ref.get()).get("paid"),0);
+    await ref.update({sandboxTester:true});
+    await assert.rejects(deliver({...t,environment:"Sandbox"}));
+    await a.account(db,uid,request,true,true,false);
+    const review={...t,environment:"Sandbox",transactionId:t.transactionId+"1",purchaseDate:Date.now()};
+    await deliver(review);
+    assert.equal((await ref.get()).get("paid"),amount);
+    await deliver({...review,revocationDate:Date.now()});
+    assert.equal((await ref.get()).get("paid"),0);
+  }
 });

@@ -4,7 +4,7 @@ using UnityEngine.SceneManagement;
 
 /// <summary>
 /// A server-only brain on the existing player prefab. Decision ticks are
-/// bounded to 10 Hz; normal PlayerMovement owns physics, jumping and forces.
+/// bounded to 10 Hz in practice and 16.7 Hz for top-ranked duels; normal PlayerMovement owns physics, jumping and forces.
 /// No NetworkBehaviour, RPC, extra client, service or downloaded model is added.
 /// </summary>
 [DisallowMultipleComponent]
@@ -215,7 +215,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
         movement.ConfigureCpuControl();
         int trophies = GameManager.I.IsCpuPractice ? GameManager.I.FallbackCpuTrophies :
             ColiseumAdmission.Capacity == 2 && ColiseumAdmission.CpuCount == 1 ? ColiseumAdmission.DuelCpuTrophies : -1;
-        if (trophies >= 0) duelSkill = Mathf.Sqrt(Mathf.Clamp01(trophies / 50000f));
+        duelSkill = BoundaryCpuRules.DuelSkill(trophies);
         for (int attempt = 0; attempt < 12; attempt++)
         {
             loadout = duelSkill >= .6f && ColiseumMap.Selected
@@ -250,7 +250,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
     private void FixedUpdate()
     {
         if (!initialized || !movement.HasSimulationAuthority || Time.time < nextThinkAt) return;
-        nextThinkAt = Time.time + ThinkInterval;
+        nextThinkAt = Time.time + (duelSkill < 0 ? ThinkInterval : Mathf.Lerp(.16f, .06f, duelSkill));
         BoundaryMatchController match = BoundaryMatchController.Instance;
         if (state.Seat != 0)
         {
@@ -359,7 +359,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                 if (collectingRings) goal = match.RingGoal(position);
                 // Challenge a visible leader before the Rift countdown expires.
                 // Continue toward loose rings when a pickup can tie the score.
-                if (collectingRings && duelSkill >= .6f && visible && distance < 32f &&
+                if (collectingRings && duelSkill >= .6f && visible && distance < Mathf.Lerp(20f, 48f, duelSkill) &&
                     match.Rings.leader * match.RingSeat(state) < 0 &&
                     (goal - position).sqrMagnitude > 12f * 12f)
                 {
@@ -384,7 +384,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     launchUntil = 0;
                     launchSample = 0;
                     if (carry && duelSkill >= 0)
-                        nextStarShotAt = Time.time + Mathf.Lerp(.85f, .08f, duelSkill);
+                        nextStarShotAt = Time.time + Mathf.Lerp(.7f, .02f, duelSkill);
                     else if (carry && state.IsCpu && GameManager.I.IsCpuPractice && GameManager.I.LocalMatchesStarted <= 1)
                         nextStarShotAt = Time.time + .25f;
                 }
@@ -402,7 +402,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     match.ServerStarAction(state, false, Vector3.forward, false);
                 if (carry && Time.time >= nextStarShotAt)
                 {
-                    nextStarShotAt = Time.time + (duelSkill < 0 ? .2f : Mathf.Lerp(.4f, .1f, duelSkill));
+                    nextStarShotAt = Time.time + (duelSkill < 0 ? .2f : Mathf.Lerp(.32f, .06f, duelSkill));
                     Vector3 origin = position + Vector3.up * .5f;
                     float speed = CpuThrowSpeed;
                     Vector3 intercept = goal;
@@ -444,7 +444,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
                     // blocked, test one reachable alternative per decision interval.
                     if (Time.time >= nextLaunchScan)
                     {
-                        nextLaunchScan = Time.time + (duelSkill < 0 ? .2f : Mathf.Lerp(.45f, .1f, duelSkill));
+                        nextLaunchScan = Time.time + (duelSkill < 0 ? .2f : Mathf.Lerp(.4f, .08f, duelSkill));
                         ScoutLaunch(match, goal, enemyPosition, visible);
                     }
                     if (Time.time < launchUntil)
@@ -1545,7 +1545,7 @@ public sealed class BoundaryCpuController : MonoBehaviour
         // Anticipation is limited to observed motion. A higher rank never
         // changes damage, movement, cooldowns, cast validation or pickup range.
         if (duelSkill >= 0) enemyVelocity *= seesOpponent ? Mathf.Lerp(.32f, 1f, duelSkill) : 0f;
-        float engageRange = duelSkill < 0 ? 12f : Mathf.Lerp(8f, 36f, duelSkill);
+        float engageRange = duelSkill < 0 ? 12f : Mathf.Lerp(10f, 50f, duelSkill);
         bool emergency = state.IsOutOfBounds || (BoundarySkyline.Enabled ? airEmergency :
             !movement.IsGrounded && !movement.IsWallRunning) ||
             Vector3.ProjectOnPlane(transform.position - match.ArenaCenter, Vector3.up).magnitude > safeRadius;
@@ -1755,6 +1755,6 @@ public sealed class BoundaryCpuController : MonoBehaviour
             }
         }
 #endif
-        nextAbilityAt = Time.time + (duelSkill < 0 ? .3f : Mathf.Lerp(.9f, .14f, duelSkill));
+        nextAbilityAt = Time.time + (duelSkill < 0 ? .3f : Mathf.Lerp(.65f, .06f, duelSkill));
     }
 }

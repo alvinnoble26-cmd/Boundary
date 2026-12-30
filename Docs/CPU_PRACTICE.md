@@ -1,8 +1,43 @@
 # CPU practice implementation and testing
 
-## Find Match in build 31
+## Find Match and practice
 
-Public 1v1 can reserve a dedicated CPU if a compatible human has not joined after 90 seconds. The allocator draws one of 5,000 names and reads the player’s trophy count. Reaction time, predictive aim and engagement range scale with the square root of the fraction of 50,000 trophies earned. From 18,000 trophies, opponents favor ranged interrupts and pressure the Rift leader. Movement, damage, abilities and cooldowns use the normal rules. These hosted games can advance Trophy Road and Goals. Manual practice, 2v2 and the local two-minute fallback when no server can be reserved are unranked. The practice-only behavior below applies to local sessions.
+Find Match keeps one ticket while the player enters Practice, plays against a CPU or uses Playground. The top-left timer cancels the search while leaving practice running. Once the allocator commits a roster, the match takes priority. The client stops its local host, waits for network cleanup and enters the assigned mode and team size. Leaving practice without cancelling restores the same search.
+
+Public 1v1 can reserve a dedicated CPU after 90 seconds. The allocator selects one of 5,000 display names and reads the player's trophy count. Find Match uses the opponent name throughout the duel. Manual Practice keeps its CPU labels. Hosted ranked duels can advance Trophy Road and Goals. Manual practice, 2v2 and the local two-minute fallback are unranked. Play Again after a fallback starts a fresh public search.
+
+Public duel opponents start with a combat loadout. Skill rises from 0.62 to 1.0 with the square root of trophies divided by 50,000. Higher skill improves observed-motion prediction, engagement range, Rift leader pressure and shot timing. At 50,000 trophies the CPU makes decisions as often as every 60 ms, subject to the physics tick. Normal movement, damage, visibility checks, cooldowns and win conditions still apply.
+
+The owner sends movement transitions sooner and uses a short transform buffer. Dash gives immediate local audiovisual feedback. The server starts the actual Dash from its own position, validates ownership, direction, equipment and cooldown, and replicates each accepted cast. The owner suppresses a duplicate preview. Focus loss releases held inputs. After a mobile resume, a connected online client returns to Menu if no fresh server traffic arrives within eight seconds.
+
+The current team route keeps its request and response fields, seat format, RPCs and save data. Only the backend handles placement hints. Authenticated joins can put the request IP under `coliseumQueues/coliseum-teams-1/placement/{uid}`. Provisioning consumes these server-only hints and passes human addresses to Edgegap. With no usable address, placement falls back to Detroit. Hints expire after 150 seconds for public searches and 630 seconds for rooms. Cancellation, departure, account deletion and scheduled cleanup remove unused hints. Verify the trusted forwarding chain in staging before enabling this placement change.
+
+Roll out the updated client with a matching Linux server build, immutable image and approved Edgegap version update. The Firebase changes affect `teamMatch`, `provisionTeamMatch`, `cleanupTeamMatches` and `deletePlayerAccount`. Roll out cleanup and consumption before collecting hints. No change is required to the legacy v21 or v22 routes.
+
+### Find Match checks
+
+1. Open Boot, choose Rift Rings 1v1, then enter Dyson Practice while searching. Confirm the top-left timer continues. Tap it twice. Practice must continue, with one cancellation and no later transfer.
+2. Search again and enter Playground. Queue a second client in the original mode. Confirm that both join one Rift match, with two seats, one camera per client and no leftover practice host or timer. Repeat with a server-filled duel and with the unranked timeout. Check the opening, scores, result and Play Again.
+3. On an iPhone, hold a movement or ability control while switching away. Return during startup and during play. Confirm no stuck input. Try a moving Dash twice and verify that the other device sees one burst. Interrupt the connection, resume, and start another match from Menu.
+4. Run the Unity Test Runner cases `PracticeDuringSearchCancels`, `PlaygroundHandsOffToDuel`, `PlaygroundHandsOffToServer` and `ResumeAfterTransportLoss`. The server transfer test defaults to interrupting a loopback connection. To exercise the full transfer, set `BOUNDARY_TEST_DUEL_PORT` to a disposable local Rift server with test seat 1 (48 lowercase a characters), a CPU in seat 2 and name index 17. Use no settlement credentials.
+
+### Find Match implementation and validation, 30 December 2026
+
+| Area | Files changed |
+| --- | --- |
+| Queue, handoff, recovery and labels | `ColiseumMatchSearch.cs`, `PracticeModePanel.cs`, `GameManager.cs`, `FirebaseManager.cs`, `AscentClient.cs`, `AscentPanel.cs` |
+| Owner feedback and input | `PlayerAbilities.cs`, `PlayerAbilities.ColiseumKit.cs`, `Cam.cs`, `TouchLookHandler.cs`, `PlayerInputReader.cs`, `PlayerMovementCityInput.cs`, `PlayerMovementColiseum.cs`, `BoundaryHUD.Overthrow.cs`, PurrNet's `NetworkTransform.cs` |
+| Opponents and results | `BoundaryCpuController.cs`, `BoundaryCpuRules.cs`, `BoundaryPlayerState.cs` |
+| Server placement | `functions/index.js`, `team-match.js`, `coliseum-routing.js`, `player-accounts.js` |
+| Validation | `BoundaryCpuTests.cs`, `ColiseumPlayScenarios.cs`, `StarMatchTests.cs`, `ColiseumPlayModeTests.cs`, `MetroLoopbackSmoke.cs`, `team-match.test.cjs`, this document |
+
+Unity 6000.3.6f1 ran in a separate copy with Editor Firebase startup bypassed. All 102 EditMode tests in BoundaryCpuTests, BoundaryPlayerStateTests, ColiseumCombatKitTests, ColiseumDeviceTests, MenuResultTests and StarMatchTests passed. All 19 selected ColiseumPlayModeTests passed with zero console errors, exceptions or assertions. These included both objectives, queue cancellation and transfer, replay, touch input, ability use and interrupted startup. An additional run transferred Playground into a real local dedicated Rift match at 50,000 trophies. Resuming with a live server preserved the session. Suspending the server process during a second resume returned the client to Menu.
+
+The Mac development build passed `tools/test-team-loopback.py` with `--size 2`, `--humans 2`, `--rejoin-only` and `--rift --size 2`. The two-client hosted Dash check with 90 ms of added delay per direction observed one confirmed cast in 214 ms. One temporary `entropy` v23 deployment of `teams-v23-1.17-b42-4f4bd6d9` reached ready in about eight seconds. Two rendered clients agreed on the round and movement. A moving Dash followed by a cooldown attempt produced one confirmation in 53.6 ms. Shutdown was verified. These are single samples using clients on one Mac. The live test used the existing server image and Detroit placement.
+
+The Auth and Firestore emulators passed all 21 team-match tests and six focused Ascent tests covering private and public scoring, retries, invalid authority, ranked fill and v23 provisioning. Anonymous and authenticated client reads and writes to placement records all returned HTTP 403. Live IP placement, physical iPhone suspend and resume, and win rates against experienced players still need device or staging validation.
+
+The Mac development build succeeded with 23 warnings and the Linux dedicated-server build succeeded with 18 warnings. Unity compiled 67 iOS player assemblies with the release gameplay define. This check did not build, sign or install an iPhone app. No container, Edgegap version, Firebase function or client release was published.
 
 ## Requested behavior
 
@@ -11,7 +46,7 @@ Multiplayer mode. Changing it here leaves the online selection alone.
 In 1v1 you face one CPU. In 2v2
 you and one CPU play Cyan against two Orange CPUs. Playground stays available
 for local free play. Play Again retains the selected objective and team size.
-Practice uses a local host and no online queue, Firebase allocation or wait.
+Practice uses a local host and starts immediately. It creates no new online search.
 The local host assigns all four seats before the first team round starts.
 The normal team objective, damage protection and opponent highlights apply.
 

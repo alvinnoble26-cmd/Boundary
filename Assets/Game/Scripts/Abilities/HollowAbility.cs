@@ -10,7 +10,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
     public const float BlastDuration = 2f;
     public const float DamagePerSecond = 40f;
     public const float MaximumRange = 70f;
-    public const float BlastRadius = 3.24f;
+    public const float BlastRadius = 4.86f;
     public const float MagicCircleRadiusMultiplier = 1.6f;
     public const float MagicCircleRadius = BlastRadius * MagicCircleRadiusMultiplier;
     public const float EyeHeight = 1.1f;

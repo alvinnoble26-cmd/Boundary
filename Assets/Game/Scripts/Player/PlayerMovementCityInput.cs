@@ -95,8 +95,12 @@ public partial class PlayerMovement
         if (!isSpawned || !isOwner || isServer || BoundaryMatchController.GameplayPaused || !BoundarySkyline.Enabled || !IsValidCityInput(stick, yaw)) return;
         if (jumpPressed) jumpSequence++;
         float now = Time.unscaledTime;
-        if (now < nextSend) return;
         stick = Vector2.ClampMagnitude(stick, 1f);
+        bool edge = jumpSequence != sentJumpSequence || jumpHeld != sentHeld ||
+            (stick.sqrMagnitude < .0001f) != (sentStick.sqrMagnitude < .0001f);
+        // Reserve half an interval for a tap, start or stop. Ordinary stick and
+        // camera motion remain limited to 20 Hz. Never exceed the server gate.
+        if (now < nextSend && (!edge || now - lastSend < CityInputInterval * .5f)) return;
         bool changed = !hasSent || (stick - sentStick).sqrMagnitude > 0.0001f ||
             Mathf.Abs(Mathf.DeltaAngle(yaw, sentYaw)) > 0.4f || jumpHeld != sentHeld || jumpSequence != sentJumpSequence;
         if (changed) repeatUntil = now + CityInputTimeout;
@@ -141,11 +145,31 @@ public partial class PlayerMovement
     public static bool IsNewCitySequence(ushort incoming, ushort previous) =>
         unchecked((short)(incoming - previous)) > 0;
 
+    internal void SendOwnerInput()
+    {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        if (Time.timeScale > 0f && input && !(boundaryState && boundaryState.Respawning))
+            SubmitCityInput(input.Move, viewYaw, input.ConsumeJump(), input.IsJumpHeld);
+#endif
+    }
+
+    internal void ReleaseOwnerInput()
+    {
+        if (!isOwner || IsCpuControlled) return;
+        jumpRequested = false;
+        smoothedMoveInput = moveInput = Vector2.zero;
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        if (isServer || !BoundarySkyline.Enabled) return;
+        nextSend = 0;
+        jumpSequence = sentJumpSequence;
+        SubmitCityInput(Vector2.zero, viewYaw, false, false);
+        hasSent = false;
+#endif
+    }
+
     private void CollectCityInput()
     {
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
-        if (BoundarySkyline.Enabled && !isServer && isOwner && input != null)
-            SubmitCityInput(input.Move, viewYaw, input.ConsumeJump(), input.IsJumpHeld);
         if (isServer && hasReceived && Time.unscaledTime - lastReceive >= CityInputTimeout)
         {
             receivedStick = Vector2.zero;

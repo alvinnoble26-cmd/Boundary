@@ -149,10 +149,13 @@ public sealed class CityFractureWorld : MonoBehaviour
     // Broad pulses and secondary debris impacts leave space for one authored direct hit.
     private const int DirectImpactReserve = 12;
     private Chunk[] chunks=new Chunk[CityFractureRules.ChunkCap];
-    private const int WellVolleyCount = 4;
+    internal const int WellVolleyCount = 4;
     internal const float GravityWellFlightSeconds = 1.2f;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
     private const float WellPullRadius = CityFractureRules.WellRadius, WellShardSpeed = 105f;
+    // A player can move or turn around between placement and release.
+    internal static float WellFlightSpeed(float distance) =>
+        Mathf.Max(WellShardSpeed, distance / GravityWellFlightSeconds);
     private readonly Collider[] wellProps = new Collider[96];
     private readonly RaycastHit[] wellContacts = new RaycastHit[32];
     private readonly WellVolley[] wellVolleys = new WellVolley[4];
@@ -316,6 +319,21 @@ public sealed class CityFractureWorld : MonoBehaviour
         // Freestanding authored islands (e.g. a disconnected canopy) are not
         // collateral damage from an unrelated hit in this building.
         foreach (var cell in tower.cells) if (!cell.supported) cell.anchored=true;
+    }
+
+    // A tower is built from separate panels, so an empty capsule can still be inside it.
+    internal bool InsideTower(Vector3 point)
+    {
+        var physics = gameObject.scene.GetPhysicsScene();
+        return BetweenFacades(Vector3.right) || BetweenFacades(Vector3.forward);
+
+        bool BetweenFacades(Vector3 axis)
+        {
+            return physics.Raycast(point, axis, out var a, 100f, CityShotAim.CoverMask, QueryTriggerInteraction.Ignore) &&
+                panelByCollider.TryGetValue(a.collider, out int first) && panels[first].tower != null &&
+                physics.Raycast(point, -axis, out var b, 100f, CityShotAim.CoverMask, QueryTriggerInteraction.Ignore) &&
+                panelByCollider.TryGetValue(b.collider, out int second) && panels[first].tower == panels[second].tower;
+        }
     }
 
     internal void AttachCladding(Collider cell,MeshCollider detail,Renderer ink)
@@ -1760,15 +1778,15 @@ public sealed class CityFractureWorld : MonoBehaviour
         ApplyStrikeWithReserve(CityImpactKind.Attract,center,direction,82f,null,0,false);
     }
 
-    internal void CaptureGravityWell(BoundaryPlayerState caster, Vector3 center, double now)
+    internal int CaptureGravityWell(BoundaryPlayerState caster, Vector3 center, double now)
     {
         var director = BoundaryMatchController.Instance;
-        if (!ready || !director || !director.isServer || !caster) return;
+        if (!ready || !director || !director.isServer || !caster) return 0;
         Bind(director);
 
         int captured = 0;
         foreach (var chunk in chunks)
-            if (chunk.enabled && chunk.state.fighter == caster && IsWellChunk(chunk.state)) captured++;
+            if (chunk.enabled && chunk.state.fighter == caster && chunk.state.motion == CityChunkMotion.Shield && IsWellChunk(chunk.state)) captured++;
 
         for (int i = 0; i < CityFractureRules.ChunkCap && captured < WellVolleyCount; i++)
         {
@@ -1784,7 +1802,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             captured++;
         }
 
-        if (captured >= WellVolleyCount) return;
+        if (captured >= WellVolleyCount) return captured;
         int count = gameObject.scene.GetPhysicsScene().OverlapSphere(center, WellPullRadius, wellProps,
             Physics.DefaultRaycastLayers & ~CityShotAim.CoverMask, QueryTriggerInteraction.Ignore);
         for (int i = 0; i < count && captured < WellVolleyCount; i++)
@@ -1807,6 +1825,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             HoldWellChunk(slot, NewWellShard(body.position, body.rotation, size), caster, center, now);
             captured++;
         }
+        return captured;
     }
 
     private void HoldWellChunk(int slot, CityChunkState state, BoundaryPlayerState caster, Vector3 center, double now)
@@ -1893,7 +1912,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         state.impact = CityImpactKind.Attract;
         state.fighter = caster;
         state.fighterId = caster.id.GetValueOrDefault();
-        state.velocity = (delta.sqrMagnitude > .01f ? delta.normalized : fallback) * WellShardSpeed;
+        state.velocity = (delta.sqrMagnitude > .01f ? delta.normalized : fallback) * WellFlightSpeed(delta.magnitude);
         state.startedAt = now;
         match.CityChunks[slot] = state;
     }
@@ -2029,7 +2048,7 @@ public sealed class CityFractureWorld : MonoBehaviour
                     victim.ServerTryApplyCityHit(volley.caster, volley.damage, direction, AbilityId.AttractThrow))
                 {
                     volley.hitMask |= bit;
-                    Vector3 impulse = direction * Mathf.Lerp(7.5f,18f,Mathf.InverseLerp(18f,54f,volley.damage));
+                    Vector3 impulse = direction * Mathf.Lerp(7.5f,18f,Mathf.InverseLerp(18f,65f,volley.damage));
                     victim.RecordOverthrowDisplacement(volley.caster,impulse);
                     victim.ServerPushOwner(impulse);
                 }

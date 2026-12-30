@@ -223,18 +223,22 @@ For each starting tier, multiply the payout for each possible result by its prob
 
 For an account that starts without Sun Ducker, the probability of receiving it from eligible gameplay draws by draw `n` is `1 - 0.99^n`. That gives 67.88% after all 113 Road draws, up from 39.50% after 50. The free shop daily has its own Shard-only draw. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels. The wallet excludes retired suits from the remaining spendable inventory.
 
-| Proposed US price | Shards | Shards per dollar |
+| US price | Shards | Shards per dollar |
 | --- | --- | --- |
 | $0.49 | 500 | 1,020.41 |
-| $2.49 | 2,600 | 1,044.18 |
-| $4.99 | 5,300 | 1,062.12 |
-| $19.99 | 25,000 | 1,250.63 |
+| $2.49 | 2,800 | 1,124.50 |
+| $4.99 | 6,000 | 1,202.40 |
+| $19.99 | 32,000 | 1,600.80 |
 
-The 25,000-Shard Vault uses the consumable product ID `com.alvin.entropy.shards.25000`. At the target US price of $19.99 it provides 17.75% more Shards per dollar than the $4.99 pack. It covers the two milestone skins early for 24,750 Shards. The wallet offers the Vault only when at least 24,501 Shards of unmet cosmetic demand remain after holds. This changes no item prices, payouts or free unlocks.
+The 32,000-Shard Vault gives 2,000 more Shards than five 6,000 packs and costs $4.96 less at US prices. Cosmetic prices and gameplay earnings are unchanged.
 
-The fourth ID uses the existing offer, intent, verified delivery and refund paths. There is no new wallet field, request or RPC. Older clients ignore the additional product and updated clients hide it until the wallet offers it and StoreKit supplies a localized price. For a sandbox rollout update both `ascentAccount` and `ascentRefund` before the client. If withdrawing the offer, preserve fulfillment and refunds for existing orders.
+Get Shards always lists all four packs. StoreKit supplies the localized prices. A pack shows a Buy button only when the wallet offers it, confirms the displayed amount and the store has a current price. Otherwise the row explains why checkout is unavailable. After balances and holds, the three larger packs require at least 2,301, 5,501 and 31,501 Shards of remaining purchases respectively.
 
-These US prices are test targets. Verify regional prices, tax and availability in App Store Connect. Earned units are spent first. An offer can leave at most 499 excess units after covering all remaining stock. Never sell capsules or accelerate draws with payments.
+Keep Apple product suffixes and reservation keys `500`, `2600`, `5300` and `25000` in that order. The wallet response adds `packAmounts` in the same order, independent of filtered offers. Older clients ignore it. The new client checks the totals before checkout. The released 1.16 client needs no change. No saved wallet fields or multiplayer messages change. Pending orders keep their reservation keys and receive the increased amount on first delivery. Settled orders retain their original credit and refunds use that recorded credit.
+
+Before releasing this client, update `ascentRefund` then `ascentAccount` and match the three larger Apple product names, descriptions and review materials to their new totals. Keep the existing prices. If rolling back, preserve delivery of pending purchases and refund handling for both sets of totals.
+
+Verify regional prices, tax and availability in App Store Connect. Earned units are spent first. An offer can leave at most 499 excess units after covering all remaining stock. Never sell capsules or accelerate draws with payments.
 
 The server subtracts current earned and paid balances, restored Apple ownership, free unlocks and top-up holds on other devices before offering a pack. A cancelled sheet's hold expires after two minutes. A later verified delivery is still honored, including a deferred Apple approval. Spending or acquiring items between intent and delayed approval can leave additional paid stock on an account. Keep that balance and withhold further offers. Paid pack sales remain off by default.
 

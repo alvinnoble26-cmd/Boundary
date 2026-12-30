@@ -381,6 +381,35 @@ public partial class Cam : NetworkBehaviour
             camPivot = transform;
     }
 
+    private Vector3 dashOrigin, dashHeading;
+    private float dashStarted;
+    internal void PreviewDash(Vector3 direction)
+    {
+        if (!isReady || !isOwner || isServer || !playerRoot || !EZTheme.MotionEnabled) return;
+        dashOrigin = playerRoot.position;
+        dashHeading = direction.normalized;
+        dashStarted = Time.unscaledTime;
+        RequestImpactFovPunch(5f);
+    }
+
+    internal void CancelDashPreview() => dashHeading = Vector3.zero;
+
+    // Bounded first-person anticipation. Replicated travel consumes the offset
+    // one-for-one. A blocked or rejected burst eases back within a quarter second.
+    private Vector3 DashLead()
+    {
+        if (dashHeading == Vector3.zero) return Vector3.zero;
+        float age = Time.unscaledTime - dashStarted;
+        float travelled = Vector3.Dot(playerRoot.position - dashOrigin, dashHeading);
+        if (age >= .25f || travelled >= 1.2f || travelled < -.5f || isServer || !isOwner)
+        {
+            CancelDashPreview();
+            return Vector3.zero;
+        }
+        float lead = 1.2f * Mathf.Clamp01((age + .012f) / .065f) * (1f - Mathf.SmoothStep(0, 1, (age - .12f) / .13f));
+        return dashHeading * Mathf.Max(0, lead - Mathf.Max(0, travelled));
+    }
+
     private void UpdateFirstPersonPose(Vector2 lookDelta)
     {
         if (playerRoot == null)
@@ -439,7 +468,7 @@ public partial class Cam : NetworkBehaviour
         if (playerMovement != null && playerMovement.IsWallRunning)
             desiredEyePosition += playerMovement.WallRunNormal *
                 PlayerMovement.ScaleDistance(wallRunCameraWallOffset);
-        Vector3 safeEyePosition = ResolveObstructionSafeEyePosition(desiredEyePosition);
+        Vector3 safeEyePosition = ResolveObstructionSafeEyePosition(desiredEyePosition + DashLead());
         float recoil = Mathf.Clamp01((recoilUntil-Time.unscaledTime)/.16f);
         Vector3 shakeOffset = DamageShakeOffset() + recoilAxis * (recoil * recoil);
         safeEyePosition += viewRotation * shakeOffset;

@@ -24,7 +24,8 @@ public class TouchLookHandler : MonoBehaviour, IDragHandler, IPointerDownHandler
         if (draggingPointer == eventData.pointerId) draggingPointer = int.MinValue;
     }
 
-    private void OnDisable() { draggingPointer = int.MinValue; LookDelta = Vector2.zero; }
+    internal void CancelLook() { draggingPointer = int.MinValue; LookDelta = Vector2.zero; }
+    private void OnDisable() => CancelLook();
 
     public Vector2 ConsumeLookDelta()
     {

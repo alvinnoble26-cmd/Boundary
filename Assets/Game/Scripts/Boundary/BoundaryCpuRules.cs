@@ -32,7 +32,12 @@ public static class BoundaryCpuRules
     };
 
     internal static string DuelName(int index) => (uint)index < NameCount
-        ? First[index / Second.Length] + Second[index % Second.Length] + " · CPU" : null;
+        ? First[index / Second.Length] + Second[index % Second.Length] : null;
+
+    // Public duels start with a combat kit. Preserve the negative sentinel for
+    // manual practice, team fill and tutorials. Rank never changes combat stats.
+    internal static float DuelSkill(int trophies) => trophies < 0 ? -1f :
+        Mathf.Lerp(.62f, 1f, Mathf.Sqrt(Mathf.Clamp01(trophies / 50000f)));
 
     // The smaller signed-seat magnitude breaks ties identically on both bots.
     public static bool IsPrimaryCollector(int seat, int allySeat, float distanceSquared, float allyDistanceSquared) =>

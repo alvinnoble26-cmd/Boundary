@@ -275,7 +275,7 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
             {
                 target = baseKit;
                 showNext = true;
-                message = "Press Dash, Grapple or Echo. Slide from Move onto Dash or Grapple. Release to use Slice, Fire or other tactics. Tap Gravity Well to place it. Hold again to aim and release to fire, or it fires at 10s.";
+                message = "Press Dash, Grapple or Echo. Slide from Move onto Dash or Grapple. Release to use Slice, Fire or other tactics. Tap Gravity Well to place it. Aim and release again to fire. Purple means full damage. Auto-fires at 20s.";
             }
             else if (loadoutStep == 2)
             {

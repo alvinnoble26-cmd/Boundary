@@ -129,10 +129,10 @@ public sealed class StripesSkinTests
             Assert.That(carousel, Is.Not.Null);
             RectTransform stripes = (RectTransform)panel.Find("StripesCard");
             Assert.That(EZSkinCarousel.Owns(stripes), Is.True,
-                "All seven cards must be managed by the styling carousel.");
+                "All nine cards must be managed by the styling carousel.");
             int dots = 0;
             foreach (Transform child in panel) if (child.name == "EZ Dot") dots++;
-            Assert.That(dots, Is.EqualTo(7));
+            Assert.That(dots, Is.EqualTo(9));
             carousel.Focus(3);
             typeof(EZSkinCarousel).GetField("current", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(carousel, 3f);

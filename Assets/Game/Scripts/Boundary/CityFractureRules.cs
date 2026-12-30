@@ -89,7 +89,7 @@ public static class CityFractureRules
     {
         CityImpactKind.Attract => WellRadius,
         CityImpactKind.Jet => JetRadius,
-        // The damaging beam is 3.24 m in radius. Leave a narrow fracture
+        // The damaging beam is 4.86 m in radius. Leave a narrow fracture
         // margin around it instead of erasing adjacent floors nine metres away.
         CityImpactKind.Hollow => 5f,
         CityImpactKind.Charge => 5f,

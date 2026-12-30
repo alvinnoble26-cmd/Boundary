@@ -213,7 +213,7 @@ public class FirebaseManager : MonoBehaviour
         // the reserved rival by the signed orange seat and allocation metadata.
         if (GameManager.I && GameManager.I.CpuOpponentName != null && (fighter.IsCpu || fighter.Seat == -1))
             return GameManager.I.CpuOpponentName;
-        if (fighter.IsCpu) return "CPU";
+        if (fighter.IsCpu) return GameManager.I && GameManager.I.Entry == GameManager.MatchEntry.Public ? "Guest" : "CPU";
         if (fighter.isOwner) return string.IsNullOrEmpty(localName) ? "You" : localName;
         int index = RosterIndex(fighter.Seat);
         if (index >= 0) return string.IsNullOrEmpty(matchNames[index]) ? "Guest" : matchNames[index];

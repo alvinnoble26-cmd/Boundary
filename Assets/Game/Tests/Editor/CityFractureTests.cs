@@ -58,17 +58,16 @@ public sealed class CityFractureTests
     }
 
 #if !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
-    [TestCase(-2f, 12.000000f)]
-    [TestCase(0f, 12.000000f)]
-    [TestCase(2f, 12.886353f)]
-    [TestCase(5f, 15.948395f)]
-    [TestCase(8f, 24.066382f)]
-    [TestCase(10f, 36.000000f)]
-    [TestCase(12f, 36.000000f)]
-    public void GravityWellHoldFollowsExponentialCurveAndCaps(float seconds, float previousDamage)
+    [TestCase(0, 18f)]
+    [TestCase(1, 29.75f)]
+    [TestCase(2, 41.5f)]
+    [TestCase(3, 53.25f)]
+    [TestCase(4, 65f)]
+    [TestCase(5, 65f)]
+    public void GravityWellDamageScalesWithCapturedDebrisAndCaps(int count, float expected)
     {
         var damage = typeof(PlayerAbilities).GetMethod("GravityWellDamage", BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.That((float)damage.Invoke(null, new object[] { seconds }), Is.EqualTo(previousDamage*1.5f).Within(.001f));
+        Assert.That((float)damage.Invoke(null, new object[] { count }), Is.EqualTo(expected).Within(.001f));
     }
 #endif
 

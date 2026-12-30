@@ -320,8 +320,9 @@ public sealed class AscentGalleryTests
         var root=new GameObject("Wallet fixture",typeof(RectTransform),typeof(Canvas));
         if(!UnityEngine.Object.FindFirstObjectByType<AudioListener>()) root.AddComponent<AudioListener>();
         root.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
-        int writes=0;
-        bool enabled=false;
+        int writes=0,paid=0;
+        bool enabled=false,limited=false,smallOnly=false,legacy=true;
+        const string big="com.alvin.entropy.shards.5300";
         const string vault="com.alvin.entropy.shards.25000";
         string small="$0.49",large=null,lastIntent=null;
         Func<string,string> price=id=>id==vault ? large : id.EndsWith(".500") ? small : id.EndsWith(".2600") ? "$2.49" : "$4.99";
@@ -332,8 +333,11 @@ public sealed class AscentGalleryTests
                 lastIntent=request;
                 Assert.IsTrue(request.Contains("\"action\":\"intent\""));
             }
-            string offers=enabled ? "[\"com.alvin.entropy.shards.500\",\"com.alvin.entropy.shards.2600\",\"com.alvin.entropy.shards.5300\",\""+vault+"\"]" : "[]";
-            return "{\"sandboxStore\":"+ (enabled ? "true" : "false") +",\"token\":\"fixture\",\"remaining\":[5,3,1,1],\"owned\":[],\"earned\":830,\"offers\":"+offers+"}";
+            string offers=!enabled ? "[]" : smallOnly ? "[\"com.alvin.entropy.shards.500\"]" :
+                limited ? "[\"com.alvin.entropy.shards.500\",\"com.alvin.entropy.shards.2600\"]" :
+                "[\"com.alvin.entropy.shards.500\",\"com.alvin.entropy.shards.2600\",\""+big+"\",\""+vault+"\"]";
+            string payouts=legacy ? "" : "\"packAmounts\":[500,2800,6000,32000],";
+            return "{"+payouts+"\"sandboxStore\":"+ (enabled ? "true" : "false") +",\"token\":\"fixture\",\"remaining\":[5,3,1,1],\"owned\":[],\"earned\":830,\"paid\":"+paid+",\"offers\":"+offers+"}";
         };
         try
         {
@@ -354,25 +358,45 @@ public sealed class AscentGalleryTests
             CollectionAssert.Contains(Labels(),"ROAD + GOAL CAPSULES");
             CollectionAssert.Contains(Labels(),"10–500 SHARDS");
             CollectionAssert.Contains(Labels(),"10–40 SHARDS");
+            foreach(var pack in new[]{"500 SHARDS","2,800 SHARDS","6,000 SHARDS","32,000 SHARDS"})
+                Assert.AreEqual(1,Labels().Count(s=>s==pack),pack);
             Assert.IsFalse(Labels().Any(s=>s.StartsWith("BUY FOR ")));
             yield return Capture("Wallet-Offline");
             enabled=true;
             Tap(view,"REFRESH");
             yield return null;
+            Assert.AreEqual(3,Labels().Count(x=>x=="REFRESH OFFER"));
+            CollectionAssert.Contains(Labels(),"BUY FOR $0.49");
+            Assert.AreEqual(1,Labels().Count(x=>x.StartsWith("BUY FOR ")));
+            legacy=false;
+            Tap(view,"REFRESH");
+            yield return null;
             CollectionAssert.Contains(Labels(),"BUY FOR $4.99");
             CollectionAssert.Contains(Labels(),"BUY FOR $2.49");
             CollectionAssert.Contains(Labels(),"BUY SHARDS (SANDBOX)");
-            CollectionAssert.DoesNotContain(Labels(),"25,000 SHARDS","No Apple price, no Vault");
+            CollectionAssert.Contains(Labels(),"32,000 SHARDS");
+            CollectionAssert.Contains(Labels(),"PRICE UNAVAILABLE");
+            Assert.AreEqual(3,Labels().Count(x=>x.StartsWith("BUY FOR ")));
             large="$19.99";
+            limited=true;
+            Tap(view,"REFRESH");
+            yield return null;
+            foreach(var label in new[]{"6,000 SHARDS","32,000 SHARDS","$4.99","$19.99"})
+                CollectionAssert.Contains(Labels(),label);
+            Assert.AreEqual(2,Labels().Count(x=>x=="OVER LIMIT"));
+            CollectionAssert.Contains(Labels(),"BUY FOR $0.49");
+            CollectionAssert.Contains(Labels(),"BUY FOR $2.49");
+            Assert.AreEqual(2,Labels().Count(x=>x.StartsWith("BUY FOR ")));
+            limited=false;
             Tap(view,"REFRESH");
             yield return null;
             Assert.AreEqual(4,Labels().Count(x=>x.StartsWith("BUY FOR ")));
-            CollectionAssert.Contains(Labels(),"25,000 SHARDS");
+            CollectionAssert.Contains(Labels(),"32,000 SHARDS");
             CollectionAssert.Contains(Labels(),"BUY FOR $19.99");
             Assert.IsFalse(Labels().Any(s=>s.Contains("/")));
             yield return Capture("Wallet");
             Tap(view,"BUY FOR $19.99");
-            Assert.IsTrue(Labels().Any(x=>x.Contains("25,830 Shards")));
+            Assert.IsTrue(Labels().Any(x=>x.Contains("32,830 Shards")));
             Assert.IsTrue(Labels().Any(x=>x.Contains("$19.99") && x.Contains("No real charge")));
             yield return Capture("Vault-Confirm");
             Tap(view,"CANCEL");
@@ -394,23 +418,52 @@ public sealed class AscentGalleryTests
             CollectionAssert.DoesNotContain(Labels(),"BALANCE UNAVAILABLE");
             Assert.IsFalse(Labels().Any(x=>x.StartsWith("BUY FOR ")));
             owner.SetValue(null,prior);
+            small="$0.49";
             Tap(view,"REFRESH");
-            Tap(view,"BUY FOR $0.59");
+            Tap(view,"BUY FOR $0.49");
             var pay=view.GetComponentsInChildren(Label).Single(x=>Text(x)=="CONTINUE TO APP STORE").GetComponentInParent(Button);
             Tap(pay); Tap(pay);
             Assert.AreEqual(1,writes);
             StringAssert.Contains("com.alvin.entropy.shards.500",lastIntent);
+            // A pending 500-Shard reservation can temporarily reduce the wallet's offers.
+            smallOnly=true;
+            Tap(view,"REFRESH");
+            yield return null;
+            CollectionAssert.Contains(Labels(),"2,800 SHARDS");
+            CollectionAssert.Contains(Labels(),"$2.49");
+            CollectionAssert.DoesNotContain(Labels(),"BUY FOR $2.49");
+            Assert.AreEqual(3,Labels().Count(x=>x=="OVER LIMIT"));
+            smallOnly=false;
+            paid=500;
+            foreach(var pack in new[]{"$0.49","$2.49","$4.99","$19.99"})
+            {
+                Tap(view,"REFRESH");
+                yield return null;
+                Assert.AreEqual(4,Labels().Count(x=>x.StartsWith("BUY FOR ")));
+                CollectionAssert.Contains(Labels(),"BUY FOR "+pack);
+            }
+            Assert.AreEqual(1,writes,"Refresh must not send another intent");
+            Tap(view,"BUY FOR $2.49");
+            Assert.IsTrue(Labels().Any(x=>x.Contains("4,130 Shards")));
+            Tap(view,"CONTINUE TO APP STORE");
+            Assert.AreEqual(2,writes);
+            StringAssert.Contains("com.alvin.entropy.shards.2600",lastIntent);
+            Tap(view,"BUY FOR $4.99");
+            Assert.IsTrue(Labels().Any(x=>x.Contains("7,330 Shards")));
+            Tap(view,"CONTINUE TO APP STORE");
+            Assert.AreEqual(3,writes);
+            StringAssert.Contains(big,lastIntent);
             Tap(view,"BUY FOR $19.99");
             pay=view.GetComponentsInChildren(Label).Single(x=>Text(x)=="CONTINUE TO APP STORE").GetComponentInParent(Button);
             Tap(pay); Tap(pay);
-            Assert.AreEqual(2,writes);
+            Assert.AreEqual(4,writes);
             StringAssert.Contains(vault,lastIntent);
             Tap(view,"BACK");
             Assert.IsTrue(Labels().Any(x=>x.Contains("Shards now or free at 50,000 trophies")));
             Tap(view,"GET SHARDS");
             Tap(view,"VIEW TROPHY ROAD");
             CollectionAssert.Contains(Labels(),"NEXT REWARD");
-            Assert.AreEqual(2,writes);
+            Assert.AreEqual(4,writes);
         }
         finally
         {

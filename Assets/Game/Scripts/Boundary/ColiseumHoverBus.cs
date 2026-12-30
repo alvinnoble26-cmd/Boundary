@@ -352,10 +352,11 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             ExpressYaw, ColiseumFinish.Slate);
         Vector3 start = high - ExpressHeading * 2.4f;
         Vector3 left = start - lip, right = start + lip;
-        Vector3 end = high + ExpressHeading * 4f;
+        // The last boarding tile ends 7.47 m past the dock centre.
+        Vector3 end = high + ExpressHeading * 7.5f;
         geo.Quad(left, right, end + lip, end - lip, ColiseumFinish.Obsidian, true);
-        geo.Quad(end - lip, end + lip, new Vector3(-11.5f, high.y, -107.95f),
-            new Vector3(-2.5f, high.y, -107.95f), ColiseumFinish.Obsidian, true);
+        geo.Quad(end - lip, end + lip, new Vector3(-15f, high.y, -107.95f),
+            new Vector3(-2f, high.y, -107.95f), ColiseumFinish.Obsidian, true);
 
         Vector3 approach = low + lip + ExpressSide * 4.5f;
         approach.y = 12.08f;

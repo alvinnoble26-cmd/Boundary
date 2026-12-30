@@ -15,7 +15,7 @@ const attempt = () => randomBytes(16).toString("hex");
 const testLocal = (title, body) => test(title, {skip: !enabled}, body);
 after(async () => { if (db) await db.terminate(); });
 
-async function guest(size, mode = "dyson") {
+async function guest(size, mode = "dyson", ip = "") {
   const response = await fetch("http://127.0.0.1:19099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo",
     {method: "POST", headers: {"Content-Type": "application/json"}, body: '{"returnSecureToken":true}'});
   const {idToken, localId} = await response.json();
@@ -23,14 +23,14 @@ async function guest(size, mode = "dyson") {
   const id = attempt();
   return {uid: localId, id, size, mode, async send(action, code, extra = {}) {
     const result = {status(n) {this.http = n; return this;}, send(data) {this.data = JSON.parse(data);}, set() {return this;}};
-    await endpoint({method: "POST", get: () => "Bearer " + idToken,
+    await endpoint({method: "POST", get: name => name === "Authorization" ? "Bearer " + idToken : ip,
       body: {...teams.route, size, mode, attempt: id, action, code, ...extra}}, result);
     assert.equal(result.http, 200);
     return result.data;
   }};
 }
 
-async function provision(roster, code, keepActive = false) {
+async function provision(roster, code, keepActive = false, expectedIps = []) {
   const servers = teams.queue(db).collection("servers");
   const all = await servers.where("active","==",true).get();
   const slots = all.docs.filter(d => d.get("players").includes(roster[0].uid));
@@ -44,6 +44,9 @@ async function provision(roster, code, keepActive = false) {
     if (path === "/v2/deployments") {
       const body = JSON.parse(options.body);
       assert.equal(body.version, teams.route.serverVersion);
+      if (expectedIps.length) assert.deepEqual(body.users,expectedIps.map(ip =>
+        ({user_type:"ip_address",user_data:{ip_address:ip}})));
+      else assert.deepEqual(body.users,[{user_type:"geo_coordinates",user_data:{latitude:42.3314,longitude:-83.0458}}]);
       assert.equal(body.environment_variables[0].is_hidden, true);
       assert.equal(body.environment_variables[0].key,"BOUNDARY_SEATS");
       assert.deepEqual(body.environment_variables[0].value.split(","), slot.get("seats"));
@@ -71,6 +74,7 @@ async function provision(roster, code, keepActive = false) {
     assert.equal(result.port,19870);
     assert.equal(result.seats,undefined);
     assert.equal(result.players,undefined);
+    for (const ip of expectedIps) assert.equal(JSON.stringify(result).includes(ip),false);
   }
   if (!keepActive) await slot.ref.update({active:false});
   return slot.ref;
@@ -276,4 +280,54 @@ for (const mode of ["dyson","rift"]) testLocal(mode+" public matchmaking trusts 
   const {code} = await a.send("host");
   assert.equal((await b.send("enter",code)).count,2);
   await a.send("leave",code);
+});
+
+test("Placement rejects private addresses and untrusted forwarding prefixes", () => {
+  const hint = value => teams.placementIp({get:()=>value});
+  for (const address of ["", "localhost", "10.9.8.7", "127.0.0.2", "::1", "192.168.1.1", "fd12::42",
+    "::ffff:172.22.1.1", "100.65.1.1", "224.0.0.1", "8.8.8.8, 10.1.1.1", "1.1.1.1:123"]) assert.equal(hint(address),null);
+  assert.equal(hint("8.8.8.8, ::ffff:1.1.1.1"),"1.1.1.1");
+  assert.equal(hint("2606:4700:4700::1111"),"2606:4700:4700::1111");
+});
+
+testLocal("Public and private duels consume only authenticated request placement hints",async()=>{
+  const ips = ["1.1.1.1","8.8.8.8"];
+  const hints = teams.queue(db).collection("placement");
+  for (const room of [false,true]) {
+    const [a,b] = await Promise.all(ips.map(ip=>guest(2,"dyson",ip)));
+    const first = await a.send(room?"host":"join",undefined,{ip:"9.9.9.9"});
+    assert.equal(first.status,"waiting");
+    assert.equal((await hints.doc(a.uid).get()).get("ip"),ips[0]);
+    await b.send(room?"enter":"join",first.code);
+    if (room) await a.send("start",first.code);
+    const slot = await provision([a,b],first.code,false,ips);
+    assert.equal((await hints.doc(a.uid).get()).exists,false);
+    assert.equal((await hints.doc(b.uid).get()).exists,false);
+    assert.equal(JSON.stringify((await slot.get()).data()).includes(ips[0]),false);
+  }
+});
+
+testLocal("Cancelled, abandoned and deleted player placement hints are removed",async()=>{
+  const hints = teams.queue(db).collection("placement");
+  const a = await guest(2,"dyson","1.1.1.1");
+  await a.send("join");
+  assert.ok((await hints.doc(a.uid).get()).exists);
+  await a.send("cancel");
+  assert.equal((await hints.doc(a.uid).get()).exists,false);
+  await hints.doc(a.uid).set({ip:"1.1.1.1",expiresAt:require("firebase-admin/firestore").Timestamp.fromMillis(0)});
+  await teams.cleanupPlacement(db);
+  assert.equal((await hints.doc(a.uid).get()).exists,false);
+  await hints.doc(a.uid).set({ip:"1.1.1.1"});
+  await require("./player-accounts").erase(db,a.uid);
+  assert.equal((await hints.doc(a.uid).get()).exists,false);
+});
+
+testLocal("A deleted seat cannot trigger placement or a billed server",async()=>{
+  const slot = teams.queue(db).collection("servers").doc();
+  await slot.set({...teams.route, players:[attempt(),null], state:"reserved", active:true, deadline:Date.now()+30000});
+  let calls = 0;
+  await routing.provision(slot,async()=>{calls++;},async()=>{},teams);
+  assert.equal(calls,0);
+  assert.equal((await slot.get()).get("state"),"failed");
+  await slot.update({active:false});
 });

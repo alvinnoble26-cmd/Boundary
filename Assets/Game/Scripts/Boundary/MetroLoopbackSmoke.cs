@@ -780,6 +780,23 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                 var pad=InputSystem.AddDevice<Gamepad>();
                 InputSystem.QueueStateEvent(pad,new GamepadState {leftStick=Vector2.up});
                 yield return new WaitForSecondsRealtime(.8f);
+                if (Environment.GetEnvironmentVariable("BOUNDARY_TEST_DASH") == "1")
+                {
+                    stage="hosted Dash confirmation";
+                    var abilities=actor.GetComponent<PlayerAbilities>();
+                    int before=GameManager.I.LocalAbilityUses(AbilityId.Dash);
+                    double pressed=Time.realtimeSinceStartupAsDouble;
+                    abilities.BasePress(AbilityId.Dash);
+                    while (GameManager.I.LocalAbilityUses(AbilityId.Dash)==before &&
+                           Time.realtimeSinceStartupAsDouble-pressed < 3) yield return null;
+                    double elapsed=Time.realtimeSinceStartupAsDouble-pressed;
+                    abilities.BasePress(AbilityId.Dash);
+                    yield return new WaitForSecondsRealtime(.5f);
+                    int casts=GameManager.I.LocalAbilityUses(AbilityId.Dash)-before;
+                    Debug.Log(Prefix+"DASH acknowledged_ms="+(elapsed*1000).ToString("F1")+
+                        " rtt_ms="+(net.tickModule.rtt*1000).ToString("F1")+" casts="+casts);
+                    if (casts!=1 || elapsed>=3) { Fail("expected one confirmed Dash"); yield break; }
+                }
                 InputSystem.QueueStateEvent(pad,new GamepadState());
                 yield return null;
                 InputSystem.RemoveDevice(pad);
@@ -1079,15 +1096,18 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                     i == 20 && (match.Rings.leader!=0 || match.Rings.endsAt!=0) ||
                     i == 21 && (match.Rings.leader!=1 || match.Rings.endsAt-match.NetworkTime<9.5))
                 { Fail("countdown "+i); yield break; }
+                // Either of the first two sites in the reshuffled deck can be
+                // under an idle fighter. Clear the prior sites before each opens.
+                if (i >= RiftRound.SiteCount)
+                {
+                    for (int index=0; index<size; index++)
+                    {
+                        int assigned=(index%2==0 ? 1 : -1)*(1+index/2);
+                        Place(Fighter(assigned),ColiseumAdmission.SpawnForSeat(index).position);
+                    }
+                }
             }
             stage="confirm victory";
-            // The second shuffled deck can put ring 22 under a stationary
-            // opponent, legitimately tying the scripted 11–10 finish.
-            for (int i=0; i<size; i++)
-            {
-                int seat=(i%2==0 ? 1 : -1)*(1+i/2);
-                Place(Fighter(seat),ColiseumAdmission.SpawnForSeat(i).position);
-            }
             while (match.Rings.winner==0)
             {
                 if (match.Rings.leader!=1 || match.NetworkTime>match.Rings.endsAt+1)

@@ -71,6 +71,9 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator RiftRingRound() => Run("RiftRingRound");
     [UnityTest] public IEnumerator RiftLandingsSurviveFlare() => Run("RiftLandingsSurviveFlare");
     [UnityTest] public IEnumerator ResultRequeuesOnceWithModeSizeAndFreshAttempt() => Run("ResultRequeuesOnceWithModeSizeAndFreshAttempt");
+    [UnityTest, Timeout(120000)] public IEnumerator PracticeDuringSearchCancels() => Run("PracticeDuringSearchCancels");
+    [UnityTest, Timeout(120000)] public IEnumerator PlaygroundHandsOffToDuel() => Run("PlaygroundHandsOffToDuel");
+    [UnityTest, Timeout(120000)] public IEnumerator PlaygroundHandsOffToServer() => Run("PlaygroundHandsOffToServer");
     [UnityTest] public IEnumerator TeamModeMenu() => Run("TeamModeMenu");
     [UnityTest] public IEnumerator PracticeMatchesMultiplayerButtons() => Run("PracticeMatchesMultiplayerButtons");
     [UnityTest] public IEnumerator TeamVictorySplitScreen() => Run("TeamVictorySplitScreen");

@@ -2,11 +2,53 @@
 
 const {randomBytes, randomInt} = require("node:crypto");
 const {Timestamp} = require("firebase-admin/firestore");
+const {isIP, BlockList} = require("node:net");
 const route = {protocol: "coliseum-teams-1", clientVersion: "1.17", serverVersion: "v23"};
 const compatible = data => data && Object.keys(route).every(k => data[k] === route[k]);
 const lease = 15000, searchTime = 120000, teamFillTime = 90000, roomTime = 600000;
 const queue = db => db.collection("coliseumQueues").doc(route.protocol);
 const expiry = now => Timestamp.fromMillis(now + 3600000);
+
+// Only a placement hint. Never use it for authorization or accept an address
+// from the JSON payload. The direct Functions endpoint appends the peer to XFF.
+// Discard client-supplied prefixes, internal proxies and non-routable addresses.
+const excluded = new BlockList();
+for (const [address,bits] of [["0.0.0.0",8],["10.0.0.0",8],["100.64.0.0",10],["127.0.0.0",8],
+  ["169.254.0.0",16],["172.16.0.0",12],["192.0.0.0",24],["192.0.2.0",24],["192.168.0.0",16],
+  ["198.18.0.0",15],["198.51.100.0",24],["203.0.113.0",24],["224.0.0.0",3]])
+  excluded.addSubnet(address,bits);
+excluded.addSubnet("2001:db8::",32,"ipv6");
+
+function placementIp(req) {
+  const peer = req.get("x-forwarded-for")?.split(",").at(-1) || req.ip;
+  const ip = String(peer || "").trim().replace(/^::ffff:/i,"");
+  if (isIP(ip) === 4 && !excluded.check(ip)) return ip;
+  if (/^[23]/.test(ip) && !ip.includes("%") && isIP(ip) === 6 && !excluded.check(ip,"ipv6")) return ip;
+  return null;
+}
+
+// These short-lived documents stay outside player profiles, results, tickets and
+// server snapshots. Consume them transactionally with the provisioning claim.
+async function takePlacement(tx, root, players) {
+  const refs = players.map(uid => root.collection("placement").doc(uid));
+  const hints = await tx.getAll(...refs);
+  const addresses = [];
+  for (const hint of hints) {
+    if (!hint.exists) continue;
+    if (hint.get("expiresAt").toMillis() > Date.now()) addresses.push(hint.get("ip"));
+    tx.delete(hint.ref);
+  }
+  return addresses;
+}
+
+async function cleanupPlacement(db) {
+  const expired = await queue(db).collection("placement").where("expiresAt","<=",Timestamp.now()).limit(400).get();
+  if (expired.empty) return;
+  const batch = db.batch();
+  // A new join must not lose its address to an older cleanup pass.
+  for (const hint of expired.docs) batch.delete(hint.ref,{lastUpdateTime:hint.updateTime});
+  try { await batch.commit(); } catch (e) { if (e.code !== 9) throw e; }
+}
 
 // Reserve the complete roster in the same transaction as the last join/start.
 // Only the creation trigger can spend a server slot. Never return the roster or
@@ -185,7 +227,7 @@ async function privateRoom(tx, root, uid, body, now) {
   return {...info, status: room.slot ? "starting" : "waiting"};
 }
 
-async function update(db, uid, body, clock = Date.now) {
+async function update(db, uid, body, clock = Date.now, ip = null) {
   if (!compatible(body)) return {status: "incompatible"};
   body = {mode: "dyson", ...body};
   if (!["dyson", "rift"].includes(body.mode)) return {status: "invalid"};
@@ -195,7 +237,18 @@ async function update(db, uid, body, clock = Date.now) {
   if (!publicSearch && (action !== "host" &&
       (!["enter","room","start","leave"].includes(action) || typeof code !== "string" || !/^\d{4}$/.test(code))))
     return {status: "invalid"};
-  return db.runTransaction(tx => (publicSearch ? search : privateRoom)(tx, queue(db), uid, body, clock()));
+  const root = queue(db);
+  return db.runTransaction(async tx => {
+    const now = clock();
+    const result = await (publicSearch ? search : privateRoom)(tx, root, uid, body, now);
+    const hint = root.collection("placement").doc(uid);
+    if (["join","host","enter"].includes(action) && ["waiting","starting"].includes(result.status)) {
+      // Write once on entry, never on every heartbeat.
+      if (ip) tx.set(hint,{ip,expiresAt:Timestamp.fromMillis(now + (publicSearch ? searchTime : roomTime) + 30000)});
+      else tx.delete(hint);
+    } else if (["timeout","cancelled","left"].includes(result.status)) tx.delete(hint);
+    return result;
+  });
 }
 
-module.exports = {route, compatible, update, queue, trophyBand, chooseRoster};
+module.exports = {route, compatible, update, queue, trophyBand, chooseRoster, placementIp, takePlacement, cleanupPlacement};

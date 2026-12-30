@@ -5,6 +5,27 @@ using UnityEngine;
 
 public sealed class BoundaryCpuTests
 {
+    [Test]
+    public void FindMatchDuelNamesAreDistinctAndSkillIncreasesToTheCap()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+        var name = (Func<int, string>)typeof(BoundaryCpuRules).GetMethod("DuelName", flags).CreateDelegate(typeof(Func<int, string>));
+        var skill = (Func<int, float>)typeof(BoundaryCpuRules).GetMethod("DuelSkill", flags).CreateDelegate(typeof(Func<int, float>));
+        var names = new HashSet<string>();
+        for (int i=0; i<5000; i++)
+        {
+            Assert.IsTrue(names.Add(name(i)));
+            StringAssert.DoesNotContain("CPU", name(i));
+        }
+        Assert.IsNull(name(-1));
+        Assert.IsNull(name(5000));
+        Assert.AreEqual(-1f, skill(-1));
+        Assert.GreaterOrEqual(skill(0), .6f);
+        for (int i=1000; i<=50000; i+=1000) Assert.Greater(skill(i), skill(i-1000));
+        Assert.AreEqual(1f, skill(50000));
+        Assert.AreEqual(1f, skill(60000));
+    }
+
     [TestCase(1, 2)]
     [TestCase(-1, -2)]
     public void TeamRolesAgreeOnOneCollectorEvenAtEqualRange(int first, int second)

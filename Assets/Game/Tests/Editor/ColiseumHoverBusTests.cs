@@ -33,6 +33,33 @@ public sealed class ColiseumHoverBusTests
     }
 
     [Test]
+    public void ExpressBoardingTilesHaveSolidGroundAtTheOuterEdgeAndJoin()
+    {
+        var root = new GameObject("Express station landing");
+        root.transform.position = Vector3.up * 5000f;
+        try
+        {
+            ColiseumMap.Build(root.transform, false);
+            Physics.SyncTransforms();
+            // Probe the visible boarding tiles, independently of the collision hull vertices.
+            foreach (var tile in new[]
+            {
+                new Vector3(-7.943f, 34.028f, -113.391f),
+                new Vector3(-7.366f, 34.028f, -113.155f),
+                new Vector3(-13.483f, 33.925f, -108.172f)
+            })
+            {
+                var point = root.transform.TransformPoint(tile);
+                Assert.IsTrue(Physics.Raycast(point + Vector3.up * .2f, Vector3.down, out var hit,
+                    .3f, 1 << 3, QueryTriggerInteraction.Ignore), $"Missing boarding surface at {tile:F3}");
+                Assert.That(hit.point.y, Is.EqualTo(point.y).Within(.1f));
+                Assert.IsTrue(hit.transform.IsChildOf(root.transform));
+            }
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [Test]
     public void StationRampCladdingBuildsWithBothFinishes()
     {
         var root = new GameObject("Station ramp render test");

@@ -126,20 +126,8 @@ public class TeleportAbility : MonoBehaviour, IAbility
         if (dir.sqrMagnitude < 0.0001f) return false;
         dir.Normalize();
 
-        // Reject a fabricated camera origin far from this player, while still
-        // allowing the real local camera height and shoulder offset.
-        if ((aimOrigin - start).sqrMagnitude > 25f)
-            aimOrigin = start;
-        destination = CalculateDestination(start, aimOrigin, dir);
-
-        // Start cooldown immediately regardless of success/fail
-        StartCooldown();
-
-        if (destination == start)
-        {
-            return false;
-        }
-
+        // The camera supplies direction only. Distance is measured from the body.
+        destination = start + dir * maxDistance;
         return true;
     }
 
@@ -147,6 +135,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
     // Teleport uses PlayerAbilities' server-owned wind-up sequence instead.
     public void Activate()
     {
+        if (pendingTeleport != null) return;
         if (!TryPrepareWindup(out Vector3 start, out Vector3 destination, out Vector3 dir))
         {
             SpawnVFX(teleportFailVFX, rb != null ? rb.position : transform.position, dir);
@@ -161,9 +150,10 @@ public class TeleportAbility : MonoBehaviour, IAbility
     {
         yield return new WaitForSeconds(WindupDuration);
 
-        CompleteServerTeleport(destination);
-
-        CompleteWindupPresentation(destination, dir);
+        if (TryCompleteServerTeleport(ref destination))
+            CompleteWindupPresentation(destination, dir);
+        else
+            PlayFailurePresentation(start, dir);
         pendingTeleport = null;
     }
 
@@ -240,21 +230,15 @@ public class TeleportAbility : MonoBehaviour, IAbility
         if (rb == null)
             return false;
 
-        // Re-run clearance after the wind-up because a platform can start
-        // collapsing while the teleport is charging.
-        destination = ClampAboveFloor(rb.position, destination);
-        if (ColiseumMap.Selected)
-            destination = StopBeforeObstacle(rb.position, destination);
-        if (!CanStandAt(destination))
+        // Resolve only at landing so a moving wall cannot invalidate a prepared cast.
+        Vector3 travel = destination - rb.position;
+        if (travel.sqrMagnitude < .0001f || !TryClearLanding(ref destination, travel.normalized))
             return false;
 
-        // Retain compatibility with older prefabs that enabled this serialized
-        // option, without restoring forced floor-only teleporting.
-        if (snapToGround && !ColiseumMap.Selected)
-            destination = ClampAboveFloor(destination, destination);
         rb.position = destination;
         rb.linearVelocity = Vector3.zero;
         rb.angularVelocity = Vector3.zero;
+        nextReadyTime = Time.time + RecoveryAfterWindup;
         return true;
     }
 
@@ -628,79 +612,50 @@ public class TeleportAbility : MonoBehaviour, IAbility
         teleportFlashMaterial = null;
     }
 
-    private Vector3 CalculateDestination(Vector3 start, Vector3 aimOrigin, Vector3 dir)
+    private readonly Collider[] landingHits = new Collider[16];
+
+    private bool TryClearLanding(ref Vector3 destination, Vector3 direction)
     {
-        Vector3 intended = aimOrigin + dir * maxDistance;
+        if (snapToGround && !ColiseumMap.Selected) destination = SnapToGround(destination);
+        if (LandingClear(destination)) return true;
 
-        // The first valid floor or wall under the crosshair is the target. A
-        // floor becomes a safe capsule position; a wall stays just in front of
-        // its hit point so it cannot be crossed.
-        if (TryFindAimSurface(aimOrigin, dir, out RaycastHit surfaceHit))
+        // Search beyond the obstructed endpoint, then refine the first clear gap.
+        // Bound the work even for malformed or exceptionally large colliders.
+        float stride = Mathf.Max(.25f, WorldCapsuleRadius());
+        float blocked = 0f;
+        for (int i = 0; i < 512; i++)
         {
-            if (IsTeleportFloor(surfaceHit.collider) ||
-                (BoundarySkyline.IsSurface(surfaceHit.collider) && surfaceHit.normal.y >= 0.5f))
+            float clear = blocked + stride;
+            if (LandingClear(destination + direction * clear))
             {
-                intended = surfaceHit.point;
-                intended.y = surfaceHit.point.y - CapsuleBottomOffset() + skin;
+                for (int j = 0; j < backoffSteps; j++)
+                {
+                    float mid = (blocked + clear) * .5f;
+                    if (LandingClear(destination + direction * mid)) clear = mid;
+                    else blocked = mid;
+                }
+                destination += direction * clear;
+                return true;
             }
-            else
-            {
-                intended = surfaceHit.point - dir * (WorldCapsuleRadius() + skin);
-            }
+            blocked = clear;
+            if (i >= 255) stride = Mathf.Min(4f, stride * 1.05f);
         }
-
-        intended = ClampAboveFloor(start, intended);
-
-        if (ColiseumMap.Selected)
-            intended = StopBeforeObstacle(start, intended);
-
-        if (CanStandAt(intended))
-            return intended;
-
-        float step = maxDistance / Mathf.Max(1, backoffSteps);
-        Vector3 p = intended;
-        for (int i = 0; i < backoffSteps; i++)
-        {
-            p -= dir * step;
-            if (CanStandAt(p)) return p;
-        }
-
-        return start;
+        return false;
     }
 
-    private Vector3 StopBeforeObstacle(Vector3 start, Vector3 destination)
+    private bool LandingClear(Vector3 position)
     {
-        Vector3 travel = destination - start;
-        float distance = travel.magnitude;
-        if (distance <= 0.0001f) return start;
-        Vector3 direction = travel / distance;
-        float allowed = distance;
-        foreach (var hit in rb.SweepTestAll(direction, distance, QueryTriggerInteraction.Ignore))
-        {
-            if (Vector3.Dot(direction, hit.normal) < -0.0001f)
-                allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - skin));
-        }
-        return start + direction * allowed;
-    }
-
-    private Vector3 ClampAboveFloor(Vector3 start, Vector3 destination)
-    {
-        // Test beneath the intended X/Z location, not only along the aim ray.
-        // This catches shallow downward aims and nearby floor targets reliably.
-        Vector3 origin = destination;
-        origin.y = Mathf.Max(start.y, destination.y) + 64f;
-        if (!TryFindArenaFloor(origin, 128f, out RaycastHit floorHit))
-            return destination;
-
-        // A facade can have several landings at one X/Z. An overhead roof
-        // must never pull a player through a ceiling during a sideways cast.
-        if (BoundarySkyline.IsSurface(floorHit.collider) &&
-            floorHit.point.y > Mathf.Max(start.y, destination.y)) return destination;
-
-        float minimumCenterY = floorHit.point.y - CapsuleBottomOffset() + skin;
-        if (destination.y < minimumCenterY)
-            destination.y = minimumCenterY;
-        return destination;
+        float radius = WorldCapsuleRadius();
+        float half = Mathf.Max(0f, capsule.height * Mathf.Abs(capsule.transform.lossyScale.y) * .5f - radius);
+        Vector3 center = position + capsule.transform.TransformVector(capsule.center);
+        Vector3 axis = capsule.transform.up * half;
+        int count = Physics.OverlapCapsuleNonAlloc(center - axis, center + axis, radius - .001f,
+            landingHits, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+            if (!landingHits[i].transform.IsChildOf(rb.transform)) return false;
+        if (count == landingHits.Length) return false;
+        var city = CityFractureWorld.InScene(gameObject.scene);
+        return !city || !city.InsideTower(center);
     }
 
     internal bool CanRecallAt(Vector3 point)
@@ -848,45 +803,11 @@ public class TeleportAbility : MonoBehaviour, IAbility
         return found;
     }
 
-    private bool TryFindAimSurface(Vector3 origin, Vector3 direction, out RaycastHit closestHit)
-    {
-        RaycastHit[] hits = Physics.RaycastAll(origin, direction, maxDistance, ~0,
-            QueryTriggerInteraction.Ignore);
-        float closestDistance = float.PositiveInfinity;
-        closestHit = default;
-        bool found = false;
-
-        for (int i = 0; i < hits.Length; i++)
-        {
-            RaycastHit candidate = hits[i];
-            if (candidate.collider == null || candidate.distance >= closestDistance ||
-                candidate.collider.transform.root == transform.root)
-                continue;
-
-            if (!IsTeleportFloor(candidate.collider) && !IsTeleportWall(candidate.collider))
-                continue;
-
-            closestDistance = candidate.distance;
-            closestHit = candidate;
-            found = true;
-        }
-
-        return found;
-    }
-
     private static bool IsTeleportFloor(Collider collider)
     {
         return collider != null &&
                (collider.GetComponentInParent<BoundaryBreakawayPlatform>() != null ||
                 FindBoundary(collider)?.Surface == TeleportArenaBoundary.SurfaceType.Floor);
-    }
-
-    private static bool IsTeleportWall(Collider collider)
-    {
-        TeleportArenaBoundary boundary = FindBoundary(collider);
-        return collider != null &&
-               ((boundary != null && boundary.Surface == TeleportArenaBoundary.SurfaceType.OuterWall) ||
-                collider.CompareTag("Wall") || collider.transform.root.CompareTag("Wall"));
     }
 
     private static TeleportArenaBoundary FindBoundary(Collider collider)
@@ -926,6 +847,7 @@ public class TeleportAbility : MonoBehaviour, IAbility
     }
 
     protected bool CooldownReady() => Time.time >= nextReadyTime;
-    protected void StartCooldown() =>
-        nextReadyTime = Time.time + PlayerAbilities.MovementCooldown(this, cooldownSeconds);
+    // Only a successful landing spends the cast. Credit the wind-up toward its cooldown.
+    internal float RecoveryAfterWindup =>
+        Mathf.Max(0f, PlayerAbilities.MovementCooldown(this, cooldownSeconds) - WindupDuration);
 }

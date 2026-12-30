@@ -9,7 +9,6 @@ using UnityEngine.UI;
 public sealed class ColiseumMatchSearch : MonoBehaviour
 {
     public const int TimeoutSeconds = 120;
-    private const int TeamFillSeconds = 90;
     private const string Protocol = "coliseum-teams-1";
     private const string ServerVersion = "v23";
     internal static int SelectedSize { get; private set; } = 2;
@@ -21,8 +20,9 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
     internal Button HostDuel { get; private set; }
     internal Button HostTeams { get; private set; }
     private Button host, enter, practice;
-    private int searchSize, count;
-    private bool allocated;
+    private int searchSize;
+    private string searchMode;
+    private Ticket ticket;
     [Serializable] private class Payload
     {
         public string protocol = Protocol;
@@ -52,52 +52,19 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
     }
 
     private TMP_Text label;
-    private string attempt, searchMode;
-    private double started;
-    private int shown = -1;
-    private bool cancelRequested;
 #if UNITY_EDITOR
-    // A local fixture owns these delegates for the lifetime of this menu component.
     private Func<Task<string>> testSignIn;
     private Func<string, string, string, Task<string>> testSend;
     private Func<double> testClock;
-
     internal void SetLocalTestQueue(Func<Task<string>> signIn,
         Func<string, string, string, Task<string>> send, Func<double> clock)
     {
-        if (attempt != null) throw new InvalidOperationException("A search is already active.");
+        if (ticket != null) throw new InvalidOperationException("A search is already active.");
         testSignIn = signIn;
         testSend = send;
         testClock = clock;
     }
 #endif
-
-    private double QueueTime
-    {
-        get
-        {
-#if UNITY_EDITOR
-            if (testClock != null) return testClock();
-#endif
-            return Time.realtimeSinceStartupAsDouble;
-        }
-    }
-
-    private Task<string> SignInForSearch()
-    {
-#if UNITY_EDITOR
-        if (testSignIn != null) return testSignIn();
-#endif
-        return SignIn();
-    }
-
-    private async Task<Reply> SendForSearch(string token, string id, string action)
-    {
-#if UNITY_EDITOR
-        if (testSend != null) return new Reply { status = await testSend(token, id, action) };
-#endif
-        return await Send(token, id, action, searchSize, mode: searchMode);
-    }
 
     private static string Endpoint
     {
@@ -160,6 +127,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         HostDuel = Add("Host 1v1", "Host 1v1", () => Host(2));
         HostTeams = Add("Host 2v2", "Host 2v2", () => Host(4));
         SelectMode(false);
+        RestoreSearch();
     }
 
     // The selection belongs to this menu. GameManager keeps the active match mode for a rematch.
@@ -167,13 +135,13 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 
     private void ChooseMode(bool rings)
     {
-        if (attempt == null && RiftSelected != rings) SfxManager.Cue(rings ? Fx.Rift : Fx.Dyson);
+        if (ticket == null && RiftSelected != rings) SfxManager.Cue(rings ? Fx.Rift : Fx.Dyson);
         SelectMode(rings);
     }
 
     private void SelectMode(bool grab)
     {
-        if (attempt != null) return;
+        if (ticket != null) return;
         RiftSelected = grab;
         EZRestyle.SetSelected(Dyson, !grab);
         EZRestyle.SetSelected(Grab, grab);
@@ -184,7 +152,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 
     internal void Repeat(GameManager.MatchEntry entry, bool rift, int size)
     {
-        if (!isActiveAndEnabled || attempt != null || !Dyson || (size != 2 && size != 4)) return;
+        if (!isActiveAndEnabled || ticket != null || !Dyson || (size != 2 && size != 4)) return;
         SelectMode(rift);
         SelectedSize = size;
         switch (entry)
@@ -204,7 +172,7 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
 
     private void Host(int size)
     {
-        if (attempt != null) return;
+        if (ticket != null) return;
         SelectedSize = size;
         host.onClick.Invoke();
     }
@@ -217,61 +185,64 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         FindDuel.interactable = !locked || control == FindDuel;
         FindTeams.interactable = !locked || control == FindTeams;
         if (enter) enter.interactable = !locked;
-        if (practice) practice.interactable = !locked;
+        if (practice) practice.interactable = !locked || !ticket.Committed;
     }
 
-    private void Update()
+    private void OnEnable()
     {
-        if (attempt == null || allocated || cancelRequested || !control.interactable) return;
-        int seconds = Mathf.Min(TimeoutSeconds,(int)(QueueTime-started));
-        if (seconds == shown) return;
-        shown = seconds;
-        string caption;
-        if (searchSize == 4)
-        {
-            // Estimate only. Another player may already have been waiting longer.
-            int left = TeamFillSeconds - seconds;
-            caption = left > 0 ? $"2v2   {count}/4   CPU in {left/60}:{left%60:00}   Cancel" :
-                $"Filling 2v2   {count}/4   Cancel";
-        }
-        else caption = $"Searching 1v1   {count}/2   {seconds/60}:{seconds%60:00}   Cancel";
-        if (seconds == 0) EZTextRoll.Set(label, caption);
-        else label.text = caption;
+        if (Dyson) RestoreSearch();
+    }
+
+    private void RestoreSearch()
+    {
+        if (!GameManager.I || GameManager.I.Search == null) return;
+        var current = GameManager.I.Search;
+        if (ticket == null) SelectMode(current.Mode == "rift");
+        Bind(current);
+    }
+
+    private void Bind(Ticket current)
+    {
+        ticket = current;
+        searchSize = current.Size;
+        searchMode = current.Mode;
+        control = searchSize == 2 ? FindDuel : FindTeams;
+        label = control.GetComponentInChildren<TMP_Text>(true);
+        LockSelection(true);
+        if (!glow) glow = EZEdgeGlow.Show(transform, EZTheme.Accent);
+        current.Attach(this);
     }
 
     private void Press(int size)
     {
-        if (attempt != null)
+        if (ticket != null)
         {
-            if (size != searchSize || allocated || cancelRequested) return;
-            cancelRequested = true;
-            control.interactable = false;
-            EZTextRoll.Set(label, "Cancelling…");
-            SfxManager.Cue(Fx.Back);
+            if (size == searchSize) ticket.Cancel();
             return;
         }
+        var game = GameManager.I;
+        if (!game || game.Search != null || !game.CanStartSearch) return;
         ResetLabels();
-        searchSize = size;
-        searchMode = RiftSelected ? "rift" : "dyson";
-        control = size == 2 ? FindDuel : FindTeams;
-        label = control.GetComponentInChildren<TMP_Text>();
-        allocated = false;
-        count = 1;
-        LockSelection(true);
-        glow = EZEdgeGlow.Show(transform, EZTheme.Accent);
-        started = QueueTime;
-        attempt = Guid.NewGuid().ToString("N");
-        shown = -1;
-        cancelRequested = false;
-        Update();
+        var current = new Ticket(game, this, size, RiftSelected ? "rift" : "dyson");
+        game.Search = current;
+        Bind(current);
         SfxManager.Cue(size == 4 ? Fx.Pair : Fx.Pending);
-        _ = Search(attempt);
+        _ = current.Run();
     }
 
     private void OnDisable()
     {
         StopGlow();
-        cancelRequested = true;
+        if (ticket != null && !ticket.InPractice) ticket.Cancel();
+    }
+
+    private void Finish(string message)
+    {
+        ticket = null;
+        StopGlow();
+        LockSelection(false);
+        ResetLabels();
+        if (!string.IsNullOrEmpty(message)) label.text = message;
     }
 
     private static string NextAction(double elapsed, bool joined, bool cancelRequested)
@@ -281,114 +252,261 @@ public sealed class ColiseumMatchSearch : MonoBehaviour
         return joined ? "poll" : "join";
     }
 
-    private async Task Search(string id)
+    // The persistent GameManager owns one attempt. The selector and practice HUD
+    // are disposable views. Neither a scene unload nor Back from Practice rejoins.
+    internal sealed class Ticket
     {
-        string token = null;
-        bool joined = false;
-        int terminalRetries = 0;
-        string account = AscentClient.Uid;
-        try
+        private readonly GameManager game;
+        private readonly string id = Guid.NewGuid().ToString("N");
+        internal readonly int Size;
+        internal readonly string Mode;
+        private readonly double started;
+        private ColiseumMatchSearch view;
+        private GameObject overlay;
+        private Button cancel;
+        private TMP_Text timer;
+        private bool cancelling, allocated, joining, fallback;
+        private int count = 1, shown = -1;
+        private string account;
+        private Reply ready;
+        internal bool InPractice => overlay;
+        internal bool Committed => allocated || joining;
+        private bool Current => game && game.Search == this;
+#if UNITY_EDITOR
+        private readonly Func<Task<string>> login;
+        private readonly Func<string, string, string, Task<string>> send;
+        private readonly Func<double> clock;
+#endif
+        private double Now
         {
-            token = await SignInForSearch();
-            if (string.IsNullOrEmpty(token) || (account!=null && account!=AscentClient.Uid))
-                throw new InvalidOperationException();
-            account = AscentClient.Uid;
-            while (this && attempt == id)
+            get
             {
-                if (account!=AscentClient.Uid) throw new InvalidOperationException();
-                if (allocated && (!isActiveAndEnabled || QueueTime - started > TimeoutSeconds + 185)) throw new TimeoutException();
-                string action = allocated ? "poll" : NextAction(QueueTime - started, joined, cancelRequested);
-                Reply reply;
-                try
-                {
-                    reply = await SendForSearch(token,id,action);
-                }
-                catch (System.IO.IOException) when (this && attempt == id)
-                {
-                    // Resend the same idempotent operation after a temporary disconnect.
-                    if ((action == "cancel" || action == "timeout") && ++terminalRetries > 2) throw;
-                    await Task.Delay(500);
-                    continue;
-                }
-                if (!this || attempt != id) return;
-                if (account!=AscentClient.Uid) throw new InvalidOperationException();
-                if (reply.status == "paired" && (reply.size != searchSize || (reply.mode ?? "dyson") != searchMode)) throw new NotSupportedException();
-                if (reply.status == "waiting")
-                {
-                    int next = Mathf.Max(1,reply.count);
-                    if (isActiveAndEnabled && count != next) SfxManager.Cue(next > count ? Fx.Join : Fx.Leave);
-                    joined = true;
-                    count = next;
-                }
-                else if (reply.status == "starting")
-                {
-                    if (!isActiveAndEnabled) return;
-                    // A committed roster wins a concurrent cancellation, as on the server.
-                    cancelRequested = false;
-                    allocated = true;
-                    control.interactable = false;
-                    EZTextRoll.Set(label, reply.rankedCpu ? "CPU duel · Starting server…" : "Match full · Starting server…");
-                }
-                else if (reply.status == "paired")
-                {
-                    if (isActiveAndEnabled)
-                    {
-                        attempt = null;
-                        StopGlow();
-                        EZTextRoll.Set(label, "Match found");
-                        SfxManager.Cue(Fx.Found);
-                        AscentClient.Slot = reply.ascentSlot;
-                        GameManager.I.JoinAllocation(reply.size, reply.seat, reply.host, reply.port, true, reply.mode == "rift",
-                            cpuName: reply.rankedCpu ? reply.cpuName : -1);
-                    }
-                    return;
-                }
-                else if (reply.status == "timeout" && !cancelRequested && isActiveAndEnabled)
-                {
-                    SfxManager.Cue(searchSize == 4 ? Fx.Reject : Fx.Fallback);
-                    if (searchSize == 4) { label.text = "2v2 timed out · Retry"; return; }
-                    EZTextRoll.Set(label, "Starting CPU practice · Unranked");
-                    control.interactable = false;
-                    await Task.Delay(850);
-                    // Keep the attempt until finally unlocks the menu. Back during
-                    // the notice cancels the handoff even if the panel reopens.
-                    if (this && attempt == id && !cancelRequested && isActiveAndEnabled && account==AscentClient.Uid)
-                    {
-                        ResetLabels();
-                        GameManager.I.PlayFallbackCpuMatch(searchMode == "rift");
-                    }
-                    return;
-                }
-                else if (reply.status != "waiting")
-                {
-                    if (reply.status == "cancelled") break;
-                    SfxManager.Cue(Fx.Reject);
-                    label.text = reply.status == "busy" ? "Already searching · Retry" : "Match unavailable · Retry";
-                    return;
-                }
-                for (int i=0; i<10 && !cancelRequested && (allocated || QueueTime-started<TimeoutSeconds); i++)
-                    await Task.Delay(100);
+#if UNITY_EDITOR
+                if (clock != null) return clock();
+#endif
+                return Time.realtimeSinceStartupAsDouble;
             }
-            if (this && !cancelRequested) ResetLabels();
         }
-        catch (NotSupportedException)
+
+        internal Ticket(GameManager game, ColiseumMatchSearch source, int size, string mode)
         {
-            if (this) label.text = "Incompatible version · Update required";
+            this.game = game;
+            Size = size;
+            Mode = mode;
+#if UNITY_EDITOR
+            login = source.testSignIn;
+            send = source.testSend;
+            clock = source.testClock;
+#endif
+            started = Now;
+            account = AscentClient.Uid;
         }
-        catch (Exception)
+
+        internal void Attach(ColiseumMatchSearch menu)
         {
-            if (this) label.text = "Search unavailable · Retry";
-            if (!string.IsNullOrEmpty(token))
-                try { await SendForSearch(token,id,"cancel"); } catch (Exception) { /* The heartbeat lease also expires. */ }
+            view = menu;
+            RemoveOverlay();
+            Refresh();
         }
-        finally
+
+        internal void ShowInPractice()
         {
-            if (this && attempt == id)
+            if (overlay || !Current) return;
+            overlay = new GameObject("Find Match overlay", typeof(RectTransform), typeof(Canvas),
+                typeof(CanvasScaler), typeof(GraphicRaycaster));
+            overlay.transform.SetParent(game.transform, false);
+            var canvas = overlay.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 31000;
+            overlay.AddComponent<ResponsiveCanvasMatch>();
+            var safe = new GameObject("Safe area", typeof(RectTransform));
+            safe.transform.SetParent(overlay.transform, false);
+            safe.AddComponent<SafeAreaFitter>();
+            cancel = MakeButton(safe.transform, "Find Match", "", Cancel);
+            var rect = (RectTransform)cancel.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0,1);
+            // The Exit button expands horizontally when armed.
+            rect.anchoredPosition = new Vector2(24,-106);
+            rect.sizeDelta = new Vector2(366,68);
+            timer = cancel.GetComponentInChildren<TMP_Text>(true);
+            timer.rectTransform.offsetMin = new Vector2(16,4);
+            timer.rectTransform.offsetMax = new Vector2(-16,-4);
+            timer.textWrappingMode = TextWrappingModes.NoWrap;
+            timer.fontSizeMax = 27;
+            Refresh();
+        }
+
+        private void RemoveOverlay()
+        {
+            if (overlay) { overlay.SetActive(false); Destroy(overlay); }
+            overlay = null;
+            cancel = null;
+            timer = null;
+        }
+
+        internal void Cancel()
+        {
+            if (!Current || Committed || cancelling) return;
+            cancelling = true;
+            Refresh();
+            SfxManager.Cue(Fx.Back);
+        }
+
+        private void Refresh() { shown = -1; Tick(); }
+
+        internal void Tick()
+        {
+            if (joining && Current)
             {
-                attempt = null;
-                StopGlow();
-                LockSelection(false);
-                if (cancelRequested) ResetLabels();
+                if (game.CanStartSearch) { EnterMatch(); return; }
+                if (game.IsPracticeMode && game.CanLeavePractice) game.ExitGameToPlayPanel();
+            }
+            int seconds = Mathf.Max(0, (int)(Now - started));
+            if (seconds == shown) return;
+            shown = seconds;
+            string elapsed = $"{seconds/60}:{seconds%60:00}";
+            string status = joining ? "Match found" : allocated ? "Starting server…" :
+                cancelling ? "Cancelling…" : fallback ? "Match found · Unranked" : null;
+            if (view && view.control)
+            {
+                view.control.interactable = status == null;
+                if (view.practice) view.practice.interactable = !Committed;
+                view.label.text = status ?? $"Searching {Size/2}v{Size/2}   {count}/{Size}   {elapsed}   Cancel";
+            }
+            if (cancel)
+            {
+                cancel.interactable = status == null;
+                timer.text = status == null ? $"Find Match   {elapsed}   Cancel" : $"{status}   {elapsed}";
+            }
+        }
+
+        private Task<string> Login()
+        {
+#if UNITY_EDITOR
+            if (login != null) return login();
+#endif
+            return SignIn();
+        }
+
+        private async Task<Reply> Request(string token, string action)
+        {
+#if UNITY_EDITOR
+            if (send != null)
+            {
+                string result = await send(token, id, action);
+                return result.StartsWith("{", StringComparison.Ordinal) ?
+                    JsonUtility.FromJson<Reply>(result) : new Reply { status = result };
+            }
+#endif
+            return await Send(token, id, action, Size, mode: Mode);
+        }
+
+        private void Finish(string message = null)
+        {
+            if (!Current) return;
+            game.Search = null;
+            RemoveOverlay();
+            if (view) view.Finish(message);
+            if (!string.IsNullOrEmpty(message)) SfxManager.Cue(Fx.Reject);
+        }
+
+        internal async Task Run()
+        {
+            string token = null;
+            bool joined = false;
+            int terminalRetries = 0;
+            string error = null;
+            try
+            {
+                token = await Login();
+                if (string.IsNullOrEmpty(token) || (account != null && account != AscentClient.Uid))
+                    throw new InvalidOperationException();
+                account = AscentClient.Uid;
+                while (Current)
+                {
+                    if (account != AscentClient.Uid || Now - started > TimeoutSeconds + 185)
+                        throw new InvalidOperationException();
+                    string action = allocated ? "poll" : NextAction(Now - started, joined, cancelling);
+                    Reply reply;
+                    try { reply = await Request(token, action); }
+                    catch (System.IO.IOException) when (Current)
+                    {
+                        if ((action == "cancel" || action == "timeout") && ++terminalRetries > 2) throw;
+                        await Task.Delay(500);
+                        continue;
+                    }
+                    if (!Current) return;
+                    if (account != AscentClient.Uid) throw new InvalidOperationException();
+                    if (reply.status == "waiting")
+                    {
+                        int next = Mathf.Max(1, reply.count);
+                        if (next != count) SfxManager.Cue(next > count ? Fx.Join : Fx.Leave);
+                        joined = true;
+                        count = next;
+                        Refresh();
+                    }
+                    else if (reply.status == "starting")
+                    {
+                        // The server commits a roster atomically, even if Cancel crossed its response.
+                        cancelling = false;
+                        allocated = true;
+                        Refresh();
+                    }
+                    else if (reply.status == "paired")
+                    {
+                        if (reply.size != Size || (reply.mode ?? "dyson") != Mode) throw new NotSupportedException();
+                        ready = reply;
+                        break;
+                    }
+                    else if (reply.status == "timeout")
+                    {
+                        if (cancelling) return;
+                        if (Size == 4) { error = "2v2 timed out · Retry"; return; }
+                        fallback = true;
+                        Refresh();
+                        await Task.Delay(850);
+                        if (!Current || cancelling || account != AscentClient.Uid) return;
+                        break;
+                    }
+                    else if (reply.status == "cancelled") return;
+                    else
+                    {
+                        error = reply.status == "busy" ? "Already searching · Retry" : "Match unavailable · Retry";
+                        return;
+                    }
+                    for (int i=0; i<10 && Current && !cancelling && (allocated || Now-started<TimeoutSeconds); i++)
+                        await Task.Delay(100);
+                }
+                if (!Current) return;
+                joining = true;
+                SfxManager.Cue(Fx.Found);
+                shown = -1;
+            }
+            catch (NotSupportedException) { error = "Incompatible version · Update required"; }
+            catch (Exception)
+            {
+                error = "Search unavailable · Retry";
+                if (!string.IsNullOrEmpty(token) && !allocated && Current)
+                    try { await Request(token, "cancel"); } catch (Exception) { /* The lease also expires. */ }
+            }
+            finally
+            {
+                if (!joining) Finish(error);
+            }
+        }
+
+        private void EnterMatch()
+        {
+            // Join only after PurrNet has finished tearing down both halves of
+            // the local host and its Menu scene has loaded, including on resume.
+            Finish();
+            if (account != AscentClient.Uid) return;
+            if (ready == null) game.PlayFallbackCpuMatch(Mode == "rift");
+            else
+            {
+                AscentClient.Slot = ready.ascentSlot;
+                game.JoinAllocation(Size, ready.seat, ready.host, ready.port, true, Mode == "rift",
+                    cpuName: ready.rankedCpu ? ready.cpuName : -1);
             }
         }
     }

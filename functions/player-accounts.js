@@ -182,7 +182,7 @@ async function erase(db, uid) {
   // Preserve the positions of other seats while dropping the deleted identity.
   const teams = db.doc("coliseumQueues/coliseum-teams-1");
   const legacy = db.doc("coliseumQueues/coliseum-dyson-1");
-  for (const collection of ["tickets2","tickets4","riftTickets2","riftTickets4","hosts"])
+  for (const collection of ["tickets2","tickets4","riftTickets2","riftTickets4","hosts","placement"])
     await teams.collection(collection).doc(uid).delete();
   await legacy.collection("players").doc(uid).delete();
   for (const ticket of (await legacy.collection("tickets").where("uid","==",uid).get()).docs)

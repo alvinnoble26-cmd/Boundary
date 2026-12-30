@@ -17,6 +17,8 @@ public sealed class CosmicFieldVisual : MonoBehaviour
     private AudioClip wellRelease;
     private bool wellFired, wellArrived;
     private int wellSerial = -1;
+    private MeshRenderer wellCore;
+    private MaterialPropertyBlock chargedCore;
     private LineRenderer[] stormBands;
     private static readonly Vector2[] circle = MakeCircle();
 
@@ -73,6 +75,9 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         }
         if (field.ability == AbilityId.AttractThrow)
         {
+            visual.wellCore = core.GetComponent<MeshRenderer>();
+            visual.chargedCore = new MaterialPropertyBlock();
+            visual.chargedCore.SetColor("_BaseColor", new Color(1.65f, .08f, 3.5f));
             visual.wellEmitter = ColiseumAudio.PrepareGravityWellEmitter(go);
             var audio = ColiseumAudio.Bank;
             visual.wellRelease = Resources.Load<AudioClip>("Boundary/WellImplosion");
@@ -142,13 +147,14 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 }
             }
             Vector3 travel = well.second.point - well.first.point;
-            float reach = Mathf.Min(travel.magnitude, Mathf.Max(0f,burstAge)*105f);
+            float speed = CityFractureWorld.WellFlightSpeed(travel.magnitude);
+            float reach = Mathf.Min(travel.magnitude, Mathf.Max(0f,burstAge)*speed);
             bool inFlight = reach < travel.magnitude;
             Vector3 head = well.first.point + well.velocity*reach;
             if (!inFlight && !wellArrived)
             {
                 wellArrived = true;
-                if (burstAge < travel.magnitude/105f + .2f)
+                if (burstAge < travel.magnitude/speed + .2f)
                 {
                     ImpactJuice.Burst(head,new Color(1.55f,.38f,2f),14f,.48f,22f);
                 }
@@ -180,8 +186,10 @@ public sealed class CosmicFieldVisual : MonoBehaviour
 
         Vector3 center = PlayerAbilities.GravityWellPosition(well, now);
         float phase = Mathf.Repeat((float)(now - well.started) * 1.1f, 1f);
-        Color glow = new Color(.59f,.19f,1f);
-        material.color = Color.white;
+        bool full = well.siphon >= CityFractureWorld.WellVolleyCount;
+        Color glow = full ? new Color(.68f, .08f, 1f) : Ice;
+        wellCore.SetPropertyBlock(full ? chargedCore : null);
+        material.color = full ? Color.Lerp(new Color(1.5f, .12f, 3.5f), Color.white, .18f + .12f * Mathf.Sin(phase * Mathf.PI * 2f)) : Color.white;
         ribbons.gameObject.SetActive(true);
         transform.position = center;
         ribbons.SetPositionAndRotation(center,Quaternion.Euler(24f,(float)(now-well.started)*95f,18f));
@@ -195,7 +203,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
             float sign=j<2 ? 1f : -1f;
             var plane=Quaternion.Euler(j<2 ? 24f : -38f,0f,j<2 ? 18f : -12f);
             float sweep=age*sign*2.5f+j*Mathf.PI;
-            band.widthMultiplier=.11f*bloom;
+            band.widthMultiplier=(full ? .26f : .11f)*bloom;
             band.startColor=Color.Lerp(j<2 ? Ice : Orchid,Color.white,.5f);
             band.endColor=new Color(.43f,.17f,1f,0);
             for (int k=0;k<circle.Length;k++)
@@ -207,9 +215,9 @@ public sealed class CosmicFieldVisual : MonoBehaviour
             }
         }
         core.rotation = Quaternion.Euler(15,(float)(now-well.started)*95,20);
-        ring.startColor = Ember; ring.endColor = glow;
+        ring.startColor = full ? glow : Ember; ring.endColor = glow;
         secondRing.startColor = Ice; secondRing.endColor = Orchid;
-        ring.widthMultiplier = .08f;
+        ring.widthMultiplier = full ? .32f : .08f;
         core.position = center;
         core.localScale = Vector3.one * 2.38f*bloom;
         Circle(ring, center, Vector3.right, Vector3.forward, Mathf.Lerp(6.4f, .8f, phase)*disc);

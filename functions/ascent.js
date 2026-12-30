@@ -3,7 +3,10 @@
 const {randomInt, randomUUID, createHash} = require("node:crypto");
 const {road, shop, choices, skins, mastery, bundles, capsuleLevels} = require("./ascent.json");
 const teams = require("./team-match");
-const packs = new Map([500,2600,5300,25000].map(n => ["com.alvin.entropy.shards." + n,n]));
+// Apple IDs and existing reservation keys survive changes to the Shard payouts.
+const packs = new Map([[500,500],[2600,2800],[5300,6000],[25000,32000]].map(
+  ([key,amount]) => ["com.alvin.entropy.shards." + key,{key,amount}]));
+const packAmounts = [...packs.values()].map(pack=>pack.amount);
 const wallet = (db,uid) => db.collection("ascentPlayers").doc(uid);
 const dayOf = ms => new Date(ms).toISOString().slice(0,10);
 const pair = (db,players,day) => db.collection("ascentPairs").doc(day + "-" +
@@ -283,9 +286,9 @@ function allowed(p,amount,known=new Set(),now=Date.now()) {
   // Count simultaneous purchase requests from other devices against available
   // inventory. A cancelled store sheet must not block the player indefinitely.
   let reserved = 0;
-  for (const n of packs.values()) {
-    const intent = p.intents?.[n];
-    if (intent?.holdUntil > now) reserved += n * intent.held;
+  for (const pack of packs.values()) {
+    const intent = p.intents?.[pack.key];
+    if (intent?.holdUntil > now) reserved += pack.amount * intent.held;
   }
   const need = visibleStock.reduce((n,x) => n+(p.owned.includes(x.id) || known.has(x.id) || (x.at && p.trophies>=x.at) ? 0 : x.amount),0)
     -p.earned-p.paid-reserved;
@@ -440,10 +443,11 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
         }
       }
     } else if (b.action === "intent") {
-      check(sales && linked && packs.has(b.id) && allowed(p,packs.get(b.id),known));
+      const pack = packs.get(b.id);
+      check(sales && linked && pack && allowed(p,pack.amount,known));
       // A pending Ask to Buy can finish after another pack has already been requested.
       p.intents ??= {};
-      const request = p.intents[packs.get(b.id)] ??= {created:Date.now(),count:0};
+      const request = p.intents[pack.key] ??= {created:Date.now(),count:0};
       request.count++;
       const now = Date.now();
       request.held = (request.holdUntil > now ? request.held : 0)+1;
@@ -459,35 +463,41 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
     }
     view.pending = pending.filter(c => b.action !== "opened" || c.id !== b.id).slice(0,24);
     return {...view,bundleVersion:1,manualRoad:!!p.roadClaims,sandboxStore:sandbox && sales,last:receipt || null,daily:daily.get("count") || 0,
-      offers:sales && linked ? [...packs].filter(([,n]) => allowed(p,n,known)).map(([id]) => id) : []};
+      packAmounts,offers:sales && linked ? [...packs].filter(([,pack]) => allowed(p,pack.amount,known)).map(([id]) => id) : []};
   });
 }
 
 // Caller supplies only a verified Apple transaction. Refunds refer to the original lot.
-async function apple(db,uid,t,environment) {
-  const amount = packs.get(t.productId);
-  check(amount && t.bundleId === "com.alvin.entropy" && t.environment === environment &&
+async function apple(db,uid,t,environment,allowReview=false) {
+  const pack = packs.get(t.productId);
+  // During App Review, only a server-designated test profile may settle a
+  // sandbox transaction on the production service. Clients cannot set this flag.
+  const review = allowReview && environment === "Production" && t.environment === "Sandbox";
+  check(pack && t.bundleId === "com.alvin.entropy" && (t.environment === environment || review) &&
     t.type === "Consumable" && t.quantity === 1 && /^\d+$/.test(t.transactionId) && t.appAccountToken);
   const order = db.collection("ascentOrders").doc(t.transactionId);
   return db.runTransaction(async tx => {
     const old = (await tx.get(order)).data();
-    if (old) check(old.uid === uid && old.product === t.productId);
+    if (old) check(old.uid === uid && old.product === t.productId &&
+      (old.environment || "Sandbox") === t.environment);
     const r = wallet(db,uid);
     const p = (await tx.get(r)).data();
     check(p && p.token === t.appAccountToken.toLowerCase());
+    if (review) check(p.sandboxTester === true || (old && t.revocationDate));
     if (old?.reversed || (old && !t.revocationDate)) return {ok:true};
-    const entry = {uid,product:t.productId,version:1,time:Date.now(),reversed:!!t.revocationDate};
+    const entry = {uid,product:t.productId,environment:t.environment,version:1,time:Date.now(),reversed:!!t.revocationDate};
     if (t.revocationDate) {
       const left = p.lots.find(x => x.id === t.transactionId)?.left || 0;
       p.lots = p.lots.filter(x => x.id !== t.transactionId);
       p.paid -= left;
-      if (old && left < amount) p.review = true;
+      if (old && left < old.paid) p.review = true;
       entry.paid = -left;
     } else {
-      const request = p.intents?.[amount];
+      const {key,amount} = pack;
+      const request = p.intents?.[key];
       check(request?.count > 0 && t.purchaseDate >= request.created-60000);
       if (request.held > 0) request.held--;
-      if (--request.count === 0) delete p.intents[amount];
+      if (--request.count === 0) delete p.intents[key];
       p.paid += amount;
       p.lots.push({id:t.transactionId,left:amount});
       entry.paid = amount;

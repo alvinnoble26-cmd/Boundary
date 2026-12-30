@@ -1755,7 +1755,7 @@ public static partial class ColiseumPlayScenarios
             if (timedOut)
             {
                 clock += ColiseumMatchSearch.TimeoutSeconds;
-                yield return Until(() => Label(one).Contains("Starting CPU"), "Missing CPU notice", 4);
+                yield return Until(() => Label(one).Contains("Match found · Unranked"), "Missing unranked notice", 4);
             }
             panel.gameObject.SetActive(false);
             // Reopen during the delay. A stale timeout must not launch Practice.
@@ -1794,12 +1794,13 @@ public static partial class ColiseumPlayScenarios
                 Assert.IsFalse((action == one ? two : one).interactable);
                 Assert.IsFalse(mode.interactable || teamHost.interactable || duelHost.interactable);
                 Assert.IsTrue(action.interactable);
-                if (action == two) StringAssert.Contains("CPU in 1:30", Label(two));
+                Assert.IsTrue(Button("PracticeButton").interactable);
+                StringAssert.DoesNotContain("CPU", Label(action));
                 if (card == mode && action == two)
                 {
                     yield return Snapshot("team-search");
                     clock = 90;
-                    yield return Until(() => Label(two).Contains("Filling 2v2"), "Missing CPU fill status", 2);
+                    yield return Until(() => Label(two).Contains("1:30"), "Missing elapsed time", 2);
                     Assert.IsTrue(two.interactable, "Must be able to cancel before allocation");
                     clock = 120;
                     yield return Until(() => Label(two).Contains("2v2 timed out"), "Unavailable server did not offer retry", 4);
@@ -1861,6 +1862,130 @@ public static partial class ColiseumPlayScenarios
         panel.gameObject.SetActive(true);
     }
 
+    public static IEnumerator PracticeDuringSearchCancels() => SearchInPractice(false);
+    public static IEnumerator PlaygroundHandsOffToDuel() => SearchInPractice(true);
+    public static IEnumerator PlaygroundHandsOffToServer() => SearchInPractice(true, paired: true);
+
+    private static IEnumerator SearchInPractice(bool playground, bool paired = false)
+    {
+        using var viewport = new PhoneViewport(1950, 900);
+        yield return EnterPracticeMenu();
+        yield return Until(() => EZRunner.Main && EZRunner.Main.enabled, "Menu styling", 8);
+        var game = GameManager.I;
+        var panel = (RectTransform)GameObject.Find("Canvas").transform.Find("MuiltiplayerMenu");
+        panel.gameObject.SetActive(true);
+        yield return null;
+        EZLayouts.Apply(panel);
+        var search = panel.GetComponent<ColiseumMatchSearch>();
+        var actions = new System.Collections.Generic.List<string>();
+        var ids = new System.Collections.Generic.HashSet<string>();
+        double clock = 0;
+        bool useServer = int.TryParse(System.Environment.GetEnvironmentVariable("BOUNDARY_TEST_DUEL_PORT"), out int port);
+        if (!useServer) port = 49983;
+        System.Func<System.Threading.Tasks.Task<string>> login = () => System.Threading.Tasks.Task.FromResult("local");
+        System.Func<string,string,string,System.Threading.Tasks.Task<string>> send = (_, id, action) =>
+        {
+            actions.Add(action);
+            ids.Add(id);
+            if (paired && clock >= 80 && action == "poll")
+                return System.Threading.Tasks.Task.FromResult(
+                    "{\"status\":\"paired\",\"mode\":\"rift\",\"size\":2,\"host\":\"127.0.0.1\",\"port\":" + port +
+                    ",\"seat\":\"" + new string('a',48) + "\",\"rankedCpu\":true,\"cpuName\":17}");
+            return System.Threading.Tasks.Task.FromResult(action == "cancel" ? "cancelled" :
+                action == "timeout" ? "timeout" : "waiting");
+        };
+        System.Func<double> time = () => clock;
+        Server(search, "SetLocalTestQueue", login, send, time);
+        void Press(Transform parent, string path) => parent.Find(path).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        Press(panel, "Grab");
+        Press(panel, playground ? "Random Match" : "Team Match");
+        var practice = panel.Find("PracticeButton").GetComponent<UnityEngine.UI.Button>();
+        Assert.IsTrue(practice.IsInteractable());
+        practice.onClick.Invoke();
+        Press(GameObject.Find("Practice Mode").transform, "Back");
+        yield return null;
+        Assert.IsTrue(panel.gameObject.activeInHierarchy);
+        practice.onClick.Invoke();
+        var selection = GameObject.Find("Practice Mode").transform;
+        Press(selection, "Dyson");
+        startedPractice = true;
+        Press(selection, playground ? "Playground" : "CPU");
+        yield return Until(() => game.State == GameManager.GameState.Playing && Time.timeScale > 0f &&
+            !GameObject.Find("EZ Match loading") && BoundaryMatchController.Instance, "Practice did not start", 40);
+        Assert.AreEqual(playground, game.IsPlayground);
+        clock = 73;
+        var button = GameObject.Find("Find Match").GetComponent<UnityEngine.UI.Button>();
+        var label = button.GetComponentInChildren<TMPro.TMP_Text>();
+        yield return Until(() => label.text.Contains("1:13") && actions.Contains("poll"), "Ticket stopped in Game", 4);
+        yield return new WaitForSecondsRealtime(.3f);
+        Assert.IsFalse(label.isTextTruncated);
+        StringAssert.DoesNotContain("CPU",label.text);
+        var pointer = new PointerEventData(EventSystem.current);
+        var rect = (RectTransform)button.transform;
+        pointer.position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+        var hits = new System.Collections.Generic.List<RaycastResult>();
+        EventSystem.current.RaycastAll(pointer, hits);
+        Assert.IsNotEmpty(hits);
+        Assert.AreSame(button, hits[0].gameObject.GetComponentInParent<UnityEngine.UI.Button>());
+        Assert.Less(pointer.position.x, Screen.width*.4f);
+        Assert.Greater(pointer.position.y, Screen.height*.7f);
+        System.IO.Directory.CreateDirectory(EvidenceDir);
+        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(EvidenceDir, playground ? "queue-playground.png" : "queue-practice.png"));
+        yield return new WaitForEndOfFrame();
+        Assert.AreEqual(1, ids.Count);
+        Assert.AreEqual(1, actions.FindAll(a=>a=="join").Count);
+        Assert.IsFalse(actions.Contains("cancel"));
+        if (!playground)
+        {
+            button.onClick.Invoke();
+            button.onClick.Invoke();
+            yield return Until(() => !button, "Cancel did not dismiss the timer", 4);
+            Assert.AreEqual(1, actions.FindAll(a=>a=="cancel").Count);
+            Assert.IsTrue(game.IsCpuPractice && game.State == GameManager.GameState.Playing);
+            yield break;
+        }
+        if (paired)
+        {
+            var starts = typeof(GameManager).GetProperty("LocalMatchesStarted", PrivateInstance);
+            int before = (int)starts.GetValue(game);
+            clock = 80;
+            var net = PurrNet.NetworkManager.main;
+            yield return Until(() => !game.IsPracticeMode && !net.isServer &&
+                (net.clientState == PurrNet.Transports.ConnectionState.Connecting || net.isClient),
+                "Local host did not yield to the allocated client", 25);
+            Assert.IsFalse(button);
+            Assert.IsFalse(actions.Contains("timeout"));
+            if (!useServer)
+            {
+                net.StopClient();
+                yield return Until(() => game.State == GameManager.GameState.Menu && net.isOffline,
+                    "Interrupted transfer did not restore Menu", 12);
+                yield break;
+            }
+            yield return Until(() => game.State == GameManager.GameState.Playing && Time.timeScale > 0 &&
+                BoundaryMatchController.Instance && BoundaryMatchController.Instance.Rings.active,
+                "Allocated Rift duel did not start", 40);
+            Assert.AreEqual(before + 1, (int)starts.GetValue(game), "Allocated duel started twice");
+            Assert.AreEqual(2, Object.FindObjectsByType<PlayerMovement>(FindObjectsSortMode.None).Length);
+            Assert.IsFalse(net.isServer);
+            foreach (var text in Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None))
+                StringAssert.DoesNotContain("CPU", text.text ?? "");
+            game.SendMessage("OnApplicationPause", true);
+            game.SendMessage("OnApplicationPause", false);
+            yield return new WaitForSecondsRealtime(9);
+            Assert.IsTrue(net.isClient && !net.isServer, "Healthy session lost on resume");
+            yield break;
+        }
+        clock = 120;
+        yield return Until(() => game.IsCpuPractice && game.State == GameManager.GameState.Playing &&
+            BoundaryMatchController.Instance && BoundaryMatchController.Instance.Rings.active, "Queued Rift duel did not replace Playground", 45);
+        Assert.IsFalse(button);
+        Assert.AreEqual(1, actions.FindAll(a=>a=="timeout").Count);
+        Assert.AreEqual(2, Object.FindObjectsByType<PlayerMovement>(FindObjectsSortMode.None).Length);
+        Assert.AreEqual(1, Object.FindObjectsByType<BoundaryCpuController>(FindObjectsSortMode.None).Length);
+        Assert.AreEqual(1, Object.FindObjectsByType<GameManager>(FindObjectsSortMode.None).Length);
+    }
+
     public static IEnumerator RandomSearchCpuFallback() => CheckCpuFallback(false);
     public static IEnumerator RiftSearchCpuFallback() => CheckCpuFallback(true);
 
@@ -1914,10 +2039,13 @@ public static partial class ColiseumPlayScenarios
         {
             yield return Until(() => label.text.Contains("0:01"), "No live elapsed timer", 4);
             if (System.Environment.GetEnvironmentVariable("BOUNDARY_REAL_TIMEOUT") != "1")
-                typeof(ColiseumMatchSearch).GetField("started",PrivateInstance)
-                    .SetValue(search, Time.realtimeSinceStartupAsDouble - 120);
+            {
+                var ticket = typeof(ColiseumMatchSearch).GetField("ticket", PrivateInstance).GetValue(search);
+                ticket.GetType().GetField("started",PrivateInstance)
+                    .SetValue(ticket, Time.realtimeSinceStartupAsDouble - 120);
+            }
         }
-        yield return Until(()=>label.text.Contains("Starting CPU"),"No CPU fallback notice",124);
+        yield return Until(()=>label.text.Contains("Match found · Unranked"),"No unranked fallback notice",124);
         startedPractice=true;
         yield return Until(()=>GameManager.I && GameManager.I.IsCpuPractice && BoundaryMatchController.Instance &&
             (rift ? BoundaryMatchController.Instance.Rings.active : BoundaryMatchController.Instance.Stars.active),

@@ -633,6 +633,14 @@ public sealed partial class BoundaryHUD
     private StarActionTouch starTouch;
     private bool keyboardFire;
 
+    internal static void CancelStarInput()
+    {
+        var hud = activeInstance;
+        if (!hud) return;
+        hud.keyboardFire = false;
+        if (hud.starTouch) hud.starTouch.Cancel();
+    }
+
     private bool PressStar()
     {
         if (!starCamera || !starKit || starKit.VoidShotActive || !localState || localState.Respawning) return false;
