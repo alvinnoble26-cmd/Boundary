@@ -13,8 +13,9 @@ public sealed class PlayerOutlinePresentationTests
         rings.Add(1, 1);
         rings.Resolve(5);
         Assert.IsTrue(Revealed(5));
-        Assert.IsTrue(Revealed(14.999));
-        Assert.IsFalse(Revealed(15));
+        Assert.IsTrue(Revealed(15));
+        Assert.IsTrue(Revealed(24.999));
+        Assert.IsFalse(Revealed(25));
         rings.Add(-1, 1);
         rings.Resolve(15);
         Assert.IsFalse(Revealed(15));

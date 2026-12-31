@@ -1056,7 +1056,7 @@ public static partial class ColiseumPlayScenarios
             "Second pickup did not restore lead", 7);
         Assert.Greater(match.Rings.endsAt, originalEnd + 3);
         yield return Until(() => match.Rings.winner == seat && GameObject.Find("Replay lesson"),
-            "Rift tutorial completion missing", 15);
+            "Rift tutorial completion missing", 25);
         Assert.AreEqual(GameManager.MatchResult.None, GameManager.I.lastMatchResult);
         GameObject.Find("Replay lesson").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
         yield return Until(() => BoundaryMatchController.Instance && BoundaryMatchController.Instance != match &&
@@ -1404,6 +1404,9 @@ public static partial class ColiseumPlayScenarios
         LookAtRing(start.site);
         yield return new WaitForSecondsRealtime(.3f);
         yield return CaptureRift("rift-preview");
+        // Screenshot encoding can consume the preview on a slow editor.
+        start.opensAt=match.NetworkTime+RiftRound.PreviewSeconds;
+        field.SetValue(match,start);
         Place(rider,start.site-Vector3.up*1.35f+Vector3.forward*3.5f);
         yield return new WaitForSecondsRealtime(.45f);
         Assert.Zero(match.Rings.Cyan,"Collected during preview");
@@ -1437,6 +1440,22 @@ public static partial class ColiseumPlayScenarios
         Assert.IsFalse(alarm.isActiveAndEnabled);
         int regularSize=dial.fontSize;
         var deadline=match.Rings.endsAt;
+        Assert.Greater(deadline-match.NetworkTime, 17);
+        foreach(int second in new[]{10,5})
+        {
+            yield return Until(()=>match.NetworkTime>=deadline-second,"Missing Rift warning "+second,12);
+            yield return null;
+            Assert.AreEqual(second.ToString(),dial.text);
+            Assert.Greater(dial.fontSize,regularSize);
+            Assert.IsTrue(alarm.isActiveAndEnabled);
+            Assert.AreEqual(second==10 ? "Rift ten seconds" : "Rift five seconds",alarm.clip.name);
+            Assert.AreEqual(deadline,match.Rings.endsAt);
+            yield return CaptureRift("rift-warning-"+second);
+            yield return Until(()=>match.NetworkTime>=deadline-second+1,"Warning did not finish",2);
+            yield return null;
+            Assert.AreEqual(regularSize,dial.fontSize);
+            Assert.IsFalse(alarm.isActiveAndEnabled);
+        }
         float pitch=0;
         for(int second=3;second>=1;second--)
         {
@@ -1484,7 +1503,7 @@ public static partial class ColiseumPlayScenarios
         // Join an opposing hold mid-beat, then interrupt it before the sound ends.
         state=match.Rings;
         state.Add(-1,1);
-        state.Resolve(match.NetworkTime-7.3);
+        state.Resolve(match.NetworkTime-RiftRound.HoldSeconds+2.7);
         state.opensAt=match.NetworkTime+5;
         bool motion=EZTheme.MotionEnabled;
         try

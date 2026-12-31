@@ -308,7 +308,7 @@ public struct DecisivePlay
             return $"{team} tied at {tieScore}, stopped the clock and took the lead to win.";
         if (stoppedSide == side)
             return $"{team} rebuilt the lead after a tie at {tieScore} stopped the clock.";
-        return team + " held the lead for the full 10-second countdown.";
+        return $"{team} held the lead for the full {RiftRound.HoldSeconds}-second countdown.";
     }
 }
 

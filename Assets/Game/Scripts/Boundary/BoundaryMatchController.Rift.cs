@@ -7,7 +7,7 @@ using UnityEngine;
 public struct RiftRound : IPackedAuto
 {
     public const int Target = 10, SiteCount = 20;
-    public const double PreviewSeconds = 5, HoldSeconds = 10;
+    public const double PreviewSeconds = 5, HoldSeconds = 20;
     public bool active;
     public Vector3 site;
     public double opensAt, endsAt;
@@ -216,7 +216,7 @@ public sealed partial class BoundaryMatchController
     }
 
     // A local, unranked end-game drill. Pickups still use the real collider and
-    // cover checks. Resolve controls each lead, tie and the full ten-second hold.
+    // cover checks. Resolve controls each lead, tie and the full twenty-second hold.
     private void TickRingLesson(double now)
     {
         var human = TutorialHuman;

@@ -18,6 +18,7 @@ public sealed partial class BoundaryHUD
     private readonly RectTransform[] finalWings = new RectTransform[2];
     private readonly Image[] finalEdges = new Image[2];
     private AudioSource finalAlarm;
+    private AudioClip tenCue, fiveCue, finalCue;
     private bool urgentHold, holdMotion, holdFlashes;
     private Outline objectiveOutline;
     private Graphic siteIcon;
@@ -121,7 +122,9 @@ public sealed partial class BoundaryHUD
         finalAlarm.spatialBlend=0;
         finalAlarm.priority=40;
         finalAlarm.outputAudioMixerGroup=audioSource.outputAudioMixerGroup;
-        finalAlarm.clip=CreateRiftAlarm();
+        tenCue=CreateRiftWarning(false);
+        fiveCue=CreateRiftWarning(true);
+        finalCue=CreateRiftAlarm();
         finalSeconds.gameObject.SetActive(false);
 
         holdDial=CreateRect(riftHeader,"Hold dial");
@@ -156,7 +159,9 @@ public sealed partial class BoundaryHUD
 
     private void ReleaseRingArt()
     {
-        if (finalAlarm && finalAlarm.clip) Destroy(finalAlarm.clip);
+        if (tenCue) Destroy(tenCue);
+        if (fiveCue) Destroy(fiveCue);
+        if (finalCue) Destroy(finalCue);
         if (liveRing) Destroy(liveRing);
         if (previewRing) Destroy(previewRing);
         if (cyanRing) Destroy(cyanRing);
@@ -237,7 +242,7 @@ public sealed partial class BoundaryHUD
                 {
                     BoundaryMatchController.StarLesson.RingLead => "You reached 10. Watch the clock as your practice rival catches up.",
                     BoundaryMatchController.StarLesson.RingTie => "A tie resets the clock. Step onto the next gold ring's platform to pull ahead.",
-                    BoundaryMatchController.StarLesson.RingHold => "A new lead starts a full 10 seconds. Stay on the deck until time runs out.",
+                    BoundaryMatchController.StarLesson.RingHold => $"A new lead starts a full {RiftRound.HoldSeconds} seconds. Stay on the deck until time runs out.",
                     _ => DesktopLesson ? "Use WASD to stand anywhere on the platform when the ring turns gold." :
                         "Use the left stick to stand anywhere on the platform when the ring turns gold."
                 };
@@ -276,7 +281,7 @@ public sealed partial class BoundaryHUD
             ringSweep.color = dialTitle.color = ringHalo.color = color;
             dialTitle.text = state.leader==0 ? tied ? "TIED" : "GOAL" : state.leader>0 ? "CYAN" : "ORANGE";
             holdCaption.text = state.leader==0 ? tied ? "BREAK THE TIE" :
-                state.sequence==1 ? "COLLECT 10  •  HOLD FOR 10s" : "RIFT RINGS" :
+                state.sequence==1 ? $"COLLECT 10  •  HOLD FOR {RiftRound.HoldSeconds}s" : "RIFT RINGS" :
                 me*state.leader>0 ? "HOLD THE LEAD" : "STOP THE HOLD";
             if (state.leader != shownLeader) shownTick = -1;
             shownLeader = state.leader;
@@ -305,6 +310,25 @@ public sealed partial class BoundaryHUD
             beaconLive=preview==0;
         }
         displayed=state;
+    }
+
+    // One rising sweep at halfway, two short descending pulses at five.
+    private static AudioClip CreateRiftWarning(bool five)
+    {
+        const int rate=32000;
+        var samples=new float[rate*3/5];
+        for(int i=0;i<samples.Length;i++)
+        {
+            float t=i/(float)rate;
+            if(five && t>=.24f) t-=.24f;
+            float duration=five ? .21f : .6f;
+            float phase=2*Mathf.PI*(five ? t*(1090f-1250f*t) : t*(445f+480f*t));
+            float envelope=Mathf.Clamp01(t*140)*Mathf.Clamp01((duration-t)*14)*Mathf.Exp(-(five ? 6 : 3)*t);
+            samples[i]=envelope*(.49f*Mathf.Sin(phase)+.17f*Mathf.Sin(phase*2));
+        }
+        var clip=AudioClip.Create(five ? "Rift five seconds" : "Rift ten seconds",samples.Length,1,rate,false);
+        clip.SetData(samples,0);
+        return clip;
     }
 
     // A short descending thump and two bright resonances carry on small speakers.
@@ -369,7 +393,8 @@ public sealed partial class BoundaryHUD
         // A clock correction must not replay a warning. A new hold can have the same leader.
         if(state.endsAt!=displayed.endsAt) shownTick=-1;
         if(shownTick>=0 && state.leader!=0) tick=Mathf.Min(tick,shownTick);
-        bool urgent=state.leader!=0 && state.winner==0 && tick>0 && tick<=3;
+        bool milestone=tick==10 || tick==5;
+        bool urgent=state.leader!=0 && state.winner==0 && tick>0 && (milestone || tick<=3);
         SetUrgentHold(urgent);
         Color tint=dialTitle.color;
         holdCaption.color=urgent ? Deep : tint;
@@ -382,18 +407,29 @@ public sealed partial class BoundaryHUD
                 finalPlate.color=tint;
                 finalAlarm.mute=audioSource.mute;
                 finalAlarm.volume=audioSource.volume;
-                finalAlarm.pitch=1f+(3-tick)*.095f;
+                finalAlarm.clip=tick==10 ? tenCue : tick==5 ? fiveCue : finalCue;
+                finalAlarm.pitch=milestone ? 1f : 1f+(3-tick)*.095f;
                 finalAlarm.Play();
             }
             else if(state.leader!=0 && state.winner==0 && tick>0) Play(tickCue,.62f);
         }
         float fraction=Mathf.Clamp01(left-tick+1);
         float beat=state.leader==0 ? 0 : fraction*fraction*fraction*fraction;
-        ringSweep.fillAmount=urgent ? fraction : state.leader==0 ? 1f : left/(float)RiftRound.HoldSeconds;
+        ringSweep.fillAmount=urgent && !milestone ? fraction : state.leader==0 ? 1f : left/(float)RiftRound.HoldSeconds;
         if(urgent)
         {
             if(!holdMotion) beat=0;
             float punch=beat*(1+.16f*(3-tick));
+            if(milestone)
+            {
+                // Match the numeral and chevrons to the strikes without adding another overlay.
+                float age=1f-fraction;
+                float pulse=tick==5 && age>=.24f ? age-.24f : age;
+                float envelope=Mathf.Clamp01(1f-pulse/(tick==5 ? .24f : .6f));
+                beat=holdMotion ? envelope*envelope : 0f;
+                punch=beat*(tick==5 ? 1.6f : 1.15f);
+                holdDial.anchoredPosition=Vector2.down*(24f+9f*beat);
+            }
             ringDial.transform.localScale=Vector3.one*(1+.27f*punch);
             ringHalo.transform.localScale=Vector3.one*(1.28f+.55f*punch);
             for(int i=0;i<2;i++)
@@ -409,6 +445,7 @@ public sealed partial class BoundaryHUD
         }
         else
         {
+            if(!EZTheme.MotionEnabled) beat=0;
             ringDial.transform.localScale=Vector3.one*(1+beat*.19f);
             ringHalo.transform.localScale=Vector3.one*(1+beat*.25f);
         }

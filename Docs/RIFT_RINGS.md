@@ -6,17 +6,19 @@ Playground and the Star Ball tutorial keep their existing rules.
 
 ## How to win
 
-Collect at least ten rings and hold a clear lead for ten seconds.
+Collect at least ten rings and hold a clear lead for twenty seconds.
 Teammates pool their scores, but each player carries their own rings.
 Gaining more rings while ahead keeps the clock running. A tie or a drop below
-ten cancels the clock. The next qualifying lead starts a fresh ten seconds.
+ten cancels the clock. The next qualifying lead starts a fresh twenty seconds.
 
-Throughout that ten-second hold, every player can see the other active
+Throughout that twenty-second hold, every player can see the other active
 fighters through walls. Cyan and orange outlines pulse together and stay
 bright at long range. Turning off screen flashes or motion keeps them
 steady. A tie, a lost qualifying lead or the end of the countdown restores
 normal visibility. Respawning fighters stay hidden until they return.
 
+At 10 seconds the dial springs forward with a rising chime. At 5 seconds
+the dial and chevrons pulse twice with a sharper double alarm.
 At 3, 2 and 1 seconds, the clock grows and plays a louder two-hit warning
 that rises in pitch each second. The leader's color frames HOLD THE LEAD or
 STOP THE HOLD. Losing the lead stops the warning immediately. The enlarged
@@ -56,7 +58,7 @@ the rings on the deck and the player can reclaim their seat with empty hands.
    seven-ring carrier. Verify the other three stay with the teammate, the hold
    stops and either team can collect each drop only once. Repeat with a void
    fall and check the 4 and 3 transfer against the previous opponent counts.
-4. Reach 10–9. Check that both clients hear one warning per second at 3, 2
+4. Reach 10–9. Check for the chime at 10, double pulse at 5 and alarms at 3, 2
    and 1, with opposite instructions and the same clock. Tie at 10–10 during
    the final second and confirm the warning stops and the dial resets.
    Reach 11–10 and hold the lead. Check both winners dance, each side sees

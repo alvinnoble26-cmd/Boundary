@@ -102,7 +102,7 @@ internal sealed class StarTutorialWalkthrough : MonoBehaviour
         }
         Choice("Learn Dyson", "DYSON    /    Throw the star into the sphere twice", 0, 92, 760, true,
             () => GameManager.I.PlayStarTutorial());
-        Choice("Learn Rift", "RIFT RINGS    /    Reach 10 and lead for 10 seconds", 0, -4, 760, true,
+        Choice("Learn Rift", $"RIFT RINGS    /    Reach 10 and lead for {RiftRound.HoldSeconds} seconds", 0, -4, 760, true,
             () => GameManager.I.PlayStarTutorial(true));
         Choice("Play now", "PLAY NOW", 0, -100, 760, false, () =>
         {

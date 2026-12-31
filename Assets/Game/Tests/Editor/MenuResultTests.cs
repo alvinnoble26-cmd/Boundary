@@ -71,7 +71,7 @@ public sealed class MenuResultTests
         round.Add(-1,9);
         round.Resolve(10);
         play.Clock(0, round);
-        StringAssert.Contains("full 10-second",play.Rift(1));
+        StringAssert.Contains("full 20-second",play.Rift(1));
         round.Add(1,1);
         round.Resolve(11);
         int leader = round.leader;

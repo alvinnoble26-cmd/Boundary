@@ -44,7 +44,7 @@ public sealed class RiftRingTests
         Assert.Zero(s.leader);
         s.Add(1,1);
         s.Resolve(3);
-        Assert.AreEqual(13,s.endsAt);
+        Assert.AreEqual(23,s.endsAt);
         s.Add(-1,10);
         s.Resolve(13);
         Assert.Zero(s.leader);
@@ -55,10 +55,10 @@ public sealed class RiftRingTests
         Assert.AreEqual(-1,s.leader);
         s.Add(-1,1);
         s.Resolve(20);
-        Assert.AreEqual(24,s.endsAt);
-        s.Resolve(23.999);
+        Assert.AreEqual(34,s.endsAt);
+        s.Resolve(33.999);
         Assert.Zero(s.winner);
-        s.Resolve(24);
+        s.Resolve(34);
         Assert.AreEqual(-1,s.winner);
         s.Add(1,10);
         Assert.Zero(s.Take(-1));
@@ -87,7 +87,7 @@ public sealed class RiftRingTests
         Assert.AreEqual(4,s.Count(-side*2));
         s.Resolve(30);
         Assert.AreEqual(-side,s.leader);
-        Assert.AreEqual(40,s.endsAt);
+        Assert.AreEqual(50,s.endsAt);
     }
 
     [TestCase(8,3,7,3,4)]
@@ -106,10 +106,10 @@ public sealed class RiftRingTests
         var s=new RiftRound { cyan1=11, orange1=10, orange2=1 };
         s.Take(-2);
         s.Resolve(5);
-        s.Resolve(15,finish:false);
+        s.Resolve(25,finish:false);
         Assert.Zero(s.winner);
         s.Add(-1,1);
-        s.Resolve(15);
+        s.Resolve(25);
         Assert.Zero(s.winner);
         Assert.Zero(s.leader);
     }

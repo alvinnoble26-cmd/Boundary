@@ -466,7 +466,7 @@ public sealed partial class BoundaryHUD
         var title = CreateText(safe, "CONGRATULATIONS!", 54, TextAnchor.MiddleCenter, TutorialSpotlight.Signal);
         SetRect(title.rectTransform, Vector2.one * .5f, new Vector2(0, 94), new Vector2(820, 82));
         var detail = CreateText(safe, match.Rings.active ?
-            "You broke the tie and held the lead for 10 seconds." :
+            $"You broke the tie and held the lead for {RiftRound.HoldSeconds} seconds." :
             firstIgnitionAlreadyOwned ? "You scored twice in the Dyson Sphere!" :
             "You scored twice in the Dyson Sphere!\nFirst Ignition unlocked.", 28,
             TextAnchor.MiddleCenter, Color.white);
