@@ -8,8 +8,8 @@ using UnityEditor.Build.Reporting;
 public static class ReleaseBuilder
 {
     private const string MarketingVersion = "1.17";
-    private const string BuildNumber = "43";
-    private const string ReleaseFolder = "Builds/Release-1.17-43";
+    private const string BuildNumber = "44";
+    private const string ReleaseFolder = "Builds/Release-1.17-44";
 
     public static void BuildLinuxServer()
     {

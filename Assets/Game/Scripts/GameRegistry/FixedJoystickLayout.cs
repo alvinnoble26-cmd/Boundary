@@ -20,6 +20,9 @@ public sealed class FixedJoystickLayout : MonoBehaviour
         // Allow more thumb travel without enlarging the hit area or moving saved controls.
         stick.movementRange = 100f;
         stick.behaviour = OnScreenStick.Behaviour.RelativePositionWithStaticOrigin;
-        stick.useIsolatedInputActions = true;
+        // Use the same EventSystem pointer as Jump and the stick-slide buttons.
+        // Isolated actions ignore the explicit pointer-up on suspension and can
+        // keep reading a touchscreen that disappeared during a scene change.
+        stick.useIsolatedInputActions = false;
     }
 }

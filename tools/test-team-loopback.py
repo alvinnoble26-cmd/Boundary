@@ -1,18 +1,47 @@
 #!/usr/bin/env python3
 """Run one Unity development server and one to four UDP clients on loopback."""
 import argparse
+import heapq
 import os
 import plistlib
+import random
 import re
 import secrets
+import select
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 
-def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False):
+def relay(udp, port, profile, stop):
+    """One local UDP endpoint per seat. Delay both directions independently."""
+    server = ("127.0.0.1", port)
+    rng = random.Random(177)
+    pending = []
+    client = None
+    while not stop.is_set():
+        now = time.monotonic()
+        while pending and pending[0][0] <= now:
+            _, packet, destination = heapq.heappop(pending)
+            udp.sendto(packet, destination)
+        timeout = min(.05, pending[0][0] - now) if pending else .05
+        if not select.select([udp], [], [], timeout)[0]:
+            continue
+        packet, sender = udp.recvfrom(65535)
+        if sender != server:
+            if client and client != sender:
+                continue
+            client = sender
+        if not client or rng.random() < profile.loss:
+            continue
+        delay = profile.delay_ms + rng.uniform(-profile.jitter_ms, profile.jitter_ms)
+        heapq.heappush(pending, (time.monotonic() + delay / 1000, packet, client if sender == server else server))
+
+
+def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False, response=None):
     executable = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleExecutable"]
     binary = app / "Contents/MacOS" / executable
     folder = Path(tempfile.mkdtemp(prefix="boundary-team-"))
@@ -24,12 +53,16 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
     roles = ["1", "-1", "2", "-2"][:humans]
     seats = [secrets.token_hex(24) for _ in roles] + ["cpu"] * (size - humans)
     processes = {}
+    relays = []
+    stop = threading.Event()
     results = set()
     fragments = {}
     fracture = os.environ.get("BOUNDARY_TEST_FRACTURE") == "1"
     epochs = set()
 
     def launch(role):
+        endpoint = port
+        checkpoint = "ready-"
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("EDGEGAP_", "ARBITRIUM_", "BOUNDARY_", "ASCENT_"))}
         env.update(BOUNDARY_TEST_ROLE=role, BOUNDARY_TEST_SIZE=str(size), BOUNDARY_TEST_LEAVE=str(int(depart)))
@@ -49,11 +82,26 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
                     env[key] = os.environ[key]
         else:
             env["BOUNDARY_TEST_SEAT"] = seats[roles.index(role)]
+        if response:
+            if role == "server":
+                # Keep the dedicated server waiting for its own checkpoint while
+                # the rendered clients exercise the hosted-match code path.
+                checkpoint = "server-"
+                if humans == 1:
+                    env.update(BOUNDARY_CPU_NAME="17", BOUNDARY_CPU_TROPHIES="50000")
+            else:
+                env.update(BOUNDARY_TEST_HOST="127.0.0.1", BOUNDARY_TEST_DASH="1", BOUNDARY_TEST_RESPONSE="1")
+                udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                udp.bind(("127.0.0.1", 0))
+                endpoint = udp.getsockname()[1]
+                worker = threading.Thread(target=relay, args=(udp, port, response, stop), daemon=True)
+                worker.start()
+                relays.append((udp, worker))
         graphics = (["-overthrow-rendered", "-screen-fullscreen", "0", "-screen-width", "1140", "-screen-height", "640"]
                     if rendered and role != "server" else ["-batchmode", "-nographics"])
         processes[role] = subprocess.Popen([
             str(binary), *graphics, "-logFile", str(folder / f"{role}.log"),
-            "-overthrow-smoke", "host" if role == "server" else "guest", str(port), str(folder / "ready-"),
+            "-overthrow-smoke", "host" if role == "server" else "guest", str(endpoint), str(folder / checkpoint),
             *(["-overthrow-rejoin"] if rejoin else [])],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
 
@@ -76,12 +124,22 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
                     epochs.add(epoch.group(1))
                 success = re.search(r"\[Metro smoke\] PASS .*", log)
                 if success and role not in results:
+                    if response and role == "1":
+                        for probe in ("RESPONSE", "LOOK", "DASH"):
+                            line = re.search(r"^\[Metro smoke\] " + probe + r" .*", log, re.M)
+                            if not line:
+                                raise RuntimeError(f"Missing {probe} probe ({folder})")
+                            print(line.group(), flush=True)
                     if fracture:
                         fragments[role] = sorted(re.findall(r"^\[Metro smoke\] FRAGMENT (.*)", log, re.M))
                     print(success.group(), flush=True)
                     results.add(role)
                 if process.poll() is not None and role not in results:
                     raise RuntimeError(f"{role} exited early ({folder})")
+            if response and results == set(roles):
+                if len(epochs) != 1:
+                    raise RuntimeError(f"Mismatched round epochs {epochs}")
+                return
             if len(results) == humans + 1:
                 if rendered and not rift and not depart and "ASCENT_LOOKS" in os.environ:
                     looks = os.environ["ASCENT_LOOKS"].split(",")
@@ -105,6 +163,10 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
             time.sleep(.25)
         raise TimeoutError(f"Missing results from {set(processes) - results} ({folder})")
     finally:
+        stop.set()
+        for udp, worker in relays:
+            worker.join()
+            udp.close()
         for process in processes.values():
             if process.poll() is None:
                 process.terminate()
@@ -124,7 +186,18 @@ if __name__ == "__main__":
     parser.add_argument("--humans", type=int, choices=(1,2,3,4), help="Run one 2v2 with the remaining seats filled by CPUs")
     parser.add_argument("--rendered", action="store_true", help="Show client windows and verify the victory cameras")
     parser.add_argument("--rift", action="store_true", help="Play a full Rift Rings round, including a 10-10 tie")
+    parser.add_argument("--response", action="store_true", help="Measure rendered 1v1 input under delay. Use --humans 1 for a 50k opponent")
+    parser.add_argument("--delay-ms", type=float, default=60, help="One-way delay for --response")
+    parser.add_argument("--jitter-ms", type=float, default=12)
+    parser.add_argument("--loss", type=float, default=.01, help="Fraction of packets dropped")
     args = parser.parse_args()
+    if args.response:
+        if args.rejoin_only or args.rift or args.size == 4 or (args.humans or 2) > 2:
+            parser.error("--response requires a standard 1v1")
+        if not (0 <= args.jitter_ms <= args.delay_ms < 1000 and 0 <= args.loss < 1):
+            parser.error("Check delay, jitter and loss")
+        run(args.app, 2, False, humans=args.humans, rendered=True, response=args)
+        raise SystemExit
     if args.rift:
         if args.humans and args.humans > (args.size or 4):
             parser.error("more humans than seats")

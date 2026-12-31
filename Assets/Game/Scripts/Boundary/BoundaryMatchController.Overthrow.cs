@@ -34,6 +34,14 @@ public sealed partial class BoundaryMatchController
     private double damageFumbleTick = double.NegativeInfinity;
     private readonly double[] pickupUnlock = new double[4];
     private Vector3 lastDysonSpawn;
+    private const float DysonFallSpeed = 3f;
+    private Collider dysonSupport;
+    private bool dysonFalling;
+    private double retryDysonAt;
+
+    // A destroyed Unity object compares equal to null. An unassigned support is intentional.
+    private static bool LostRoof(Collider roof) => !ReferenceEquals(roof, null) &&
+        (!roof || !roof.enabled || !roof.gameObject.activeInHierarchy);
     private bool resultDelivered;
     internal StarLesson TutorialStep { get; private set; }
     private BoundaryPlayerState TutorialHuman => cyan && !cyan.IsCpu ? cyan : orange;
@@ -79,6 +87,9 @@ public sealed partial class BoundaryMatchController
         lastStarHook = null;
         clashCount = lastTouch = 0;
         lastDysonSpawn = default;
+        dysonSupport = null;
+        dysonFalling = false;
+        retryDysonAt = 0;
         System.Array.Clear(pickupUnlock, 0, pickupUnlock.Length);
         roundResume = nextSnapshot = 0;
         ballVelocity = shipVelocity = Vector3.zero;
@@ -177,12 +188,18 @@ public sealed partial class BoundaryMatchController
         float dt = Time.fixedDeltaTime / substeps;
         Vector3 carriedFrom = round.ball;
         Vector3 carriedTo = round.carrier == 0 ? carriedFrom : HandPosition(holder ? holder : round.carrier > 0 ? cyan : orange);
+        if (LostRoof(dysonSupport))
+        {
+            dysonSupport = null;
+            dysonFalling = true;
+        }
         bool scored = false;
         for (int step = 0; step < substeps; step++)
         {
             Vector3 relativeStart = round.ball - round.ship;
             MoveObjective(ref round.ship, ref shipVelocity, StarMatchState.DysonRadius, dt, false);
             shipVelocity *= Mathf.Exp(-DysonDrag * dt);
+            if (dysonFalling) FallDyson(dt);
             if (round.carrier != 0)
                 round.ball = Vector3.Lerp(carriedFrom, carriedTo, (step + 1f) / substeps);
             else if (!round.bubble)
@@ -237,14 +254,44 @@ public sealed partial class BoundaryMatchController
             PublishStars();
             return;
         }
+        // A relocation is discontinuous. Never sweep a scoring segment across the city.
+        if (dysonFalling && NearVoid && NetworkTime >= retryDysonAt)
+        {
+            if (TrySpawnDyson(StationStarSpawn, out var destination))
+            {
+                round.ship = destination;
+                shipVelocity = Vector3.zero;
+                PublishStars();
+                return;
+            }
+            retryDysonAt = NetworkTime + 1;
+        }
         if (NetworkTime >= nextSnapshot && (starState.value.ball != round.ball || starState.value.ship != round.ship))
             PublishStars();
+    }
+
+    private bool NearVoid => round.ship.y - StarMatchState.DysonRadius <=
+        StarMatchState.LowerLimitAt(round.ship) + 2f;
+
+    private void FallDyson(float dt)
+    {
+        if (NearVoid) return;
+        float descent = DysonFallSpeed * dt;
+        bool landed = gameObject.scene.GetPhysicsScene().SphereCast(round.ship, StarMatchState.DysonRadius,
+            Vector3.down, out var hit, descent + .12f, 1<<3, QueryTriggerInteraction.Ignore);
+        round.ship.y -= landed ? Mathf.Max(0f, hit.distance - .12f) : descent;
+        // A ledge reached on the same step as the void threshold cannot cancel relocation.
+        if (landed && !NearVoid && !hit.rigidbody && hit.normal.y > .5f)
+        {
+            dysonSupport = hit.collider;
+            dysonFalling = false;
+        }
     }
 
     internal Vector3 PredictDysonPosition(float seconds)
     {
         float travel = (1f - Mathf.Exp(-DysonDrag * Mathf.Max(0f, seconds))) / DysonDrag;
-        return round.ship + shipVelocity * travel;
+        return round.ship + shipVelocity * travel + (dysonFalling ? Vector3.down * (DysonFallSpeed * Mathf.Max(0, seconds)) : Vector3.zero);
     }
 
     private void PublishStars()
@@ -465,6 +512,7 @@ public sealed partial class BoundaryMatchController
             ? 46f : StarMatchState.UpperPlayLimit - 3f;
         var physics = gameObject.scene.GetPhysicsScene();
         Vector3 selected = default;
+        Collider support = null;
         float best = -1f;
 
         bool favorDistrict = Random.value < .5f;
@@ -475,10 +523,11 @@ public sealed partial class BoundaryMatchController
             if (stationOffset.x * stationOffset.x + stationOffset.z * stationOffset.z <
                 minimumStationDistance * minimumStationDistance) return;
             if (!physics.Raycast(probe, Vector3.down, out var roof, probe.y - minimumRoofHeight,
-                1 << 3, QueryTriggerInteraction.Ignore) || roof.normal.y < .95f) return;
+                1 << 3, QueryTriggerInteraction.Ignore) || roof.rigidbody || roof.normal.y < .95f) return;
 
             float radius = StarMatchState.DysonRadius;
             Vector3 candidate = roof.point + Vector3.up * (radius + .12f);
+            if (dysonFalling && Vector3.ProjectOnPlane(candidate - round.ship, Vector3.up).sqrMagnitude < 15f * 15f) return;
             if (candidate.y > maximumShipHeight || !StarMatchState.InArena(candidate) ||
                 physics.OverlapSphere(candidate, radius, objectiveOverlap, 1 << 3,
                     QueryTriggerInteraction.Ignore) > 0) return;
@@ -500,6 +549,7 @@ public sealed partial class BoundaryMatchController
             if (score <= best) return;
             best = score;
             selected = candidate;
+            support = roof.collider;
         }
 
         foreach (Vector3 roof in ColiseumUndercity.DistrictRoofs)
@@ -517,6 +567,9 @@ public sealed partial class BoundaryMatchController
         point = selected;
         if (best < 0f) return false;
         lastDysonSpawn = selected;
+        dysonSupport = support;
+        dysonFalling = false;
+        retryDysonAt = 0;
         return true;
     }
 
@@ -783,6 +836,24 @@ public sealed partial class BoundaryMatchController
     internal Vector3 ServerBallVelocity => Vector3.zero;
     public StarMatchState Stars => default;
     internal bool TeamShotInFlight(BoundaryPlayerState player) => false;
+    private bool NearVoid => round.ship.y - StarMatchState.DysonRadius <=
+        StarMatchState.LowerLimitAt(round.ship) + 2f;
+
+    private void FallDyson(float dt)
+    {
+        if (NearVoid) return;
+        float descent = DysonFallSpeed * dt;
+        bool landed = gameObject.scene.GetPhysicsScene().SphereCast(round.ship, StarMatchState.DysonRadius,
+            Vector3.down, out var hit, descent + .12f, 1<<3, QueryTriggerInteraction.Ignore);
+        round.ship.y -= landed ? Mathf.Max(0f, hit.distance - .12f) : descent;
+        // A ledge reached on the same step as the void threshold cannot cancel relocation.
+        if (landed && !NearVoid && !hit.rigidbody && hit.normal.y > .5f)
+        {
+            dysonSupport = hit.collider;
+            dysonFalling = false;
+        }
+    }
+
     internal Vector3 PredictDysonPosition(float seconds) => default;
     internal bool CastObjectiveSurface(Vector3 position, float radius, Vector3 direction, float distance,
         out RaycastHit hit) => gameObject.scene.GetPhysicsScene().SphereCast(position, radius, direction,

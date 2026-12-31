@@ -68,6 +68,7 @@ public partial class Cam : NetworkBehaviour
     private float yaw;
     private float wallRunCameraRoll;
     private bool isReady;
+    internal bool DrivesOwnerInput => isReady && isActiveAndEnabled && isOwner;
     private bool setupRoutineRunning;
     private bool ownerViewWasUnexpectedlyDisabled;
     private bool cursorLockedByThisCamera;
@@ -260,6 +261,7 @@ public partial class Cam : NetworkBehaviour
                 lookDelta = swipe.ConsumeLookDelta();
         }
         UpdateFirstPersonPose(lookDelta);
+        if (playerMovement && !isServer && BoundarySkyline.Enabled) playerMovement.SendOwnerInput();
         UpdateVoidShot();
     }
 
@@ -395,18 +397,19 @@ public partial class Cam : NetworkBehaviour
     internal void CancelDashPreview() => dashHeading = Vector3.zero;
 
     // Bounded first-person anticipation. Replicated travel consumes the offset
-    // one-for-one. A blocked or rejected burst eases back within a quarter second.
+    // one-for-one. Hold through typical network delay, then ease out on rejection.
     private Vector3 DashLead()
     {
         if (dashHeading == Vector3.zero) return Vector3.zero;
         float age = Time.unscaledTime - dashStarted;
         float travelled = Vector3.Dot(playerRoot.position - dashOrigin, dashHeading);
-        if (age >= .25f || travelled >= 1.2f || travelled < -.5f || isServer || !isOwner)
+        float hold = Mathf.Clamp((float)(networkManager.tickModule?.rtt ?? 0) + .025f, .12f, .28f);
+        if (age >= hold + .13f || travelled >= 2.4f || travelled < -.5f || isServer || !isOwner)
         {
             CancelDashPreview();
             return Vector3.zero;
         }
-        float lead = 1.2f * Mathf.Clamp01((age + .012f) / .065f) * (1f - Mathf.SmoothStep(0, 1, (age - .12f) / .13f));
+        float lead = 2.4f * Mathf.Clamp01((age + .012f) / .065f) * (1f - Mathf.SmoothStep(0, 1, (age - hold) / .13f));
         return dashHeading * Mathf.Max(0, lead - Mathf.Max(0, travelled));
     }
 
@@ -468,7 +471,10 @@ public partial class Cam : NetworkBehaviour
         if (playerMovement != null && playerMovement.IsWallRunning)
             desiredEyePosition += playerMovement.WallRunNormal *
                 PlayerMovement.ScaleDistance(wallRunCameraWallOffset);
-        Vector3 safeEyePosition = ResolveObstructionSafeEyePosition(desiredEyePosition + DashLead());
+        Vector3 lead = DashLead();
+        if (playerMovement && !isServer && BoundarySkyline.Enabled && !VoidShotActive)
+            lead = Vector3.ClampMagnitude(lead + playerMovement.OwnerViewOffset(), 2.6f);
+        Vector3 safeEyePosition = ResolveObstructionSafeEyePosition(desiredEyePosition + lead);
         float recoil = Mathf.Clamp01((recoilUntil-Time.unscaledTime)/.16f);
         Vector3 shakeOffset = DamageShakeOffset() + recoilAxis * (recoil * recoil);
         safeEyePosition += viewRotation * shakeOffset;

@@ -70,6 +70,9 @@ namespace PurrNet.Packing
         public bool isWrapper { get; private set; }
 
         private int _positionInBits;
+        private int _wrapperStart, _wrapperEnd;
+        private int BufferEnd => isWrapper ? _wrapperEnd : _buffer.Length;
+        internal int RemainingBits => (BufferEnd << 3) - _positionInBits;
 
         public int positionInBits
         {
@@ -169,7 +172,12 @@ namespace PurrNet.Packing
 
         public void MakeWrapper(ByteData data)
         {
-            _buffer = data.data;
+            var buffer = data.data ?? Array.Empty<byte>();
+            if ((uint)data.offset > (uint)buffer.Length || (uint)data.length > (uint)(buffer.Length - data.offset))
+                throw new ArgumentOutOfRangeException(nameof(data));
+            _buffer = buffer;
+            _wrapperStart = data.offset;
+            _wrapperEnd = data.offset + data.length;
             _positionInBits = data.offset * 8;
             isWrapper = true;
         }
@@ -345,9 +353,14 @@ namespace PurrNet.Packing
         {
             if (bits > 64)
                 throw new ArgumentOutOfRangeException(nameof(bits));
+            if (bits == 0) return;
 
             int bytePos = _positionInBits >> 3;
             int bitOffset = _positionInBits & 7;
+            if (bytePos < _wrapperStart || bits > RemainingBits)
+                throw new IndexOutOfRangeException("Write exceeds the packet.");
+            // Unaligned read-modify-write touches eight bytes, even for one bit.
+            if (bitOffset != 0 && BufferEnd - bytePos < sizeof(ulong)) goto SlowPath;
 
             fixed (byte* b = &_buffer[bytePos])
             {
@@ -473,11 +486,17 @@ namespace PurrNet.Packing
         {
             if (bits > 64)
                 throw new ArgumentOutOfRangeException(nameof(bits));
+            if (bits == 0) return 0;
 
             int bytePos = _positionInBits >> 3;
             int bitOffset = _positionInBits & 7;
 
             ulong result;
+            if (bytePos < _wrapperStart || bits > RemainingBits)
+                throw new IndexOutOfRangeException("Read exceeds the packet.");
+            // A valid short field at the packet tail can straddle an iOS guard
+            // page if read as a whole word. Use the bounded byte loop there.
+            if (bitOffset != 0 && BufferEnd - bytePos < sizeof(ulong)) goto SlowPath;
 
             fixed (byte* b = &_buffer[bytePos])
             {

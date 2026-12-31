@@ -68,7 +68,7 @@ On mobile, Dash and Grapple cast on press or on entering their circle from Move.
 
 Wormhole travels 50 units from the fighter along the crosshair direction, passing through intervening geometry. At the end of wind-up the server checks the full capsule and advances beyond an obstructed landing. Only a successful landing starts recovery.
 
-Charge has a 22.5 m explosion radius. Star Flare has a 4.86 m beam radius. Structural damage uses its separate falloff. Magnetar Flux deals 30 damage on surge.
+Charge has a 22.5 m explosion radius. Star Flare has a 4.86 m beam radius. Structural damage uses its separate falloff. Magnetar Flux deals 30 damage once per opponent within 15 m of the segment between the two poles, including its rounded ends. Its Star Ball radius is 16.8 m. The moving rings and outline show the damage boundary. A surge fractures every registered destructible panel in that volume and removes temporary Spatial Platforms. Physical shards stay within the existing debris pool. Transit vehicles and permanent Rift landings remain intact. The server resolves hits and panel fractures. The existing surge message carries the endpoints for local platform removal and effects. No RPC or replicated layout changes.
 
 Echo occupies one tactical slot. The first press opens a ten-second window and reveals a pale copy of the equipped skin to the owner. The copy follows the position from five seconds earlier. The second press rewinds position only. The server uses the oldest available position during the first five seconds of a life. If the historical destination is occupied, the window stays open for another attempt. A successful recall or an expired window starts a ten-second cooldown.
 
@@ -135,6 +135,10 @@ See the [Solar Blaster playtest](QA/SolarBlaster/verification.md) for captures, 
 ### Coliseum rooftops and match results
 
 The city adds six residential towers at each of four radii (76, 132, 168 and 202 units from the void). The second ring uses 13-unit-wide towers and the others use 18. The revised positions leave room for the rails and promenade. The server checks all 24 rooftops for Dyson placement. A candidate needs an exposed roof, standing room, line of sight to the objective and at least 140 horizontal units of separation from the station. Among candidates with the same distance and height variation, each round gives either the new district rooftops or the existing locations first choice with equal probability.
+
+When its supporting roof breaks, the Dyson descends at 3 metres per second until it lands or its lower edge comes within 2 metres of the local lower play limit. The server then relocates it to a different valid roof without changing possession or points. Clients receive the position through the existing objective snapshot.
+
+Express cabins turn with the rails on both the station climb and the skyline loop. The floors stay level and the cabins turn between headings during vertical travel. The pedestrian shoulder dips under the swinging nose and the lift guideposts flare out for clearance.
 
 CPU and network matches use the confirmed winner's equipped skin for the cinematic before the results screen. Each graphical client frames the winner in its current arena and plays a skin-specific impact cue. Beard's visor flashes, Turtle leaps and lands, and Sun Ducker throws the Firebrand. Stripes boards the scoring ship and dives toward the map's core to release a striped electric orb. An unavailable appearance selects Beard.
 

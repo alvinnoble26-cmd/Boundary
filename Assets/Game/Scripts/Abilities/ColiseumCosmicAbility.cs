@@ -6,8 +6,8 @@ using UnityEngine;
 
 public sealed class ColiseumCosmicAbility : IAbility
 {
-    public const float MagnetarHitRadius = 5f;
-    public const float MagnetarStarRadius = 5.6f;
+    public const float MagnetarHitRadius = 15f;
+    public const float MagnetarStarRadius = 16.8f;
 
     public AbilityId Id { get; }
     public float CooldownDuration { get; }
@@ -29,7 +29,7 @@ public sealed class ColiseumCosmicAbility : IAbility
         new(AbilityId.Void, "Void", VoidAbility.CooldownSeconds, "Charge with damage. Open a domain for doubled cooldown recovery."),
         new(AbilityId.Charge, "Charge", ChargeAbility.CooldownSeconds, $"Fire an orb that deals {ChargeAbility.FirstTickDamage} damage, then {ChargeAbility.SecondTickDamage} more after {ChargeAbility.SecondTickDelay}s."),
         new(AbilityId.Echo, "Echo", 10, "Open a 10s window. Press again to rewind to your position 5s ago."),
-        new(AbilityId.Magnetar, "Magnetar Flux", 4, "Tag two poles, then surge the moving arc before 10s for 30 damage."),
+        new(AbilityId.Magnetar, "Magnetar Flux", 4, "Link two poles. Surge within 10s to deal 30 damage and shatter platforms within 15 m of the wire."),
         new(AbilityId.AccretionJet, "Accretion Jet", 3, "Mark a column. A plasma pillar pierces all floors after 2s.")
     };
 

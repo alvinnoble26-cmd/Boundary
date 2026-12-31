@@ -37,9 +37,8 @@ function loadout(p) {
 const originals = skins.filter(x => x.amount > 0);
 // A Shard price alone never makes a character eligible for a free capsule.
 const capsuleSkins = originals.filter(x => x.id === "sun_ducker");
-// Honor quotes from older clients, but never offer a top-up for retired suits.
+// Honor cosmetic quotes from older clients, including retired suits.
 const priced = [...shop,...originals];
-const visibleStock = priced.filter(x=>!x.name.endsWith(" skin"));
 const maxTrophies = road.at(-1).at;
 const defaults = () => ({earned:0,paid:0,trophies:0,boxes:0,choices:0,owned:[],equipped:"",
   remaining:[5,3,1,1],lots:[],review:false,mastery:{dyson:0,rift:0,recovery:0}});
@@ -282,18 +281,6 @@ async function settle(db,body,key,now=Date.now()) {
   });
 }
 
-function allowed(p,amount,known=new Set(),now=Date.now()) {
-  // Count simultaneous purchase requests from other devices against available
-  // inventory. A cancelled store sheet must not block the player indefinitely.
-  let reserved = 0;
-  for (const pack of packs.values()) {
-    const intent = p.intents?.[pack.key];
-    if (intent?.holdUntil > now) reserved += pack.amount * intent.held;
-  }
-  const need = visibleStock.reduce((n,x) => n+(p.owned.includes(x.id) || known.has(x.id) || (x.at && p.trophies>=x.at) ? 0 : x.amount),0)
-    -p.earned-p.paid-reserved;
-  return !p.review && need > 0 && amount-need <= 499;
-}
 // One transaction owns the milestone, its optional capsule and all associated grants.
 // The server derives every amount and tier from the catalog. The receipt survives retries.
 function claimRoad(tx,db,ref,p,id,known) {
@@ -343,6 +330,9 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
       ...(b.manualRoad===true ? [giftRef] : []));
     const {state:p,changed} = readWallet(doc);
     if (sandbox) sales = sales && p.sandboxTester===true && b.manualRoad===true;
+    // The same eligibility rule governs both the displayed packs and purchase intents.
+    // Shards can be saved even when the player owns every current cosmetic.
+    const canBuyPacks = sales && linked && !p.review;
     let receipt = p.last;
     if (b.slot && /^[A-Za-z0-9]{20}$/.test(b.slot))
       receipt = (await tx.get(ref.collection("ledger").doc(b.slot))).data();
@@ -444,7 +434,7 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
       }
     } else if (b.action === "intent") {
       const pack = packs.get(b.id);
-      check(sales && linked && pack && allowed(p,pack.amount,known));
+      check(canBuyPacks && pack);
       // A pending Ask to Buy can finish after another pack has already been requested.
       p.intents ??= {};
       const request = p.intents[pack.key] ??= {created:Date.now(),count:0};
@@ -463,7 +453,7 @@ async function account(db,uid,b,linked=false,sales=false,sandbox=false) {
     }
     view.pending = pending.filter(c => b.action !== "opened" || c.id !== b.id).slice(0,24);
     return {...view,bundleVersion:1,manualRoad:!!p.roadClaims,sandboxStore:sandbox && sales,last:receipt || null,daily:daily.get("count") || 0,
-      packAmounts,offers:sales && linked ? [...packs].filter(([,pack]) => allowed(p,pack.amount,known)).map(([id]) => id) : []};
+      packAmounts,offers:canBuyPacks ? [...packs.keys()] : []};
   });
 }
 
@@ -508,4 +498,4 @@ async function apple(db,uid,t,environment,allowReview=false) {
     return {ok:true};
   });
 }
-module.exports = {settle,account,apple,award,draw,fresh,pair,allowed,equippedLook,loadout};
+module.exports = {settle,account,apple,award,draw,fresh,pair,equippedLook,loadout};

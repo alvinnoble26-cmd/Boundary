@@ -7,6 +7,103 @@ using UnityEngine.SceneManagement;
 public sealed class ColiseumDeviceTests
 {
     [Test]
+    public void RepeatedClientProjectileSetupKeepsPhysicsOnTheServer()
+    {
+        var root = new GameObject("Projectile", typeof(Rigidbody), typeof(NetworkProjectilePhysics));
+        try
+        {
+            var body = root.GetComponent<Rigidbody>();
+            var projectile = root.GetComponent<NetworkProjectilePhysics>();
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            typeof(NetworkProjectilePhysics).GetField("body", flags).SetValue(projectile, body);
+            var setup = typeof(NetworkProjectilePhysics).GetMethod("SetServerSimulation", flags);
+            setup.Invoke(projectile, new object[] { false });
+            setup.Invoke(projectile, new object[] { false });
+            Assert.IsTrue(body.isKinematic);
+            Assert.AreEqual(RigidbodyInterpolation.None, body.interpolation);
+            setup.Invoke(projectile, new object[] { true });
+            Assert.IsFalse(body.isKinematic);
+            Assert.AreEqual(RigidbodyInterpolation.Interpolate, body.interpolation);
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [Test]
+    public void TouchSectorHighlightsImmediatelyAndReleasesOnlyItsOwnPointer()
+    {
+        var control = new GameObject("Slot", typeof(RectTransform), typeof(UnityEngine.UI.Button),
+            typeof(AbilityTouchTransferTarget));
+        try
+        {
+            var child = new GameObject("Touch surface", typeof(RectTransform), typeof(ColiseumTouchArc));
+            child.transform.SetParent(control.transform, false);
+            var arc = child.GetComponent<ColiseumTouchArc>();
+            var target = control.GetComponent<AbilityTouchTransferTarget>();
+            int redraws = 0, casts = 0;
+            target.Configure(() => casts++);
+            arc.RegisterDirtyVerticesCallback(() => redraws++);
+            var finger = new UnityEngine.EventSystems.PointerEventData(null) { pointerId = 4 };
+            target.OnPointerDown(finger);
+            Assert.AreEqual(1, redraws);
+            target.OnPointerUp(new UnityEngine.EventSystems.PointerEventData(null) { pointerId = 5 });
+            Assert.AreEqual(1, redraws);
+            target.OnPointerUp(finger);
+            Assert.AreEqual(2, redraws);
+            Assert.IsTrue(target.BeginTransferredTouch(6));
+            Assert.AreEqual(3, redraws);
+            target.CancelTransferredTouch();
+            Assert.AreEqual(4, redraws);
+            target.ReleaseTransferredTouch(6);
+            Assert.AreEqual(0, casts);
+        }
+        finally { Object.DestroyImmediate(control); }
+    }
+
+    [Test]
+    public void PacketTailFieldsStayInsideTheirSlice()
+    {
+        // Match the phone's short final rotation field, including zero-bit deltas.
+        const ulong pattern = 0xB62F4DA1CFE59307UL;
+        for (int offset=0; offset<8; offset++)
+        for (byte width=0; width<=64; width++)
+        {
+            int bytes = (offset + width + 7) / 8;
+            var data = new byte[bytes + 2];
+            for (int i=0; i<data.Length; i++) data[i] = 0xA5;
+            var expected = (byte[])data.Clone();
+            for (int bit=0; bit<width; bit++)
+            {
+                int index = 1 + (bit + offset) / 8, mask = 1 << ((bit + offset) % 8);
+                expected[index] = (byte)(((pattern >> bit) & 1) == 1 ?
+                    expected[index] | mask : expected[index] & ~mask);
+            }
+            using var writer = PurrNet.Packing.BitPackerPool.Get(new PurrNet.Transports.ByteData(data,1,bytes));
+            writer.SkipBits(offset);
+            writer.WriteBitsWithoutChecks(pattern,width);
+            CollectionAssert.AreEqual(expected,data);
+            var tight = new byte[bytes];
+            System.Array.Copy(data,1,tight,0,bytes);
+            using var reader = PurrNet.Packing.BitPackerPool.Get(tight);
+            reader.SkipBits(offset);
+            Assert.AreEqual(width == 64 ? pattern : pattern & ((1UL << width)-1), reader.ReadBits(width));
+            Assert.AreEqual(offset+width,reader.positionInBits);
+        }
+    }
+
+    [Test]
+    public void TruncatedPacketCannotConsumeAdjacentBytes()
+    {
+        using var packet = PurrNet.Packing.BitPackerPool.Get(new PurrNet.Transports.ByteData(new byte[32],4,1));
+        packet.SkipBits(5);
+        Assert.Throws<System.IndexOutOfRangeException>(() => packet.ReadBits(4));
+        Assert.Throws<System.IndexOutOfRangeException>(() => packet.WriteBitsWithoutChecks(0,4));
+        Assert.AreEqual(37,packet.positionInBits);
+        Assert.AreEqual(0UL,packet.ReadBits(3));
+        Assert.AreEqual(0UL,packet.ReadBits(0));
+    }
+
+    [Test]
     public void InfillBuildingsHaveDistinctFootprintsAndMatchingHulls()
     {
         var root = new GameObject("Building test");

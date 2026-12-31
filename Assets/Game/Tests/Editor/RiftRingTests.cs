@@ -68,6 +68,29 @@ public sealed class RiftRingTests
 
     [TestCase(1)]
     [TestCase(-1)]
+    public void LastTickTieAndLeadSwapRequireANewTwentySeconds(int side)
+    {
+        var round = new RiftRound();
+        round.Add(side, 10);
+        round.Resolve(100);
+        Assert.AreEqual(120d, round.endsAt);
+        round.Add(-side, 10);
+        round.Resolve(119.999);
+        Assert.Zero(round.endsAt);
+        round.Add(-side, 1);
+        round.Resolve(120);
+        Assert.AreEqual(140d, round.endsAt);
+        for (int i=0; i<20000; i++)
+        {
+            round.Resolve(120 + i/1000d);
+            Assert.Zero(round.winner);
+        }
+        round.Resolve(140);
+        Assert.AreEqual(-side, round.winner);
+    }
+
+    [TestCase(1)]
+    [TestCase(-1)]
     public void DeathRemovesOnlyTheFallenPlayersShare(int side)
     {
         var s = new RiftRound();

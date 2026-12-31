@@ -323,16 +323,28 @@ integration("server-filled Find Match CPU duels still award trophies",async t=>{
   await ref.update({active:false});
 });
 
-test("pack excess boundary, exact coverage and no spendable catalog",()=>{
-  const p=a.fresh();
-  p.earned=102199;
-  assert.equal(a.allowed(p,500),true);
-  assert.equal(a.allowed(p,2800),false);
-  p.earned++;
-  assert.equal(a.allowed(p,500),false);
-  p.earned=0;
-  p.owned=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins].map(x=>x.id);
-  assert.equal(a.allowed(p,500),false);
+integration("linked buyers keep all four packs with excess Shards or a complete collection",async()=>{
+  const uid=id(),ref=wallet(uid),p=a.fresh();
+  const products=[500,2600,5300,25000].map(n=>"com.alvin.entropy.shards."+n);
+  const read=(linked=true,sales=true)=>a.account(db,uid,{action:"read",manualRoad:true},linked,sales);
+  const reserve=(id,linked=true,sales=true)=>a.account(db,uid,{action:"intent",id,manualRoad:true},linked,sales);
+  await ref.create({...p,trophies:50000,earned:28163,roadClaims:[]});
+  assert.deepEqual((await read()).offers,products);
+  await ref.update({earned:200000,owned:[...catalog.shop,...catalog.skins].map(x=>x.id)});
+  for(const product of products) {
+    assert.deepEqual((await read()).offers,products);
+    const view=await reserve(product);
+    assert.deepEqual(view.offers,products);
+    assert.equal(view.paid,0);
+    assert.equal(view.earned,200000);
+  }
+  for(const [linked,sales] of [[true,false],[false,true]]) {
+    assert.deepEqual((await read(linked,sales)).offers,[]);
+    await assert.rejects(reserve(products[0],linked,sales));
+  }
+  await ref.update({review:true});
+  assert.deepEqual((await read()).offers,[]);
+  await assert.rejects(reserve(products[3]));
 });
 
 integration("refresh keeps eligible Shard packs after a 500 intent and each verified top-up",async()=>{
@@ -408,18 +420,17 @@ integration("32,000-Shard Vault requires a current offer and settles exactly onc
   require("./ascent-audit.cjs")({snapshot:end,ledger});
 });
 
-integration("Vault honors the 499-Shard cap and pending reservations across devices",async()=>{
+integration("the Vault stays available after the old excess limit and pending orders",async()=>{
   const uid=id(),ref=wallet(uid),productId="com.alvin.entropy.shards.25000";
   const stock=[...catalog.shop.filter(x=>!x.name.endsWith(" skin")),...catalog.skins].reduce((sum,x)=>sum+x.amount,0);
   const request=action=>a.account(db,uid,{action,id:productId,manualRoad:true},true,true,true);
-  await ref.set({...a.fresh(),sandboxTester:true,earned:stock-31500});
-  assert.ok(!(await request("read")).offers.includes(productId));
-  await assert.rejects(request("intent"));
-  await ref.update({earned:stock-31501});
-  assert.ok((await request("read")).offers.includes(productId));
-  const attempts=await Promise.allSettled([request("intent"),request("intent")]);
-  assert.equal(attempts.filter(x=>x.status==="fulfilled").length,1);
-  assert.deepEqual((await request("read")).offers,[]);
+  await ref.set({...a.fresh(),sandboxTester:true,earned:stock-2267});
+  for(const action of ["read","intent","read"]) {
+    const p=await request(action);
+    assert.ok(p.offers.includes(productId));
+    assert.equal(p.paid,0);
+  }
+  assert.equal((await ref.get()).get("intents.25000.count"),1);
 });
 
 integration("signed-in clients cannot read or mutate private records",async()=>{
@@ -570,7 +581,7 @@ integration("character purchases require exact Shard quotes and never consume a 
     for (let i=0;i<2;i++) await a.account(db,uid,{action:"buy",id,price,version:1});
   }
   const snapshot=await a.account(db,uid,{action:"read"},true,true);
-  assert.deepEqual(snapshot.offers,[]);
+  assert.deepEqual(snapshot.offers,[500,2600,5300,25000].map(n=>"com.alvin.entropy.shards."+n));
   assert.deepEqual([snapshot.earned,snapshot.paid,snapshot.choices],[38000,50000,10]);
   assert.deepEqual(snapshot.owned,["stripes","burponaut","flipshred","nova","ember"]);
   assert.equal((await wallet(uid).collection("ledger").get()).size,5);
@@ -695,31 +706,30 @@ test("choice credit never exceeds remaining designs and old balances are preserv
   assert.equal(p.choices,17);
 });
 
-integration("concurrent top-ups reserve inventory and stale holds expire without losing orders",async()=>{
+integration("concurrent intents keep all offers and only verified orders increase paid Shards",async()=>{
   const uid=id(),p=a.fresh();
   p.earned=102199;
   await wallet(uid).create(p);
   const productId="com.alvin.entropy.shards.500";
   const reserve=()=>a.account(db,uid,{action:"intent",id:productId},true,true);
-  const attempts=await Promise.allSettled([reserve(),reserve()]);
-  assert.equal(attempts.filter(x=>x.status==="fulfilled").length,1);
+  const requests=await Promise.all([reserve(),reserve()]);
+  assert.ok(requests.every(x=>x.offers.length===4 && x.paid===0));
   const state=(await wallet(uid).get()).data();
-  assert.equal(state.intents[500].count,1);
-  assert.equal(a.allowed(state,500),false);
-  assert.equal(a.allowed(state,500,new Set(),state.intents[500].holdUntil),true);
+  assert.equal(state.intents[500].count,2);
   await a.apple(db,uid,{productId,appAccountToken:p.token,quantity:1,type:"Consumable",
     bundleId:"com.alvin.entropy",environment:"Sandbox",purchaseDate:Date.now(),
     transactionId:String(Date.now())+"501"},"Sandbox");
   const q=await a.account(db,uid,{action:"read"},true,true);
   assert.equal(q.paid,500);
-  assert.deepEqual(q.offers,[]);
+  assert.equal(q.offers.length,4);
+  assert.equal((await wallet(uid).get()).get("intents.500.count"),1);
   const owner=id(), other=a.fresh();
   other.earned=catalog.shop.filter(x=>!x.name.endsWith(" skin")).reduce((sum,x)=>sum+x.amount,0)-1;
   await wallet(owner).create(other);
   const skins=db.collection("players").doc(owner).collection("skins");
   for (const x of catalog.skins.filter(x=>x.amount)) await skins.doc(x.id).create({owned:true});
   const ownerOffers=await a.account(db,owner,{action:"read"},true,true);
-  assert.deepEqual(ownerOffers.offers,[productId]);
+  assert.deepEqual(ownerOffers.offers,q.offers);
 });
 
 integration("current receipt can be opened despite a long pending queue, with no lost older rewards",async()=>{

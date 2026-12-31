@@ -329,7 +329,7 @@ public partial class PlayerAbilities
                         HitField(targets[i], AbilityId.Magnetar, 30f, aim * 13f);
                 BoundaryMatchController.Instance?.StarImpulse(fieldCaster, a, (b - a).normalized,
                     (b - a).magnitude, ColiseumCosmicAbility.MagnetarStarRadius, 35f);
-                CityFractureWorld.InScene(gameObject.scene)?.DisplaceLoose(CityImpactKind.Hollow,a,b-a,7f,58f,(b-a).magnitude);
+                CityFractureWorld.InScene(gameObject.scene)?.SurgeMagnetar(a,b,ColiseumCosmicAbility.MagnetarHitRadius);
                 CosmicSurge(a, b);
             }
             cosmicFields.Remove(key);
@@ -562,10 +562,11 @@ public partial class PlayerAbilities
     [ObserversRpc(runLocally:true)]
     private void CosmicSurge(Vector3 a, Vector3 b)
     {
+        if (!isServer) CityFractureWorld.InScene(gameObject.scene)?.SurgeMagnetar(a,b,ColiseumCosmicAbility.MagnetarHitRadius);
         if (Application.isBatchMode) return;
         AbilityFeedback.NoteCast(AbilityId.Magnetar,isOwner && fieldCaster && !fieldCaster.IsCpu,a);
         ColiseumAudio.FieldCue("MagnetarBlast",(a+b)*.5f);
-        ImpactJuice.Streak(a,b,Color.white,ColiseumResonancePillar.Orange,0.85f,0.38f);
+        CosmicFieldVisual.MagnetarDischarge(a,b);
     }
 
     internal bool LaunchDwarf(Vector3 from, Vector3 direction, bool enemy)

@@ -665,6 +665,18 @@ namespace PurrNet
             ApplyData(_lastReadData);
         }
 
+        internal bool TryReadDelta(BitPacker packet, int bitCount)
+        {
+            // Keep the previous baseline if a truncated or incompatible entry
+            // consumed a different number of bits than the sender declared.
+            int end = packet.positionInBits + bitCount;
+            var next = DeltaRead(packet, _lastReadData);
+            if (packet.positionInBits != end) return false;
+            _lastReadData = next;
+            ApplyData(next);
+            return true;
+        }
+
         NetworkTransformData DeltaRead(BitPacker packet, NetworkTransformData oldValue)
         {
             var pos = oldValue.position;

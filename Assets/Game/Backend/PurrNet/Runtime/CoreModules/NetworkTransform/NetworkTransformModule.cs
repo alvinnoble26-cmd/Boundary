@@ -64,8 +64,6 @@ namespace PurrNet.Modules
 
             using var packet = BitPackerPool.Get(data.packet);
 
-            packet.ResetPositionAndMode(true);
-
             int ntCount = default;
             NetworkID lastNid = default;
             PackedInt lastLen = default;
@@ -78,11 +76,12 @@ namespace PurrNet.Modules
                 DeltaPacker<PackedInt>.Read(packet, lastLen, ref length);
                 lastLen = length;
                 DeltaPacker<NetworkID>.Read(packet, lastNid, ref lastNid);
+                if (length.value < 0 || length.value > packet.RemainingBits) return;
 
                 if (_factory.TryGetIdentity(_scene, lastNid, out var identity) && identity is NetworkTransform nt &&
                     (!asServer || nt.IsControlling(player, false)))
                 {
-                    nt.DeltaRead(packet);
+                    if (!nt.TryReadDelta(packet, length.value)) return;
                 }
                 else packet.SkipBits(length);
             }

@@ -365,12 +365,17 @@ public sealed class AscentGalleryTests
             enabled=true;
             Tap(view,"REFRESH");
             yield return null;
-            Assert.AreEqual(3,Labels().Count(x=>x=="REFRESH OFFER"));
+            CollectionAssert.DoesNotContain(Labels(),"REFRESH OFFER");
+            Assert.AreEqual(3,Labels().Count(x=>x=="PACK CHANGED"));
             CollectionAssert.Contains(Labels(),"BUY FOR $0.49");
             Assert.AreEqual(1,Labels().Count(x=>x.StartsWith("BUY FOR ")));
+            Tap(view,"BACK");
+            yield return new WaitForSecondsRealtime(.35f);
             legacy=false;
-            Tap(view,"REFRESH");
+            Tap(view,"GET SHARDS");
             yield return null;
+            Assert.AreEqual(0,writes,"Reopening a stale wallet can read new payouts but must not buy a pack");
+            CollectionAssert.DoesNotContain(Labels(),"PACK CHANGED");
             CollectionAssert.Contains(Labels(),"BUY FOR $4.99");
             CollectionAssert.Contains(Labels(),"BUY FOR $2.49");
             CollectionAssert.Contains(Labels(),"BUY SHARDS (SANDBOX)");
@@ -383,7 +388,7 @@ public sealed class AscentGalleryTests
             yield return null;
             foreach(var label in new[]{"6,000 SHARDS","32,000 SHARDS","$4.99","$19.99"})
                 CollectionAssert.Contains(Labels(),label);
-            Assert.AreEqual(2,Labels().Count(x=>x=="OVER LIMIT"));
+            Assert.AreEqual(2,Labels().Count(x=>x=="NOT AVAILABLE"));
             CollectionAssert.Contains(Labels(),"BUY FOR $0.49");
             CollectionAssert.Contains(Labels(),"BUY FOR $2.49");
             Assert.AreEqual(2,Labels().Count(x=>x.StartsWith("BUY FOR ")));
@@ -425,14 +430,14 @@ public sealed class AscentGalleryTests
             Tap(pay); Tap(pay);
             Assert.AreEqual(1,writes);
             StringAssert.Contains("com.alvin.entropy.shards.500",lastIntent);
-            // A pending 500-Shard reservation can temporarily reduce the wallet's offers.
+            // A partial catalog must never become permission to buy a missing product.
             smallOnly=true;
             Tap(view,"REFRESH");
             yield return null;
             CollectionAssert.Contains(Labels(),"2,800 SHARDS");
             CollectionAssert.Contains(Labels(),"$2.49");
             CollectionAssert.DoesNotContain(Labels(),"BUY FOR $2.49");
-            Assert.AreEqual(3,Labels().Count(x=>x=="OVER LIMIT"));
+            Assert.AreEqual(3,Labels().Count(x=>x=="NOT AVAILABLE"));
             smallOnly=false;
             paid=500;
             foreach(var pack in new[]{"$0.49","$2.49","$4.99","$19.99"})

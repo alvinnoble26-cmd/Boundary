@@ -1100,14 +1100,49 @@ public sealed class CityFractureWorld : MonoBehaviour
         return false;
     }
 
+    private Collider[] surgeContacts = new Collider[128];
+    private readonly HashSet<int> surgePanels = new();
+
+    // Query the complete wire capsule once per surge. Multiple deck sections can share a panel.
+    // Only the server commits fracture state. Spatial Platforms are local replicas on every peer.
+    internal void SurgeMagnetar(Vector3 a, Vector3 b, float radius)
+    {
+        var director = BoundaryMatchController.Instance;
+        if (!ready || !director || !director.isSpawned || !Finite(a) || !Finite(b)) return;
+        var physics = gameObject.scene.GetPhysicsScene();
+        int count;
+        while ((count = physics.OverlapCapsule(a, b, radius, surgeContacts, CityShotAim.CoverMask,
+                   QueryTriggerInteraction.Ignore)) == surgeContacts.Length)
+            Array.Resize(ref surgeContacts, surgeContacts.Length * 2);
+
+        surgePanels.Clear();
+        for (int i = 0; i < count; i++)
+        {
+            var contact = surgeContacts[i];
+            surgeContacts[i] = null;
+            if (panelByCollider.TryGetValue(contact, out int panel)) surgePanels.Add(panel);
+            else if (contact.TryGetComponent<CityBaseScreen>(out var screen))
+            {
+                screen.gameObject.SetActive(false);
+                Destroy(screen.gameObject);
+            }
+        }
+        if (!director.isServer || !fallingRubble) return;
+        Bind(director);
+        Vector3 delta = b-a;
+        ApplyStrikeWithReserve(CityImpactKind.Hollow, a, delta.sqrMagnitude > .0001f ? delta.normalized : Vector3.up,
+            78f, null, delta.magnitude, false, radius);
+    }
+
     private int ApplyStrikeWithReserve(CityImpactKind kind, Vector3 origin, Vector3 direction, float force,
-        BoundaryPlayerState fighter, float requestedTravel, bool secondaryImpact)
+        BoundaryPlayerState fighter, float requestedTravel, bool secondaryImpact, float surgeRadius = 0)
     {
         int reserve = fallingRubble && (secondaryImpact || kind == CityImpactKind.Attract) ? DirectImpactReserve : 0;
-        float maxTravel=CityFractureRules.Reach(kind);
+        bool surge=surgeRadius>0;
+        float maxTravel=surge ? requestedTravel : CityFractureRules.Reach(kind);
         float travel=requestedTravel<0 ? maxTravel : Mathf.Clamp(requestedTravel,0,maxTravel);
         if (!fallingRubble && force>=24) BoundarySkyline.ServerStrikeBridges(match,kind,origin,direction,travel,force);
-        float radius=fallingRubble ? CityFractureRules.StructuralRadius(kind) : CityFractureRules.Radius(kind);
+        float radius=surge ? surgeRadius : fallingRubble ? CityFractureRules.StructuralRadius(kind) : CityFractureRules.Radius(kind);
         var query=new Bounds(origin,Vector3.zero);
         query.Encapsulate(origin+direction*travel);
         if (kind==CityImpactKind.Jet) query.Encapsulate(origin+Vector3.up*CityFractureRules.JetColumnHeight);
@@ -1153,7 +1188,7 @@ public sealed class CityFractureWorld : MonoBehaviour
         Bounds footing = demolition && kind == CityImpactKind.Hollow ? FlareFooting(fighter, direction) : default;
         if (fallingRubble && !secondaryImpact && kind!=CityImpactKind.Slice)
             ImpulseLoose(kind,origin,direction,demolition ? travel : 0,radius,force,now,fighter);
-        if (fallingRubble && !fieldPulse)
+        if (fallingRubble && !fieldPulse && !surge)
         {
             // Projectile and melee callers may already supply the contact point.
             // Only a traced beam/sweep may extend from its origin into the scene.
@@ -1186,7 +1221,18 @@ public sealed class CityFractureWorld : MonoBehaviour
             travel=0;
             query=new Bounds(origin,Vector3.one*radius*2);
         }
-        foreach (Sector sector in sectors)
+        if (surge)
+        {
+            foreach (int id in surgePanels)
+            {
+                var panel = panels[id];
+                if (panel.state.broken) continue;
+                float along = Mathf.Clamp(Vector3.Dot(panel.box.bounds.center-origin,direction),0,travel);
+                Vector3 probe = origin + direction*along;
+                hits.Add(new Candidate { panel=id, along=along, proximity=1f, contact=panel.Contact(probe) });
+            }
+        }
+        else foreach (Sector sector in sectors)
         {
             if (!sector.bounds.Intersects(query)) continue;
             foreach (int id in sector.panels)
@@ -1226,7 +1272,7 @@ public sealed class CityFractureWorld : MonoBehaviour
             }
         }
         hits.Sort();
-        int count=Mathf.Min(hits.Count,implosion ? 48 : CityFractureRules.Budget(kind)),broken=0;
+        int count=surge ? hits.Count : Mathf.Min(hits.Count,implosion ? 48 : CityFractureRules.Budget(kind)),broken=0;
         bool placedFoothold=false;
         for (int i=0;i<count;i++)
         {
@@ -1344,7 +1390,8 @@ public sealed class CityFractureWorld : MonoBehaviour
                     // The exposed face receives the pressure wave first, even when
                     // a fragment's centre lies far to the side on a broad panel.
                     Vector3 wave=kind==CityImpactKind.Repel ? hit.contact-origin : state.origin-origin;
-                    state.velocity=CityFractureRules.DebrisImpulse(kind,direction,wave,
+                    if (surge) wave=state.origin-(origin+direction*hit.along)+Vector3.up*.8f;
+                    state.velocity=CityFractureRules.DebrisImpulse(surge ? CityImpactKind.Repel : kind,direction,wave,
                         state.origin-hit.contact,state.size,force*tuning.ejectionSpeed,hit.proximity,splitSeed+j);
                     match.CityChunks[pieceSlot]=state;
                 }

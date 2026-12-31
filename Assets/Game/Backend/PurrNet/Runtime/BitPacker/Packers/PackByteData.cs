@@ -25,6 +25,8 @@ namespace PurrNet.Packing
                 return;
             }
 
+            if (length.value > packer.RemainingBits / 8)
+                throw new IndexOutOfRangeException("Byte data exceeds the packet.");
             byte[] buffer = new byte[length];
             packer.ReadBytes(buffer);
             data = new ByteData(buffer, 0, (int)length.value);

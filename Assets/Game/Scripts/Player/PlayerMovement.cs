@@ -238,6 +238,9 @@ private void ConfigurePhysicsAuthority()
     {
         rb.collisionDetectionMode = CollisionDetectionMode.Discrete;
         rb.isKinematic = true;
+        // City replicas already interpolate in NetworkTransform. A second
+        // physics interpolation can pull the body back to the last fixed pose.
+        if (BoundarySkyline.Enabled) rb.interpolation = RigidbodyInterpolation.None;
     }
 
     Debug.Log($"[Move] after: isOwner={isOwner} kinematic(after)={rb.isKinematic}");

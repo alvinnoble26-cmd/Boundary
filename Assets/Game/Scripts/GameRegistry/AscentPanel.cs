@@ -1050,7 +1050,8 @@ public sealed partial class AscentPanel : MonoBehaviour
     void OpenWallet()
     {
         if(!overlay) return;
-        bool opening=!wallet && Application.isPlaying && GalleryMotion;
+        bool entering=!wallet;
+        bool opening=entering && Application.isPlaying && GalleryMotion;
         Vector3 origin=opening ? walletLabel.transform.parent.position : Vector3.zero;
         Clear(wallet);
         page.gameObject.SetActive(false);
@@ -1088,7 +1089,7 @@ public sealed partial class AscentPanel : MonoBehaviour
         var store=SkinPurchaseManager.I;
         bool link=WalletReady && (user.storeState=="link" || (string.IsNullOrEmpty(user.storeState) &&
             FirebaseManager.I && FirebaseManager.I.CurrentUser?.IsAnonymous==true));
-        bool limited=false;
+        bool changed=false;
         int available=0;
         for(int i=0;i<AscentClient.Packs.Length;i++)
         {
@@ -1111,8 +1112,8 @@ public sealed partial class AscentPanel : MonoBehaviour
                 else if(link) reason="LINK TO BUY";
                 else if(user.storeState=="disabled") reason="SALES PAUSED";
                 else if(user.review) reason="UNDER REVIEW";
-                else if(!user.MatchesPack(pack)) reason="REFRESH OFFER";
-                else if(!PackOffered(pack)) { reason="OVER LIMIT"; limited=true; }
+                else if(!user.MatchesPack(pack)) { reason="PACK CHANGED"; changed=true; }
+                else if(!PackOffered(pack)) reason="NOT AVAILABLE";
                 else reason="PRICE UNAVAILABLE";
                 bool quoted=!string.IsNullOrWhiteSpace(price);
                 if(quoted) Text(shop,price,23,Snow,185,y+15,244,34);
@@ -1128,13 +1129,13 @@ public sealed partial class AscentPanel : MonoBehaviour
         if(busy) note="Checking your account and store prices...";
         else if(!WalletReady) note=WalletStatus;
         else if(store && store.PurchaseBusy) note="Checking your purchase...";
-        else if(limited && available>0) note="Pack limits depend on your balance, pending purchases and items left to unlock.";
+        else if(changed) note="Some packs are temporarily unavailable while their Shard amounts update.";
         else if(available>0) note=user.sandboxStore ? "Apple sandbox test. No real charge." : "One-time purchases. Shards are saved to your game account.";
         else if(link) note="Link your guest account to buy Shards.";
         else if(user.storeState=="disabled") note="Shard sales are turned off. You can still earn Shards by playing.";
         else if(Application.platform!=RuntimePlatform.IPhonePlayer) note="Apple purchases are available in the iOS app.";
         else if(user.review) note="Your purchases are under review. Contact support for help.";
-        else if(user.offers==null || user.offers.Length==0) note="Your balance or pending purchases cover the remaining items.";
+        else if(user.offers==null || user.offers.Length==0) note="No Shard packs are available for this account right now.";
         else note="Apple prices have not loaded. Refresh to request them again.";
         if(WalletReady && !busy && store && !link && user.storeState!="disabled")
             foreach(string pack in AscentClient.Packs)
@@ -1159,6 +1160,9 @@ public sealed partial class AscentPanel : MonoBehaviour
         ButtonAt(shop,busy ? "CHECKING..." : "REFRESH",refreshX,-257,refreshWidth,62,false,()=>_=Refresh(true));
         Text(wallet,"Play ranked 1v1 through Find Match. Daily rewards reset at midnight UTC. Practice and 2v2 give no rewards.",
             21,Mist,0,-381,1470,58);
+        // Recheck a cached quote once on entry. Rebuilding the open wallet must never loop
+        // or start checkout when the server disagrees with the advertised payout.
+        if(entering && changed && user.offers?.Length>0) _=Refresh();
     }
 
     void ConfirmPack(string pack,string price)

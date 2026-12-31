@@ -227,7 +227,9 @@ public class NetworkProjectilePhysics : MonoBehaviour
         if (body == null)
             return;
 
-        if (!simulate)
+        // Awake and Start can both configure a client replica. Unity rejects
+        // velocity writes once the first call has made the body kinematic.
+        if (!simulate && !body.isKinematic)
         {
             body.linearVelocity = Vector3.zero;
             body.angularVelocity = Vector3.zero;
@@ -241,6 +243,6 @@ public class NetworkProjectilePhysics : MonoBehaviour
         body.collisionDetectionMode = simulate
             ? CollisionDetectionMode.ContinuousDynamic
             : CollisionDetectionMode.ContinuousSpeculative;
-        body.interpolation = RigidbodyInterpolation.Interpolate;
+        body.interpolation = simulate ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
     }
 }

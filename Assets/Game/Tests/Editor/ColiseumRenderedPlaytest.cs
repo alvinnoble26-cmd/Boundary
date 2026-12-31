@@ -1178,6 +1178,21 @@ public static partial class ColiseumPlayScenarios
             yield return Until(() => rider.moveInput == Vector2.zero && rider.rb.linearVelocity.magnitude < .15f,
                 "Stick release did not stop the fighter", 1);
 
+            // The OS may suspend the match without ever sending a finger-up.
+            Finger(touch, 1, center, UnityEngine.InputSystem.TouchPhase.Began);
+            yield return null;
+            yield return null;
+            Finger(touch, 1, center + Vector2.right * radius, UnityEngine.InputSystem.TouchPhase.Moved);
+            yield return Until(() => rider.input.Move.x > .5f, "Stick did not engage again", 1);
+            GameManager.I.SendMessage("OnApplicationPause", true);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(Vector2.zero, rider.input.Move, "Suspension left the stick pressed");
+            Assert.Less(Vector2.Distance(center, stick.transform.position), 1f);
+            Finger(touch, 1, center, UnityEngine.InputSystem.TouchPhase.Canceled);
+            GameManager.I.SendMessage("OnApplicationPause", false);
+            yield return null;
+
             Place(rider, origin);
             yield return Until(() => rider.IsGrounded, "Missing jump deck", 2);
             wall = GameObject.CreatePrimitive(PrimitiveType.Cube);

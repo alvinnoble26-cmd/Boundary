@@ -713,7 +713,8 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
         }
         else
         {
-            GameManager.I.JoinAllocation(size, Environment.GetEnvironmentVariable("BOUNDARY_TEST_SEAT"), allocatedHost ?? "127.0.0.1", port, true, rift);
+            GameManager.I.JoinAllocation(size, Environment.GetEnvironmentVariable("BOUNDARY_TEST_SEAT"),
+                allocatedHost ?? "127.0.0.1", port, true, rift, cpuName: size == 2 && humans == 1 ? 17 : -1);
         }
 
         stage = "waiting for all assigned owners";
@@ -778,6 +779,51 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                     while (!File.Exists(peerCheckpoint+seat+".watch")) yield return null;
                 }
                 var pad=InputSystem.AddDevice<Gamepad>();
+                if (Rendered && Environment.GetEnvironmentVariable("BOUNDARY_TEST_RESPONSE") == "1")
+                {
+                    stage="owner view response";
+                    var view=actor.GetComponentInChildren<Cam>(true);
+                    var motor=actor.GetComponent<PlayerMovement>();
+                    while (!view.DrivesOwnerInput || GameManager.I.State != GameManager.GameState.Playing ||
+                           match.PhaseBreakFrozen || BoundaryMatchController.GameplayPaused || Time.timeScale == 0f)
+                        yield return null;
+                    yield return new WaitForSecondsRealtime(.5f);
+                    var eye=view.GameplayCamera.transform;
+                    var startEye=eye.position;
+                    var startBody=actor.transform.position;
+                    double pressedAt=Time.realtimeSinceStartupAsDouble;
+                    double firstEye=-1, firstBody=-1;
+                    int sampleFrame=Time.frameCount, firstFrame=-1;
+                    InputSystem.QueueStateEvent(pad,new GamepadState {leftStick=Vector2.up});
+                    while (Time.realtimeSinceStartupAsDouble-pressedAt<1.2)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        double ms=1000*(Time.realtimeSinceStartupAsDouble-pressedAt);
+                        if (firstEye<0 && Vector3.ProjectOnPlane(eye.position-startEye,Vector3.up).magnitude>.01f)
+                        {
+                            firstEye=ms;
+                            firstFrame=Time.frameCount-sampleFrame;
+                        }
+                        if (firstBody<0 && Vector3.ProjectOnPlane(actor.transform.position-startBody,Vector3.up).magnitude>.01f)
+                            firstBody=ms;
+                        if ((eye.position-actor.transform.position).sqrMagnitude>16f || !motor.rb.isKinematic)
+                        { Fail("owner view escaped its bounds or took physics authority"); yield break; }
+                        if (firstBody>=0 && ms>=700) break;
+                    }
+                    Debug.Log(Prefix+"RESPONSE view_ms="+firstEye.ToString("F1")+" frame="+firstFrame+
+                        " body_ms="+firstBody.ToString("F1"));
+                    if (firstEye<0 || firstFrame>2 || firstBody<0 || firstEye>=firstBody)
+                    { Fail("owner view waited for the server"); yield break; }
+                    InputSystem.QueueStateEvent(pad,new GamepadState());
+                    yield return new WaitForSecondsRealtime(1.2f);
+                    Cursor.lockState=CursorLockMode.None;
+                    var facing=eye.forward;
+                    view.swipe.SubmitLookDelta(Vector2.right*60f);
+                    yield return new WaitForEndOfFrame();
+                    float turn=Vector3.Angle(facing,eye.forward);
+                    Debug.Log(Prefix+"LOOK degrees="+turn.ToString("F1"));
+                    if (turn<2f) { Fail("look did not turn in the input frame"); yield break; }
+                }
                 InputSystem.QueueStateEvent(pad,new GamepadState {leftStick=Vector2.up});
                 yield return new WaitForSecondsRealtime(.8f);
                 if (Environment.GetEnvironmentVariable("BOUNDARY_TEST_DASH") == "1")
@@ -787,13 +833,22 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                     int before=GameManager.I.LocalAbilityUses(AbilityId.Dash);
                     double pressed=Time.realtimeSinceStartupAsDouble;
                     abilities.BasePress(AbilityId.Dash);
+                    double dispatch=Time.realtimeSinceStartupAsDouble-pressed;
+                    double lastFrame=pressed, longestFrame=0;
                     while (GameManager.I.LocalAbilityUses(AbilityId.Dash)==before &&
-                           Time.realtimeSinceStartupAsDouble-pressed < 3) yield return null;
+                           Time.realtimeSinceStartupAsDouble-pressed < 3)
+                    {
+                        yield return null;
+                        double now=Time.realtimeSinceStartupAsDouble;
+                        longestFrame=Math.Max(longestFrame,now-lastFrame);
+                        lastFrame=now;
+                    }
                     double elapsed=Time.realtimeSinceStartupAsDouble-pressed;
                     abilities.BasePress(AbilityId.Dash);
                     yield return new WaitForSecondsRealtime(.5f);
                     int casts=GameManager.I.LocalAbilityUses(AbilityId.Dash)-before;
                     Debug.Log(Prefix+"DASH acknowledged_ms="+(elapsed*1000).ToString("F1")+
+                        " dispatch_ms="+(dispatch*1000).ToString("F1")+" worst_frame_ms="+(longestFrame*1000).ToString("F1")+
                         " rtt_ms="+(net.tickModule.rtt*1000).ToString("F1")+" casts="+casts);
                     if (casts!=1 || elapsed>=3) { Fail("expected one confirmed Dash"); yield break; }
                 }

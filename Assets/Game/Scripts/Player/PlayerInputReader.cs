@@ -73,7 +73,9 @@ public class PlayerInputReader : NetworkBehaviour
     {
         if (!isOwner || !enabledActions) return;
         moveValue = move != null ? move.action.ReadValue<Vector2>() : Vector2.zero;
-        if (player && !isServer && BoundarySkyline.Enabled) player.SendOwnerInput();
+        // A rendered owner sends after Cam has applied this frame's touch yaw.
+        if (player && !isServer && BoundarySkyline.Enabled && (!ownerView || !ownerView.DrivesOwnerInput))
+            player.SendOwnerInput();
     }
 
     internal void ReleaseControls()
@@ -104,6 +106,7 @@ public class PlayerInputReader : NetworkBehaviour
     void OnJump(InputAction.CallbackContext ctx)
     {
         if (!isOwner || CinematicInputSuppressed) return;
+        if (!jumpQueued && player && !isServer) player.PreviewOwnerJump();
         jumpQueued = true;
     }
 

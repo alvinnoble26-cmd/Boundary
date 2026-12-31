@@ -87,7 +87,14 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 visual.stormBands[i]=visual.MakeLine("Infall filament",circle.Length,.17f);
             visual.line.enabled = false;
         }
-        if (field.ability == AbilityId.Magnetar || field.ability == AbilityId.AccretionJet) visual.line.positionCount=13;
+        if (field.ability == AbilityId.Magnetar)
+        {
+            visual.line.positionCount=33;
+            visual.stormBands=new[] { visual.MakeLine("Flux boundary", 35, .14f),
+                visual.MakeLine("Flux depth", 35, .14f), visual.MakeLine("Flux pulse", circle.Length, .2f) };
+            foreach (var band in visual.stormBands) band.enabled=false;
+        }
+        if (field.ability == AbilityId.AccretionJet) visual.line.positionCount=13;
         if (field.ability == AbilityId.AccretionJet)
         {
             visual.stormBands = new LineRenderer[3];
@@ -284,6 +291,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 if (f.paired)
                 {
                     to = second;
+                    DrawFluxBoundary(point, second, age, pulse);
                     if (!fieldActiveSound)
                     {
                         SfxManager.At(Fx.Anchor,second,.36f,44);
@@ -345,7 +353,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 {
                     float t=(float)i/(line.positionCount-1);
                     float phase=i*5.3f+Mathf.Floor(age*12f);
-                    float envelope=.42f*Mathf.Sin(t*Mathf.PI);
+                    float envelope=(.75f+.6f*pulse)*Mathf.Sin(t*Mathf.PI);
                     line.SetPosition(i,Vector3.Lerp(from,to,t)+
                         (across*Mathf.Sin(phase)+depth*Mathf.Cos(phase*1.3f))*envelope);
                 }
@@ -360,8 +368,80 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                     line.SetPosition(i, Vector3.Lerp(from,to,t) + arc * (Mathf.Sin(t*Mathf.PI) * 2f));
                 }
             }
-            line.widthMultiplier = 0.16f + pulse * 0.20f;
+            line.widthMultiplier = f.ability == AbilityId.Magnetar ? .46f + pulse*.38f : .16f + pulse*.20f;
         }
+    }
+
+    private void DrawFluxBoundary(Vector3 a, Vector3 b, float age, float pulse)
+    {
+        const float radius = ColiseumCosmicAbility.MagnetarHitRadius;
+        Vector3 axis = (b-a).sqrMagnitude > .0001f ? (b-a).normalized : Vector3.up;
+        Vector3 x = Vector3.Cross(axis, Mathf.Abs(axis.y)>.98f ? Vector3.right : Vector3.up).normalized;
+        Vector3 y = Vector3.Cross(axis,x);
+        core.localScale = Vector3.one * (1.45f + .5f*pulse);
+        ring.startColor = ring.endColor = line.startColor = Ice;
+        secondRing.startColor = secondRing.endColor = line.endColor = Ember;
+        ring.widthMultiplier = secondRing.widthMultiplier = .22f + .13f*pulse;
+        Circle(ring,a,x,y,radius);
+        Circle(secondRing,b,x,y,radius);
+        // Two perpendicular capsule outlines include the rounded damage zone beyond each pole.
+        for (int k=0;k<2;k++)
+        {
+            var edge=stormBands[k];
+            edge.enabled=true;
+            edge.startColor=edge.endColor=new Color(.43f,.83f,1f,.42f+.2f*pulse);
+            Vector3 side=k==0 ? x : y;
+            for (int i=0;i<=16;i++)
+            {
+                float angle=i*Mathf.PI/16;
+                Vector3 offset=(side*Mathf.Cos(angle)-axis*Mathf.Sin(angle))*radius;
+                edge.SetPosition(i,a+offset);
+                edge.SetPosition(17+i,b-offset);
+            }
+            edge.SetPosition(34,a+side*radius);
+        }
+        var wave=stormBands[2];
+        wave.enabled=true;
+        float t=Mathf.Repeat(age*.9f,1);
+        wave.startColor=wave.endColor=Color.Lerp(Ice,Ember,t);
+        Circle(wave,Vector3.Lerp(a,b,t),x,y,radius);
+    }
+
+    internal static void MagnetarDischarge(Vector3 a, Vector3 b)
+    {
+        const float radius=ColiseumCosmicAbility.MagnetarHitRadius;
+        Vector3 axis=(b-a).sqrMagnitude>.0001f ? (b-a).normalized : Vector3.up;
+        Vector3 x=Vector3.Cross(axis,Mathf.Abs(axis.y)>.98f ? Vector3.right : Vector3.up).normalized;
+        Vector3 y=Vector3.Cross(axis,x);
+        ImpactJuice.Streak(a,b,Color.white,Ice,3.2f,.52f);
+        int intervals=Mathf.Clamp(Mathf.CeilToInt(Vector3.Distance(a,b)/18f),1,8);
+        for (int i=0;i<=intervals;i++)
+        {
+            float t=i/(float)intervals;
+            Vector3 center=Vector3.Lerp(a,b,t);
+            Color color=Color.Lerp(Ice,Ember,t);
+            ImpactJuice.GroundBurst(center,axis,color,radius,.5f+.15f*t,2f);
+            ImpactJuice.Sparks(center,Vector3.up,color,Color.white,28,22f,105f,.18f,.64f);
+            for (int j=0;j<3;j++)
+            {
+                float angle=i*2.4f+j*2.0944f;
+                Vector3 ray=x*Mathf.Cos(angle)+y*Mathf.Sin(angle);
+                Vector3 knee=center+radius*(ray*.46f+axis*.14f);
+                ImpactJuice.Streak(center,knee,Color.white,color,.48f,.24f);
+                ImpactJuice.Streak(knee,center+ray*radius,color,Orchid,.29f,.34f);
+            }
+        }
+        var local=ImpactJuice.LocalPlayerRoot();
+        Vector3 near=a;
+        if (local)
+        {
+            near+=axis*Mathf.Clamp(Vector3.Dot(local.position-a,axis),0,Vector3.Distance(a,b));
+            float strength=Mathf.Clamp01(1f-Vector3.Distance(near,local.position)/40f);
+            if (strength>0) ImpactJuice.LocalShake(.32f,.16f*strength);
+        }
+        var bank=ColiseumAudio.Bank;
+        if (bank) ColiseumAudio.Play(bank.structureShatter,near,.76f,null);
+        SfxManager.PlayRepelExplosion(near);
     }
 
     internal static void Burst(AbilityId id, Vector3 point)

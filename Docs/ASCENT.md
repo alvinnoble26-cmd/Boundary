@@ -221,7 +221,7 @@ The server counts three Dyson victories, three Rift victories and five different
 
 For each starting tier, multiply the payout for each possible result by its probability and sum the five products. The five means are 28.15, 33.65, 58.25, 162.50 and 500 Shards. Swiping never changes the outcome. Every reward is committed before display and cannot be rerolled through a retry.
 
-For an account that starts without Sun Ducker, the probability of receiving it from eligible gameplay draws by draw `n` is `1 - 0.99^n`. That gives 67.88% after all 113 Road draws, up from 39.50% after 50. The free shop daily has its own Shard-only draw. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels. The wallet excludes retired suits from the remaining spendable inventory.
+For an account that starts without Sun Ducker, the probability of receiving it from eligible gameplay draws by draw `n` is `1 - 0.99^n`. That gives 67.88% after all 113 Road draws, up from 39.50% after 50. The free shop daily has its own Shard-only draw. Turtle and Solmolt can be collected at their milestones. Every other Shard item can be earned through eligible duels.
 
 | US price | Shards | Shards per dollar |
 | --- | --- | --- |
@@ -232,15 +232,15 @@ For an account that starts without Sun Ducker, the probability of receiving it f
 
 The 32,000-Shard Vault gives 2,000 more Shards than five 6,000 packs and costs $4.96 less at US prices. Cosmetic prices and gameplay earnings are unchanged.
 
-Get Shards always lists all four packs. StoreKit supplies the localized prices. A pack shows a Buy button only when the wallet offers it, confirms the displayed amount and the store has a current price. Otherwise the row explains why checkout is unavailable. After balances and holds, the three larger packs require at least 2,301, 5,501 and 31,501 Shards of remaining purchases respectively.
+Get Shards always lists all four packs. StoreKit supplies the localized prices. A pack shows a Buy button only when the wallet offers it, confirms the displayed amount and the store has a current price. Otherwise the row explains why checkout is unavailable. A linked player can buy any pack even if they own every cosmetic or have more Shards than they can currently spend. Guest accounts, sales pauses and account reviews still block checkout. TestFlight receipts on the production service still require the server-side sandbox tester designation.
 
 Keep Apple product suffixes and reservation keys `500`, `2600`, `5300` and `25000` in that order. The wallet response adds `packAmounts` in the same order, independent of filtered offers. Older clients ignore it. The new client checks the totals before checkout. The released 1.16 client needs no change. No saved wallet fields or multiplayer messages change. Pending orders keep their reservation keys and receive the increased amount on first delivery. Settled orders retain their original credit and refunds use that recorded credit.
 
 Before releasing this client, update `ascentRefund` then `ascentAccount` and match the three larger Apple product names, descriptions and review materials to their new totals. Keep the existing prices. If rolling back, preserve delivery of pending purchases and refund handling for both sets of totals.
 
-Verify regional prices, tax and availability in App Store Connect. Earned units are spent first. An offer can leave at most 499 excess units after covering all remaining stock. Never sell capsules or accelerate draws with payments.
+Verify regional prices, tax and availability in App Store Connect. Earned units are spent first. Extra Shards stay on the linked account for future purchases. Never sell capsules or accelerate draws with payments.
 
-The server subtracts current earned and paid balances, restored Apple ownership, free unlocks and top-up holds on other devices before offering a pack. A cancelled sheet's hold expires after two minutes. A later verified delivery is still honored, including a deferred Apple approval. Spending or acquiring items between intent and delayed approval can leave additional paid stock on an account. Keep that balance and withhold further offers. Paid pack sales remain off by default.
+The wallet lists and accepts the same four product IDs. It records each checkout intent without crediting Shards. Only a verified transaction for the matching account and product can deliver a pack. A cancelled sheet or another pending order does not hide packs. Each transaction can pay once, including after deferred approval. The client rechecks a stale payout once when opening the wallet and blocks mismatched amounts. Paid pack sales remain off by default.
 
 ## Prior validation before build 31
 

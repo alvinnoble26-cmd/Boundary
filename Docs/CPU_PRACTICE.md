@@ -14,6 +14,45 @@ The current team route keeps its request and response fields, seat format, RPCs 
 
 Roll out the updated client with a matching Linux server build, immutable image and approved Edgegap version update. The Firebase changes affect `teamMatch`, `provisionTeamMatch`, `cleanupTeamMatches` and `deletePlayerAccount`. Roll out cleanup and consumption before collecting hints. No change is required to the legacy v21 or v22 routes.
 
+### iPhone multiplayer follow-up, 31 December 2026
+
+The symbolicated 1.17 (43) crash stopped in `BitPacker.ReadBits` while reading a compressed NetworkTransform rotation. An unaligned read could fetch eight bytes at the end of a short buffer. PurrNet now checks the packet slice and uses byte operations at its tail. Transform entries must consume the declared bit count before they can change the replication baseline.
+
+Movement snapshots and ability confirmations share a reliable ordered channel. A lost packet can block both. LiteNetLib now retries the oldest missing packet once when the same acknowledgement bitmap confirms three later sequences. Repeated acknowledgements cannot schedule repeated early retries. The original timeout remains available. The wire format, RPCs, ownership, cooldowns and saved data are unchanged.
+
+The joining player's camera predicts steering and grounded jump onset locally. It uses the current look direction, caps prediction at 140 ms and limits total movement and Dash lead to 2.6 world units with an obstruction check. A delayed or denied action can still cause a visible correction. The server alone decides body motion, collisions, damage and results. The client requests Dash before creating effects, preloads the sound and lights up touch sectors on contact.
+
+Run `python3 tools/test-team-loopback.py /path/to/Boundary.app --response` with a Mac development build. Add `--humans 1` for the 50,000-trophy opponent. The default relay adds 60 ms each way, up to 12 ms jitter and 1% loss. The test checks local camera response before replicated movement, immediate turning, a kinematic client body, a shared round and one confirmed Dash across two attempts. Timing includes rendering and OS scheduling. Repeat on two phones over Wi-Fi and cellular, including a wall, a moving platform, jumping, a mid-cast interruption and a rematch.
+
+The phone needs a new client build. Ship the shared packet fixes and server-side retry with a new Linux dedicated-server build, immutable image and approved Edgegap version update. This follow-up has no Firebase changes. The placement rollout above is separate.
+
+#### Local validation
+
+Unity 6000.3.6f1 ran 38 EditMode checks across `ColiseumDeviceTests`, `BoundaryPlayerStateTests`, `ColiseumCombatKitTests` and the Black Hole gravity policy, including 520 packet width and alignment combinations. All passed. An additional transport check passed across 16 ordered and unordered channels, including repeated acknowledgements and sequence wraparound.
+
+The initial PlayMode run exposed a stale isolated joystick callback when a touchscreen disappeared. The stick now uses the scene's EventSystem. All 13 tests passed on the rerun with zero logged errors, exceptions or assertions. The run included the four search and resume scenarios below, `ResultRequeuesOnceWithModeSizeAndFreshAttempt`, `LoadingAndMotionWhilePaused`, `PhoneTouchAndSafeAreas`, `CustomJoystickSlide`, `TouchMovementAndJumps`, `ArenaDashSpeedAndDurations`, `PermanentActionsAndIntercept`, `TouchFiresBlasterOnRelease` and `TouchGravityWellRelease`. The gameplay checks used an isolated project with editor Firebase initialization bypassed and local test seats.
+
+Final rendered Mac development runs used a separate headless server. Times are individual samples in milliseconds, rounded to the nearest millisecond.
+
+| Opponent and simulated network | First local movement | Replicated body movement | Confirmed Dash |
+| --- | ---: | ---: | ---: |
+| Second client, 60 ms each way, ±12 ms jitter, 1% loss | 16 | 214 | 181 |
+| 50k opponent, 45 ms each way, ±5 ms jitter, 0.3% loss | 15 | 176 | 127 |
+| 50k opponent, 75 ms each way, three forced ordered packet drops | 15 | 227 | 176 |
+
+Each run turned the view 19.2° in the input frame, moved it on the first frame after stick input and recorded one accepted Dash. In the forced-loss test an initial retry took 526 ms before the transport change. Final retries took 200–226 ms. Earlier development runs saw Dash confirmation take up to 732 ms. These results do not establish a latency ceiling or measure physical iPhone rendering.
+
+Dedicated loopback matches finished with the same score on server and clients for Dyson 1v1, a four-client departure and rejoin, mixed 2v2 and Rift Rings through a 10–10 tie to 11–10. The physical device, a live allocation running this patch, mixed release builds and backgrounding across a real network change still need release testing.
+
+The Mac development player built successfully. Unity compiled 67 iOS player assemblies with the release feature define. This did not create a signed iPhone app. The isolated Linux x86-64 dedicated-server build succeeded with 31 warnings. Build logs include deprecated APIs and shader warnings. The running loopback servers used the Mac player in headless mode. Edgegap's API returned 200 for the enabled v23 version using `teams-v23-1.17-b42-4f4bd6d9`. No image or service was updated.
+
+#### Files changed in this follow-up
+
+* Packet handling changed in `ReliableChannel.cs`, `BitPacker.cs`, `PackByteData.cs`, `NetworkTransform.cs` and `NetworkTransformModule.cs`.
+* Movement and touch handling changed in `Cam.cs`, `PlayerInputReader.cs`, `PlayerMovement.cs`, `PlayerMovementCityInput.cs`, `ControlLayoutSettings.cs` and `FixedJoystickLayout.cs`.
+* Ability feedback and projectile setup changed in `PlayerAbilities.cs`, `PlayerAbilities.ColiseumKit.cs`, `SfxManager.cs` and `NetworkProjectilePhysics.cs`.
+* Validation changed in `MetroLoopbackSmoke.cs`, `ColiseumDeviceTests.cs`, `ColiseumRenderedPlaytest.cs`, `test-team-loopback.py` and this document.
+
 ### Find Match checks
 
 1. Open Boot, choose Rift Rings 1v1, then enter Dyson Practice while searching. Confirm the top-left timer continues. Tap it twice. Practice must continue, with one cancellation and no later transfer.

@@ -166,7 +166,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     }
 
     // The lower deck passes over the promenade; the west bend stays outside
-    // the tower on the middle ring. The level coach never yaws into its walkway.
+    // the tower on the middle ring. The coach follows the horizontal tangent while its deck stays level.
     public static Vector3 ExpressTrack(float fraction)
     {
         float t = Mathf.Clamp01(fraction);
@@ -182,11 +182,12 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         float t = Mathf.Clamp01(fraction);
         float along = Mathf.Lerp(7f, ExpressRun - 2.4f, t);
         float u = along / ExpressRun;
+        float bend = Mathf.SmoothStep(0, 1, (u-.52f)/.16f) * Mathf.SmoothStep(0, 1, (.94f-u)/.14f);
         Vector3 point = ExpressTrack(u) + ExpressSide * BerthOffset;
         // Ease into each landing with a level joint. The shoulder stays below
         // the level nose where the car cuts across the inside of a bend.
         float recess = Mathf.Min(1f, Mathf.Min(t / .14f, (1f - t) / .32f));
-        point.y = ExpressTrack(t).y - 1.55f * recess;
+        point.y = ExpressTrack(t).y - 1.55f * recess - 1.8f * bend;
         return point;
     }
 
@@ -199,11 +200,23 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 
     public static Vector3 ExpressPoint(double seconds) => ExpressPoint(ExpressCar, seconds);
 
-    public static Vector3 ExpressPoint(int car, double seconds)
+    public static Vector3 ExpressPoint(int car, double seconds) => ExpressPose(car, seconds, out _);
+
+    private static Quaternion RailYaw(Vector3 tangent) =>
+        Quaternion.LookRotation(Vector3.Cross(tangent, Vector3.up));
+
+    private static Quaternion OrbitYaw(float u) =>
+        RailYaw(ExpressOrbit(Mathf.Max(0, u-.001f)) - ExpressOrbit(Mathf.Min(1, u+.001f)));
+
+    private static Vector3 ExpressPose(int car, double seconds, out Quaternion facing)
     {
         double phase = ExpressPhase(car, seconds);
         if (phase <= ExpressUpperArrival)
-            return ExpressTrack(Mathf.SmoothStep(0, 1, (float)((phase - ExpressDwellSeconds) / ExpressTravelSeconds)));
+        {
+            float progress = Mathf.SmoothStep(0, 1, (float)((phase - ExpressDwellSeconds) / ExpressTravelSeconds));
+            facing = RailYaw(ExpressTrack(progress+.001f) - ExpressTrack(progress-.001f));
+            return ExpressTrack(progress);
+        }
 
         // Rise clear of the station, circle the skyline, then settle level at the west berth.
         float t = (float)((phase - ExpressUpperArrival - ExpressDwellSeconds) * ExpressSpeedMultiplier);
@@ -213,15 +226,22 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         if (t <= 3f)
         {
             // A short impulse off the charged plate, then brake into the overhead rails.
+            // Turn in the open shaft, clear of the station. The long cabin axis is local X.
+            facing = Quaternion.Slerp(ExpressYaw, OrbitYaw(0), Mathf.SmoothStep(0,1,(t-.8f)/2.2f));
             float uJump = t / 3f;
             float rise = 1f - (1f - uJump) * (1f - uJump) * (1f - uJump);
             return Vector3.Lerp(high, departure, rise);
         }
-        if (t >= 40f) return Vector3.Lerp(arrival, low, Mathf.SmoothStep(0, 1, (t - 40f) / 4f));
+        if (t >= 40f)
+        {
+            facing = Quaternion.Slerp(OrbitYaw(1), ExpressYaw, Mathf.SmoothStep(0,1,(t-40f)/2f));
+            return Vector3.Lerp(arrival, low, Mathf.SmoothStep(0, 1, (t - 40f) / 4f));
+        }
 
         // Two seconds of acceleration and braking, with constant cruise speed between.
         float s = t - 3f;
         float u = (s < 2 ? s * s / 4 : s > 35 ? 35 - (37 - s) * (37 - s) / 4 : s - 1) / 35f;
+        facing = OrbitYaw(u);
         return ExpressOrbit(u);
     }
 
@@ -545,7 +565,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             foreach (int side in BothSides)
             {
                 Vector3 shaft = dock + ExpressHeading * (side * 6f) - ExpressSide * 4.7f;
-                Vector3 top = shaft + Vector3.up * (63.25f - shaft.y);
+                // Flare the guideposts away from the rotating deck at the top of each lift.
+                Vector3 top = shaft + Vector3.up * (63.25f - shaft.y) - ExpressSide * 9f;
                 geo.RailBeam(shaft, top, .44f, ColiseumFinish.Slate);
                 Vector3 trim = ExpressSide * .24f;
                 geo.RailBeam(shaft + trim, top + trim, .14f, ColiseumFinish.Magenta);
@@ -809,8 +830,8 @@ public sealed class ColiseumHoverBus : MonoBehaviour
         {
             bool express = i >= ExpressCar;
             float angle = express ? 0f : AngleAt(i, time);
-            Vector3 center = express ? ExpressPoint(i, time) : ColiseumGeometry.Polar(angle, Radius, DeckY);
-            Quaternion facing = express ? ExpressYaw : Quaternion.Euler(0, angle, 0);
+            Quaternion facing = Quaternion.Euler(0, angle, 0);
+            Vector3 center = express ? ExpressPose(i, time, out facing) : ColiseumGeometry.Polar(angle, Radius, DeckY);
             Pose next = new Pose(transform.TransformPoint(center), transform.rotation * facing);
             beforePrevious[i] = continuous ? previous[i] : next;
             previous[i] = continuous ? current[i] : next;
@@ -821,6 +842,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
             if (continuous && Application.isPlaying && express)
             {
                 cars[i].position = next.position;
+                cars[i].rotation = next.rotation;
             }
             else if (continuous && Application.isPlaying)
             {

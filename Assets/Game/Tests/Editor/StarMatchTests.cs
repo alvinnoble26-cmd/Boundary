@@ -569,6 +569,103 @@ public static partial class ColiseumPlayScenarios
         }
     }
 
+    public static IEnumerator RiftRooftopsRelocate()
+    {
+        yield return StartHost(liveCombat:true, rift:true);
+        var match = BoundaryMatchController.Instance;
+        yield return Until(() => match.Rings.active, "No Rift site", 5f);
+        Object.FindFirstObjectByType<BoundaryCpuController>().enabled = false;
+        var field = typeof(BoundaryMatchController).GetField("ringRoof", PrivateInstance);
+        var sites = new System.Collections.Generic.HashSet<Vector3>();
+        for (int group = 0; group < 4; group++)
+        {
+            int roofs = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                if (group != 0 || i != 0) Server(match, "AnnounceRing", match.NetworkTime, false);
+                Assert.IsTrue(sites.Add(match.Rings.site), "Repeated site");
+                if (!(field.GetValue(match) is Collider roof)) continue;
+                roofs++;
+                Assert.IsTrue(Physics.Raycast(match.Rings.site, Vector3.down, out var floor, 2f, Ground));
+                Assert.AreSame(roof, floor.collider);
+                Assert.Greater(floor.point.y, 20f);
+            }
+            Assert.AreEqual(2, roofs);
+        }
+        var city = CityFractureWorld.InScene(match.gameObject.scene);
+        for (int i = 0; i < 5 && !((Collider)field.GetValue(match)); i++)
+            Server(match, "AnnounceRing", match.NetworkTime, false);
+        foreach (bool open in new[] { false, true })
+        {
+            var before = match.Rings;
+            var support = (Collider)field.GetValue(match);
+            Assert.IsTrue(support);
+            if (open)
+            {
+                before.opensAt = match.NetworkTime;
+                typeof(BoundaryMatchController).GetField("rings", PrivateInstance).SetValue(match, before);
+                Place(rider, before.site - Vector3.up * 1.35f);
+            }
+            Server(city, "SurgeMagnetar", before.site, before.site + Vector3.up, 14f);
+            yield return Until(() => match.Rings.sequence > before.sequence, "Broken roof kept its ring", 2f);
+            Assert.IsFalse(support && support.enabled && support.gameObject.activeInHierarchy);
+            Assert.AreNotEqual(before.site, match.Rings.site);
+            Assert.IsTrue((Collider)field.GetValue(match));
+            Assert.Greater(match.Rings.opensAt, match.NetworkTime);
+            Assert.Zero(match.Rings.Cyan);
+        }
+    }
+
+    public static IEnumerator DysonFallsAndRelocates()
+    {
+        yield return StartHost(liveCombat:true);
+        var match = BoundaryMatchController.Instance;
+        yield return Until(() => match.Stars.active, "No Dyson", 5f);
+        Object.FindFirstObjectByType<BoundaryCpuController>().enabled = false;
+        bool OnDistrictRoof()
+        {
+            foreach (var top in ColiseumUndercity.DistrictRoofs)
+                if ((match.Stars.ship - top - Vector3.up * 4.96f).sqrMagnitude < .04f) return true;
+            return false;
+        }
+        for (int i = 0; i < 40 && !OnDistrictRoof(); i++) Server(match, "SpawnStars");
+        Assert.IsTrue(OnDistrictRoof());
+        var start = match.Stars;
+        Server(CityFractureWorld.InScene(match.gameObject.scene), "SurgeMagnetar",
+            start.ship, start.ship + Vector3.up, 16f);
+        yield return Until(() => match.Stars.ship.y < start.ship.y - .45f, "Dyson did not fall", 2f);
+        Assert.Less(start.ship.y - match.Stars.ship.y, 2f);
+        // Place a lower ledge in the gap, then break that support too.
+        var ledge = new GameObject("Lower Dyson landing") { layer = 3 };
+        try
+        {
+            ledge.transform.position = match.Stars.ship - Vector3.up * 6f;
+            var surface = ledge.AddComponent<BoxCollider>();
+            surface.size = new Vector3(14f, 1f, 14f);
+            Physics.SyncTransforms();
+            var support = typeof(BoundaryMatchController).GetField("dysonSupport", PrivateInstance);
+            yield return Until(() => ReferenceEquals(support.GetValue(match), surface), "Dyson missed lower ledge", 2f);
+            float resting = match.Stars.ship.y;
+            yield return new WaitForFixedUpdate();
+            Assert.AreEqual(resting, match.Stars.ship.y, .001f);
+            surface.enabled = false;
+            yield return Until(() => match.Stars.ship.y < resting, "Second fall did not start", 2f);
+        }
+        finally { Object.Destroy(ledge); }
+        var nearVoid = match.Stars;
+        nearVoid.ship.y = StarMatchState.LowerLimitAt(nearVoid.ship) + 6f;
+        nearVoid.cyanScore = 1;
+        nearVoid.carrier = 1;
+        nearVoid.bubble = false;
+        typeof(BoundaryMatchController).GetField("round", PrivateInstance).SetValue(match, nearVoid);
+        yield return Until(() => match.Stars.ship.y > 20f, "Dyson did not relocate", 2f);
+        Assert.Greater(Vector3.ProjectOnPlane(match.Stars.ship - start.ship, Vector3.up).magnitude, 15f);
+        Assert.AreEqual(1, match.Stars.cyanScore);
+        Assert.Zero(match.Stars.orangeScore);
+        Assert.AreEqual(1, match.Stars.carrier);
+        Assert.IsFalse(match.Stars.energized);
+    }
+
     public static IEnumerator DysonSpawnsOnDistantRoofsAtDifferentHeights()
     {
         yield return StartHost(liveCombat: true);
@@ -1336,6 +1433,41 @@ public static partial class ColiseumPlayScenarios
         Color tint = outline.GetColor("_OutlineColor");
         Assert.Greater(expectedSide > 0 ? tint.b : tint.r, 1f);
         Assert.AreEqual(expectedSide > 0, tint.b > tint.r);
+    }
+
+    public static IEnumerator RiftVictoryNeedsFullHold()
+    {
+        yield return StartHost(liveCombat:true, rift:true);
+        var match=BoundaryMatchController.Instance;
+        yield return Until(()=>match.Rings.active,"No Rift round",5);
+        Object.FindFirstObjectByType<BoundaryCpuController>().enabled=false;
+        var field=typeof(BoundaryMatchController).GetField("rings",PrivateInstance);
+        var state=match.Rings;
+        state.cyan1=10;
+        state.orange1=9;
+        state.Resolve(match.NetworkTime-19.9);
+        state.orange1=10;
+        state.Resolve(match.NetworkTime);
+        state.opensAt=match.NetworkTime+.35;
+        field.SetValue(match,state);
+        Place(rider,state.site-Vector3.up*1.35f);
+        double before=match.NetworkTime;
+        yield return Until(()=>match.Rings.leader==1,"No fresh lead after tie",3);
+        double deadline=match.Rings.endsAt;
+        Assert.GreaterOrEqual(deadline-before,20d);
+        Assert.LessOrEqual(deadline-match.NetworkTime,20d);
+        yield return Until(()=>
+        {
+            Assert.AreEqual(deadline,match.Rings.endsAt);
+            if (match.NetworkTime<deadline)
+            {
+                Assert.Zero(match.Rings.winner);
+                Assert.AreEqual(GameManager.MatchResult.None,GameManager.I.lastMatchResult);
+            }
+            return match.Rings.winner!=0;
+        },"No victory at the end of the hold",25);
+        Assert.AreEqual(1,match.Rings.winner);
+        Assert.That(match.NetworkTime-deadline,Is.InRange(0d,.5d));
     }
 
     public static IEnumerator RiftRingRound()

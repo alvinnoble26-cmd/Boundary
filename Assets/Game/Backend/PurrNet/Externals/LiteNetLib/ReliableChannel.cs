@@ -9,6 +9,7 @@ namespace LiteNetLib
             private NetPacket _packet;
             private long _timeStamp;
             private bool _isSent;
+            private bool _retried;
 
             public override string ToString()
             {
@@ -18,6 +19,15 @@ namespace LiteNetLib
             public void Init(NetPacket packet)
             {
                 _packet = packet;
+                _isSent = false;
+                _retried = false;
+            }
+
+            public void ScheduleEarlyRetry()
+            {
+                // Duplicate ACKs and subsequent gaps must not trigger a retry loop.
+                if (_packet == null || !_isSent || _retried) return;
+                _retried = true;
                 _isSent = false;
             }
 
@@ -33,6 +43,7 @@ namespace LiteNetLib
                     double packetHoldTime = currentTime - _timeStamp;
                     if (packetHoldTime < resendDelay)
                         return true;
+                    _retried = true;
                     NetDebug.Write($"[RC]Resend: {packetHoldTime} > {resendDelay}");
                 }
 
@@ -127,6 +138,7 @@ namespace LiteNetLib
             byte[] acksData = packet.RawData;
             lock (_pendingPackets)
             {
+                int newerAcks = 0;
                 for (int pendingSeq = _localWindowStart;
                      pendingSeq != _localSeqence;
                      pendingSeq = (pendingSeq + 1) % NetConstants.MaxSequence)
@@ -158,6 +170,12 @@ namespace LiteNetLib
                     {
                         //Move window
                         _localWindowStart = (_localWindowStart + 1) % NetConstants.MaxSequence;
+                    }
+                    else if (_ordered && ++newerAcks == 3)
+                    {
+                        // This bitmap confirms three distinct packets beyond a gap.
+                        // Retry just the blocking sequence on the normal send tick.
+                        _pendingPackets[_localWindowStart % _windowSize].ScheduleEarlyRetry();
                     }
 
                     //clear packet

@@ -97,7 +97,8 @@ public partial class PlayerMovement
         float now = Time.unscaledTime;
         stick = Vector2.ClampMagnitude(stick, 1f);
         bool edge = jumpSequence != sentJumpSequence || jumpHeld != sentHeld ||
-            (stick.sqrMagnitude < .0001f) != (sentStick.sqrMagnitude < .0001f);
+            (stick.sqrMagnitude < .0001f) != (sentStick.sqrMagnitude < .0001f) ||
+            (stick - sentStick).sqrMagnitude > .64f || Mathf.Abs(Mathf.DeltaAngle(yaw, sentYaw)) > 12f;
         // Reserve half an interval for a tap, start or stop. Ordinary stick and
         // camera motion remain limited to 20 Hz. Never exceed the server gate.
         if (now < nextSend && (!edge || now - lastSend < CityInputInterval * .5f)) return;
@@ -119,6 +120,7 @@ public partial class PlayerMovement
 
     protected override void OnOwnerChanged(PlayerID? oldOwner, PlayerID? newOwner, bool asServer)
     {
+        ResetOwnerPrediction();
         hasReceived = hasSent = receivedJump = receivedHeld = false;
         sendSequence = receiveSequence = jumpSequence = receivedJumpSequence = sentJumpSequence = 0;
         receivedStick = Vector2.zero;
@@ -126,6 +128,7 @@ public partial class PlayerMovement
 
     protected override void OnDespawned()
     {
+        ResetOwnerPrediction();
         hasReceived = hasSent = receivedJump = receivedHeld = false;
         receivedStick = Vector2.zero;
     }
@@ -133,7 +136,10 @@ public partial class PlayerMovement
     [TargetRpc]
     private void PlayCityJump(PlayerID target)
     {
-        if (isOwner && !isServer) SfxManager.PlayLocalJump(transform.position);
+        if (isOwner && !isServer && Time.unscaledTime - predictedJumpTime > .75f)
+            SfxManager.PlayLocalJump(transform.position);
+        // Acknowledgement can arrive before the interpolated body starts rising.
+        // Let the actual height consume the preview rather than snapping down.
     }
 #endif
 
@@ -156,6 +162,7 @@ public partial class PlayerMovement
     internal void ReleaseOwnerInput()
     {
         if (!isOwner || IsCpuControlled) return;
+        ResetOwnerPrediction();
         jumpRequested = false;
         smoothedMoveInput = moveInput = Vector2.zero;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
@@ -165,6 +172,96 @@ public partial class PlayerMovement
         SubmitCityInput(Vector2.zero, viewYaw, false, false);
         hasSent = false;
 #endif
+    }
+
+    // Only the local eye follows this motor. PurrNet retains the authoritative
+    // body, collider, replicated velocity and all gameplay queries.
+    private Vector3 viewPosition, viewVelocity, lastBody;
+    private float predictedJumpTime = float.NegativeInfinity;
+    private float jumpOriginY, viewHorizon;
+    private bool predictingTravel;
+
+    private void ResetOwnerPrediction()
+    {
+        predictingTravel = false;
+        predictedJumpTime = float.NegativeInfinity;
+        viewHorizon = 0f;
+    }
+
+    private bool CanPredictTravel => UseCityReplica && isOwner && !IsCpuControlled && input && rb &&
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        OccupiedTransitLine < 0 &&
+#endif
+        !IsStunned && !MovementSuppressed && !IsPracticeAutopilot && !ColiseumRideActive &&
+        !(boundaryState && boundaryState.Respawning) && !BoundaryMatchController.GameplayPaused &&
+        !(BoundaryMatchController.Instance && BoundaryMatchController.Instance.PhaseBreakFrozen) &&
+        !VictoryCinematic.BlocksMatchInput && Time.timeScale > 0f;
+
+    internal void PreviewOwnerJump()
+    {
+        if (!CanPredictTravel || !IsGrounded || Time.unscaledTime - predictedJumpTime < .3f) return;
+        predictedJumpTime = Time.unscaledTime;
+        jumpOriginY = transform.position.y;
+        SfxManager.PlayLocalJump(transform.position);
+    }
+
+    internal Vector3 OwnerViewOffset()
+    {
+        float dt = Time.unscaledDeltaTime;
+        Vector3 body = transform.position;
+        if (!CanPredictTravel || dt > .1f || dt <= 0f ||
+            (predictingTravel && (body - lastBody).sqrMagnitude > 25f))
+        {
+            ResetOwnerPrediction();
+            return Vector3.zero;
+        }
+
+        // Predict through one measured round trip plus half a stick interval.
+        // Filter jitter and bound the displacement even when the link stalls.
+        float rtt = networkManager.tickModule == null ? 0f : (float)networkManager.tickModule.rtt;
+        float horizon = Mathf.Clamp(rtt + CityInputInterval * .5f, .045f, .14f);
+        viewHorizon = viewHorizon == 0f ? horizon : Mathf.Lerp(viewHorizon, horizon, 3f * dt);
+        Vector2 stick = Vector2.ClampMagnitude(input.Move, 1f);
+        float travel = Mathf.InverseLerp(deadzone, 1f, stick.magnitude);
+        Vector3 planar = Vector3.ProjectOnPlane(WorldVelocity, Vector3.up);
+        // Never ease a knockback, ride or server Dash back towards walking speed.
+        if (planar.sqrMagnitude > GroundSpeedCap * GroundSpeedCap * 1.69f)
+        {
+            predictingTravel = false;
+            return Vector3.zero;
+        }
+        if (!predictingTravel)
+        {
+            viewPosition = body;
+            viewVelocity = travel > 0f ? Vector3.ClampMagnitude(planar, GroundSpeedCap) : Vector3.zero;
+            predictingTravel = travel > 0f;
+        }
+        lastBody = body;
+        Vector3 direction = Quaternion.Euler(0f, FacingYaw, 0f) * new Vector3(stick.x, 0f, stick.y).normalized;
+        float speed = GroundSpeedCap * travel * Mathf.Lerp(.65f, 1f, travel);
+        float drive = IsGrounded ? acceleration * Mathf.Lerp(.4f, 1f, travel) : airborneAcceleration;
+        float stop = IsGrounded ? Mathf.Max(deceleration, groundedStopDeceleration) : airborneStopDeceleration;
+        viewVelocity = Vector3.MoveTowards(viewVelocity, direction * speed,
+            dt * (travel > 0f ? drive : stop + viewVelocity.magnitude * rb.linearDamping));
+        viewPosition += viewVelocity * dt;
+        viewPosition.y = body.y;
+        // Ease error out instead of following individual snapshot arrivals.
+        // When steering ends the target converges back to the actual body.
+        Vector3 target = body + viewVelocity * viewHorizon;
+        viewPosition = Vector3.Lerp(viewPosition, target, 1f - Mathf.Exp(-14f * dt));
+        viewPosition = body + Vector3.ClampMagnitude(viewPosition - body, 2.4f);
+        Vector3 offset = viewPosition - body;
+        if (travel <= 0f && viewVelocity.sqrMagnitude < .01f && offset.sqrMagnitude < .001f)
+            predictingTravel = false;
+        float age = Time.unscaledTime - predictedJumpTime;
+        if (age < .32f)
+        {
+            float t = Mathf.Min(age + dt, viewHorizon);
+            float lift = jumpForce / rb.mass * t + .5f * GravityY * t * t;
+            offset.y = Mathf.Clamp(lift - (body.y - jumpOriginY), 0f, 1.35f) *
+                (1f - Mathf.SmoothStep(0f, 1f, (age - .17f) / .15f));
+        }
+        return offset;
     }
 
     private void CollectCityInput()

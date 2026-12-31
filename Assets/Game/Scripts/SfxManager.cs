@@ -56,7 +56,13 @@ public partial class SfxManager : MonoBehaviour
         source.playOnAwake = false;
         source.spatialBlend = 0f;
         if (!Application.isBatchMode)
+        {
             deathImpact = Resources.Load<AudioClip>("Boundary/DeathImpact");
+            Resources.LoadAsync<AudioClip>("Boundary/DashRush").completed += request =>
+            {
+                if (this) dashRush = ((ResourceRequest)request).asset as AudioClip;
+            };
+        }
 
         GameObject voidEmitter = new GameObject("Void Loop SFX", typeof(AudioSource));
         voidEmitter.transform.SetParent(transform, false);
@@ -225,7 +231,6 @@ public partial class SfxManager : MonoBehaviour
     public static void PlayDash(Vector3 position)
     {
         if (I == null) return;
-        if (!I.dashRush) I.dashRush = Resources.Load<AudioClip>("Boundary/DashRush");
         I.PlayWorld(I.dashRush ? I.dashRush : I.dash38, position, .72f, -1f, AbilitySoundMaxDistance);
     }
 

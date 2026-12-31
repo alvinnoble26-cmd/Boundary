@@ -79,6 +79,7 @@ public sealed class BaseAbility : MonoBehaviour, IAbility
             Vector3 visualPosition = center + platform.transform.up * (PlatformThickness * 0.5f + 0.002f);
             var visual = BaseAbilityVisual.Spawn(visualPosition, PlatformRadius, lifetime, playCastSound);
             visual.transform.rotation = platform.transform.rotation;
+            visual.transform.SetParent(platform.transform, true);
         }
 
         Destroy(platform, lifetime);

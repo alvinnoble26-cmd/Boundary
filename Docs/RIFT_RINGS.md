@@ -24,12 +24,17 @@ that rises in pitch each second. The leader's color frames HOLD THE LEAD or
 STOP THE HOLD. Losing the lead stops the warning immediately. The enlarged
 number and callout remain visible with motion and screen flashes disabled.
 
-The server shuffles twenty deck sites without repeating the last site at the
-start of a new cycle. A violet preview marks the next site for five seconds.
-Each site has a permanent 7.2-meter jade alloy landing with a gold rim.
-Grapple to it or stand on it to collect the ring even after a blast destroys
-the surrounding walkway. The landing stays in place after pickup.
-When the ring turns gold, standing anywhere on the landing collects it.
+The server randomly assigns two of every five regular spawns to intact district
+roofs (40%). The other three use the shuffled pool of twenty permanent jade
+landings. Each placement has a five-second violet preview. When the ring turns
+gold, standing within the pickup circle collects it.
+
+Destroying the roof under a preview or live ring moves it to another intact
+roof and restarts the preview. This replacement keeps the same spawn slot and
+leaves the hold clock and scores alone. If no suitable roof remains, the ring
+uses a permanent landing. Those landings survive damage to nearby walkways.
+The tutorial keeps its fixed locations.
+
 The server checks the player's horizontal center against the landing radius
 (3.6 meters, or 2.3 meters on the second tutorial pad) and still checks
 height and cover. Dropped rings keep their contact pickup. A platform pickup starts the next

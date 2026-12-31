@@ -141,6 +141,9 @@ public sealed partial class BoundaryMatchController
     private readonly Vector3[] lastRingPositions = new Vector3[4];
     private System.Random ringRandom;
     private int nextSite, occupiedSeats;
+    private readonly int[] roofOrder = new int[ColiseumUndercity.DistrictRoofs.Length];
+    private int nextRoof, slotsLeft, roofsLeft;
+    private Collider ringRoof;
     private RiftRound rings;
     public RiftRound Rings => isServer ? rings : ringState.value;
     public int LooseRingCount => looseRings.Count;
@@ -148,6 +151,7 @@ public sealed partial class BoundaryMatchController
 
     private void ResetRings()
     {
+        ringRoof = null;
         rings = default;
         ringState.value = default;
         if (looseRings.Count != 0) looseRings.Clear();
@@ -158,6 +162,10 @@ public sealed partial class BoundaryMatchController
     {
         ringRandom = new System.Random(BoundaryMath.StableHash(System.Environment.TickCount,(int)CurrentTick));
         nextSite = siteOrder.Length;
+        nextRoof = roofOrder.Length;
+        slotsLeft = 0;
+        ringRoof = null;
+        for (int i=0; i<roofOrder.Length; i++) roofOrder[i] = i;
         for (int i=0; i<ringSites.Length; i++)
         {
             siteOrder[i] = i;
@@ -165,20 +173,64 @@ public sealed partial class BoundaryMatchController
         }
     }
 
-    private void AnnounceRing(double now)
+    private void ShuffleSites(int[] order)
     {
-        if (nextSite == siteOrder.Length)
+        for (int i=order.Length-1; i>0; i--)
         {
-            for (int i=siteOrder.Length-1; i>0; i--)
-            {
-                int j = ringRandom.Next(i+1);
-                (siteOrder[i],siteOrder[j]) = (siteOrder[j],siteOrder[i]);
-            }
-            if (ringSites[siteOrder[0]] == rings.site)
-                (siteOrder[0],siteOrder[1]) = (siteOrder[1],siteOrder[0]);
-            nextSite = 0;
+            int j = ringRandom.Next(i+1);
+            (order[i],order[j]) = (order[j],order[i]);
         }
-        rings.site = ringSites[siteOrder[nextSite++]];
+    }
+
+    private bool TryRingRoof()
+    {
+        var physics = gameObject.scene.GetPhysicsScene();
+        var city = CityFractureWorld.InScene(gameObject.scene);
+        // Finish the current shuffle, then allow one full pass over surviving roofs.
+        int attempts = roofOrder.Length - nextRoof + roofOrder.Length;
+        while (attempts-- > 0)
+        {
+            if (nextRoof == roofOrder.Length)
+            {
+                ShuffleSites(roofOrder);
+                nextRoof = 0;
+            }
+            Vector3 top = ColiseumUndercity.DistrictRoofs[roofOrder[nextRoof++]];
+            if ((top - rings.site).sqrMagnitude < 4f ||
+                !physics.Raycast(top + Vector3.up, Vector3.down, out var hit, 1.2f, 1<<3,
+                    QueryTriggerInteraction.Ignore) || hit.normal.y < .95f || hit.rigidbody ||
+                !city || !city.TrySupport(hit.collider, out _, out _)) continue;
+            Vector3 site = hit.point + Vector3.up * 1.35f;
+            if (physics.OverlapSphere(site, 1.1f, objectiveOverlap, 1<<3, QueryTriggerInteraction.Ignore) != 0) continue;
+            ringRoof = hit.collider;
+            rings.site = site;
+            return true;
+        }
+        return false;
+    }
+
+    private void AnnounceRing(double now, bool replaceRoof = false)
+    {
+        // Replacing a broken roof keeps the same slot in the two-out-of-five draw.
+        bool rooftop = replaceRoof;
+        if (!replaceRoof)
+        {
+            if (slotsLeft == 0) { slotsLeft = 5; roofsLeft = 2; }
+            rooftop = ringRandom.Next(slotsLeft--) < roofsLeft;
+            if (rooftop) roofsLeft--;
+        }
+        ringRoof = null;
+        if (!rooftop || !TryRingRoof())
+        {
+            if (nextSite == siteOrder.Length)
+            {
+                ShuffleSites(siteOrder);
+                if (ringSites[siteOrder[0]] == rings.site)
+                    (siteOrder[0],siteOrder[1]) = (siteOrder[1],siteOrder[0]);
+                nextSite = 0;
+            }
+            rings.site = ringSites[siteOrder[nextSite++]];
+        }
         rings.opensAt = now + RiftRound.PreviewSeconds;
         rings.sequence++;
     }
@@ -286,6 +338,11 @@ public sealed partial class BoundaryMatchController
             PrepareRingSites();
             rings.active = true;
             AnnounceRing(now);
+        }
+        if (LostRoof(ringRoof))
+        {
+            AnnounceRing(now, true);
+            changed = true;
         }
         int mask = 0;
         var fighters = BoundaryPlayerState.Fighters;

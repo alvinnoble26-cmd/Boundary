@@ -536,6 +536,27 @@ public static class ControlLayoutSettings
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class ColiseumTouchArc : UnityEngine.UI.MaskableGraphic, ICanvasRaycastFilter
 {
+    private int pressedBy = int.MinValue;
+    internal void Press(int pointer)
+    {
+        if (pressedBy != int.MinValue) return;
+        pressedBy = pointer;
+        SetVerticesDirty();
+    }
+
+    internal void Release(int pointer = int.MinValue)
+    {
+        if (pressedBy == int.MinValue || (pointer != int.MinValue && pointer != pressedBy)) return;
+        pressedBy = int.MinValue;
+        SetVerticesDirty();
+    }
+
+    protected override void OnDisable()
+    {
+        pressedBy = int.MinValue;
+        base.OnDisable();
+    }
+
     internal static readonly Color DefaultColor = new Color(.045f, .14f, .20f, .92f);
     public float inner,outer,angle,span;
     private Material rechargeMaterial;
@@ -565,6 +586,7 @@ public sealed class ColiseumTouchArc : UnityEngine.UI.MaskableGraphic, ICanvasRa
     protected override void OnPopulateMesh(UnityEngine.UI.VertexHelper vh)
     {
         vh.Clear();
+        Color face = pressedBy == int.MinValue ? color : Color.Lerp(color, new Color(.10f,.75f,1f,1f), .62f);
         Vector2 min=new Vector2(float.PositiveInfinity,float.PositiveInfinity);
         Vector2 max=-min;
         for(int i=0;i<=48;i++)
@@ -573,7 +595,7 @@ public sealed class ColiseumTouchArc : UnityEngine.UI.MaskableGraphic, ICanvasRa
             var dir=new Vector2(Mathf.Cos(a),Mathf.Sin(a));
             min=Vector2.Min(min,Vector2.Min(dir*inner,dir*outer));
             max=Vector2.Max(max,Vector2.Max(dir*inner,dir*outer));
-            vh.AddVert(dir*inner,color,Vector2.zero); vh.AddVert(dir*outer,color,Vector2.one);
+            vh.AddVert(dir*inner,face,Vector2.zero); vh.AddVert(dir*outer,face,Vector2.one);
             if(i==0) continue;
             int n=2*i; vh.AddTriangle(n-2,n-1,n); vh.AddTriangle(n,n-1,n+1);
         }

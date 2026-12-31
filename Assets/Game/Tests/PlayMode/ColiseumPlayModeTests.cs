@@ -68,6 +68,8 @@ public sealed class ColiseumPlayModeTests
     [UnityTest, Timeout(300000)] public IEnumerator MatchIntroMusic() => Run("MatchIntroMusic");
     [UnityTest] public IEnumerator DysonTeamPractice() => Run("DysonTeamPractice");
     [UnityTest] public IEnumerator RiftTeamPractice() => Run("RiftTeamPractice");
+    [UnityTest] public IEnumerator RiftVictoryNeedsFullHold() => Run("RiftVictoryNeedsFullHold");
+    [UnityTest] public IEnumerator MagnetarBreaksWirePlatforms() => Run("MagnetarBreaksWirePlatforms");
     [UnityTest] public IEnumerator RiftRingRound() => Run("RiftRingRound");
     [UnityTest] public IEnumerator RiftLandingsSurviveFlare() => Run("RiftLandingsSurviveFlare");
     [UnityTest] public IEnumerator ResultRequeuesOnceWithModeSizeAndFreshAttempt() => Run("ResultRequeuesOnceWithModeSizeAndFreshAttempt");
@@ -126,6 +128,8 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator MissedBowShotBouncesOnce() => Run("MissedBowShotBouncesOnce");
     [UnityTest] public IEnumerator BlasterTracksOnlyCurrentCarrier() => Run("BlasterTracksOnlyCurrentCarrier");
     [UnityTest] public IEnumerator StarBowCatchDrawAndReturn() => Run("StarBowCatchDrawAndReturn");
+    [UnityTest] public IEnumerator RiftRooftopsRelocate() => Run("RiftRooftopsRelocate");
+    [UnityTest] public IEnumerator DysonFallsAndRelocates() => Run("DysonFallsAndRelocates");
     [UnityTest] public IEnumerator DysonSpawnsOnDistantRoofsAtDifferentHeights() => Run("DysonSpawnsOnDistantRoofsAtDifferentHeights");
     [UnityTest] public IEnumerator TurtleWinsInArena() => Run("TurtleWinsInArena");
     [UnityTest] public IEnumerator SunDuckerWinsInArena() => Run("SunDuckerWinsInArena");

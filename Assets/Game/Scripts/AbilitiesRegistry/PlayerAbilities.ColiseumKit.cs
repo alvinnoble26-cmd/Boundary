@@ -112,6 +112,8 @@ public partial class PlayerAbilities
                 ServerActivateAbility(id, transform.position, direction);
                 return;
             }
+            // Queue the request before creating any local particle or audio effects.
+            RequestActivateAbility(id, transform.position, direction);
             // Speculate only on the owner view. Do not consume a cooldown,
             // move a body, record a cast, or send a second RPC on confirmation.
             if (!cooling && !CityTeleportWinding && !movement.IsStunned &&
@@ -125,7 +127,6 @@ public partial class PlayerAbilities
                     GetLocalCameraController()?.PreviewDash(direction);
                 }
             }
-            RequestActivateAbility(id, transform.position, direction);
         }
     }
 

@@ -154,6 +154,32 @@ public sealed class ColiseumHoverBusTests
     }
 
     [Test]
+    public void ExpressYawFollowsBothRailCurves()
+    {
+        var root = new GameObject("Rail alignment");
+        try
+        {
+            ColiseumMap.Build(root.transform, false);
+            var bus = ColiseumHoverBus.Active;
+            var clock = typeof(ColiseumHoverBus).GetMethod("SetClock", BindingFlags.Instance | BindingFlags.NonPublic);
+            for (int i=1; i<=2000; i++)
+            {
+                double time=i*ColiseumHoverBus.ExpressCycleSeconds/2000;
+                clock.Invoke(bus,new object[]{1u,time});
+                for (int car=ColiseumHoverBus.ExpressCar; car<ColiseumHoverBus.CarCount; car++)
+                {
+                    Vector3 delta=ColiseumHoverBus.ExpressPoint(car,time+.005)-ColiseumHoverBus.ExpressPoint(car,time-.005);
+                    delta.y=0;
+                    if (delta.sqrMagnitude<.0001f) continue;
+                    Assert.Greater(Mathf.Abs(Vector3.Dot(bus.Car(car).right,delta.normalized)),.999f);
+                    Assert.Greater(bus.Car(car).up.y,.999f);
+                }
+            }
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    [Test]
     public void ExpressCabinClearsTheStationAndTrack()
     {
         var root = new GameObject("Express clearance sweep");
@@ -176,6 +202,7 @@ public sealed class ColiseumHoverBusTests
                 }
             }
 
+            var clock = typeof(ColiseumHoverBus).GetMethod("SetClock", BindingFlags.Instance | BindingFlags.NonPublic);
             for (int i = 0; i <= 1000; i++)
             {
                 float t = i / 1000f;
@@ -187,7 +214,8 @@ public sealed class ColiseumHoverBusTests
                     Clear(center + yaw * new Vector3(1.625f, .24f, 0), new Vector3(10.21f, .58f, 3.56f), yaw, i);
                     Clear(center + Vector3.up * 2.85f, new Vector3(8.6f, 2.79f, 3.55f), yaw, i);
                 }
-                Cabin(express, rotation);
+                clock.Invoke(bus, new object[] { 1u, t * ColiseumHoverBus.ExpressCycleSeconds });
+                Cabin(express, bus.Car(ColiseumHoverBus.ExpressCar).rotation);
                 Cabin(orbit, Quaternion.Euler(0, t * 360f, 0));
                 Clear(ColiseumHoverBus.ExpressWalkPoint(t) + Vector3.up * 1.29f,
                     new Vector3(.05f, 1.17f, 1.84f), rotation, i);

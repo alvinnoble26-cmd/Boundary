@@ -18,8 +18,8 @@ public sealed class ColiseumCombatKitTests
     [Test]
     public void CosmicFieldRadiiCoverTheirExpandedEdges()
     {
-        Assert.That(ColiseumCosmicAbility.MagnetarHitRadius, Is.EqualTo(5f));
-        Assert.That(ColiseumCosmicAbility.MagnetarStarRadius, Is.EqualTo(5.6f));
+        Assert.That(ColiseumCosmicAbility.MagnetarHitRadius, Is.EqualTo(15f));
+        Assert.That(ColiseumCosmicAbility.MagnetarStarRadius, Is.EqualTo(16.8f));
         Assert.That(CityFractureRules.JetRadius, Is.EqualTo(9.25f));
         Assert.That(CityFractureRules.IsInsideJetRadius(new Vector3(9f, 30f, 0f)), Is.True);
         Assert.That(CityFractureRules.IsInsideJetRadius(new Vector3(9.3f, 30f, 0f)), Is.False);

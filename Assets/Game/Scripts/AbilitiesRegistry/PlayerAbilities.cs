@@ -427,7 +427,8 @@ protected override void OnObserverAdded(PlayerID player)
     foreach (KeyValuePair<int, ServerBasePlatformState> pair in serverBasePlatforms)
     {
         float remaining = pair.Value.expiresAt - now;
-        if (remaining <= 0f)
+        if (remaining <= 0f || !localBasePlatforms.TryGetValue(pair.Key, out var platform) ||
+            !platform || !platform.activeSelf)
         {
             if (expiredBasePlatforms == null)
                 expiredBasePlatforms = new List<int>();
@@ -4349,13 +4350,24 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
 }
 
 /// <summary>
-/// Receives a touch that began on an explicitly allowed source control. It is
-/// intentionally passive, so a touch beginning on one ability cannot transfer
-/// to another ability.
+/// Direct touches only highlight the fan. Only Move and Jump may transfer
+/// activation, and the existing button handlers still decide when to cast.
 /// </summary>
 [DisallowMultipleComponent]
-public sealed class AbilityTouchTransferTarget : MonoBehaviour
+public sealed class AbilityTouchTransferTarget : MonoBehaviour, IPointerDownHandler, IPointerUpHandler
 {
+    private ColiseumTouchArc face;
+    public void OnPointerDown(PointerEventData eventData)
+    {
+        if (!face) face = GetComponentInChildren<ColiseumTouchArc>(true);
+        if (face) face.Press(eventData.pointerId);
+    }
+
+    public void OnPointerUp(PointerEventData eventData)
+    {
+        if (face) face.Release(eventData.pointerId);
+    }
+
     internal PlayerAbilities starHolder;
     private System.Action onRelease;
     private System.Action onPress;
@@ -4390,6 +4402,8 @@ public sealed class AbilityTouchTransferTarget : MonoBehaviour
             return false;
 
         holdingPointerId = pointerId;
+        if (!face) face = GetComponentInChildren<ColiseumTouchArc>(true);
+        if (face) face.Press(pointerId);
         onPress?.Invoke();
         return true;
     }
@@ -4400,11 +4414,13 @@ public sealed class AbilityTouchTransferTarget : MonoBehaviour
             return;
 
         holdingPointerId = int.MinValue;
+        if (face) face.Release(pointerId);
         onRelease?.Invoke();
     }
 
     public void CancelTransferredTouch(int pointerId = int.MinValue)
     {
+        if (face) face.Release(pointerId);
         if (holdingPointerId == int.MinValue ||
             (pointerId != int.MinValue && pointerId != holdingPointerId))
             return;
@@ -4431,12 +4447,15 @@ public sealed class AbilityTouchTransferSource : MonoBehaviour,
     private int pointerId = int.MinValue;
     private AbilityTouchTransferTarget currentTarget;
     private bool cancelled;
+    private ColiseumTouchArc face;
 
     public void OnPointerDown(PointerEventData eventData)
     {
         if (pointerId != int.MinValue)
             return;
         pointerId = eventData.pointerId;
+        if (!face) face = GetComponentInChildren<ColiseumTouchArc>(true);
+        if (face) face.Press(pointerId);
         cancelled = false;
         UpdateTarget(eventData);
     }
@@ -4454,6 +4473,7 @@ public sealed class AbilityTouchTransferSource : MonoBehaviour,
 
         UpdateTarget(eventData);
         AbilityTouchTransferTarget releasedTarget = currentTarget;
+        if (face) face.Release(pointerId);
         currentTarget = null;
         pointerId = int.MinValue;
         releasedTarget?.ReleaseTransferredTouch(eventData.pointerId);
@@ -4507,6 +4527,7 @@ public sealed class AbilityTouchTransferSource : MonoBehaviour,
 
     private void CancelTransfer()
     {
+        if (face) face.Release(pointerId);
         currentTarget?.CancelTransferredTouch(pointerId);
         currentTarget = null;
         pointerId = int.MinValue;
