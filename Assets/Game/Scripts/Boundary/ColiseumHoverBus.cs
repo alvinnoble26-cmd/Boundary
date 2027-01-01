@@ -10,7 +10,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
 {
     public const int OrbitalCarCount = 3;
     public const int ExpressCar = OrbitalCarCount;
-    public const int ExpressCarCount = 3;
+    public const int ExpressCarCount = 5;
     public const int CarCount = OrbitalCarCount + ExpressCarCount;
     public const double ExpressDwellSeconds = 2.8d;
     private const double ExpressSpeedMultiplier = 1.5d;
@@ -25,7 +25,7 @@ public sealed class ColiseumHoverBus : MonoBehaviour
     public const float DeckY = -7f;
     public const float RoofHeight = 3.28f;
     public const float DwellSeconds = 2.5f;
-    public const float TravelSeconds = 4.3f;
+    public const float TravelSeconds = 2.15f;
     public const float LapSeconds = StopCount * (TravelSeconds + DwellSeconds);
     private const float HalfLength = 8.6f;
     private const float RoofHalfWidth = 3.05f;

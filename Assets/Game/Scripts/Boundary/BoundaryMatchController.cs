@@ -253,24 +253,25 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
     protected override void OnSpawned()
     {
         Instance = this;
-        if (ascentSlot != null && isServer && NetworkManager.main)
+        if (ColiseumAdmission.Capacity > 0 && isServer && NetworkManager.main)
         {
             ascentNetwork = NetworkManager.main;
-            ascentNetwork.onPlayerLeft -= AscentDeparture;
-            ascentNetwork.onPlayerLeft += AscentDeparture;
+            ascentNetwork.playerModule.onPrePlayerLeft += AscentDeparture;
+            ascentNetwork.Subscribe<MatchPulse>(ReceivePulse, true);
         }
     }
 
     private NetworkManager ascentNetwork;
-    private void AscentDeparture(PlayerID player,bool server)
-    {
-        if (server && roundStarted) ascentInterrupted = true;
-    }
 
     protected override void OnDestroy()
     {
         ReleaseCinematic();
-        if (ascentNetwork) ascentNetwork.onPlayerLeft -= AscentDeparture;
+        if (ascentNetwork)
+        {
+            if (ascentNetwork.playerModule != null)
+                ascentNetwork.playerModule.onPrePlayerLeft -= AscentDeparture;
+            ascentNetwork.Unsubscribe<MatchPulse>(ReceivePulse, true);
+        }
         base.OnDestroy();
         if (Instance == this)
             Instance = null;
@@ -278,6 +279,7 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
 
     private void FixedUpdate()
     {
+        if (isServer && roundStarted && ascentNetwork && CheckForfeit()) return;
         if (CinematicPaused) return;
         SyncDysonDeck();
         if (!isServer)
@@ -301,11 +303,8 @@ public sealed partial class BoundaryMatchController : NetworkBehaviour
         }
 
         NetworkManager activeManager = NetworkManager.main;
-        // A reserved CPU is an authoritative fighter, never a transport connection.
-        if (ascentSlot != null && activeManager != null &&
-            activeManager.playerCount != ColiseumAdmission.Capacity - ColiseumAdmission.CpuCount)
-            ascentInterrupted = true;
-        if (activeManager != null && activeManager.playerCount == 0)
+        // Allocation time and gameplay keep advancing even while every phone is away.
+        if (ColiseumAdmission.Capacity == 0 && activeManager != null && activeManager.playerCount == 0)
         {
             if (emptyRoundStartedAt < 0f)
                 emptyRoundStartedAt = Time.unscaledTime;

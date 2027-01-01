@@ -8,6 +8,11 @@ public sealed class CosmicFieldVisual : MonoBehaviour
     private static readonly Color Ember = new(1f,.28f,.065f);
     private static readonly Color Ice = new(.19f,.94f,1f);
     private static readonly Color Orchid = new(.92f,.21f,.76f);
+    private static readonly Color Violet = new(.44f,.24f,1f);
+    private static readonly Color Gold = new(1f,.72f,.15f);
+    private LineRenderer[] fieldLoops;
+    private LineRenderer wireGlow, northHalo, southHalo;
+    private Transform southCore;
     private Material material;
     private AudioSource gather, zone;
     private bool expiring;
@@ -19,7 +24,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
     private int wellSerial = -1;
     private MeshRenderer wellCore;
     private MaterialPropertyBlock chargedCore;
-    private LineRenderer[] stormBands;
+    private LineRenderer[] stormBands, fluxArcs;
     private static readonly Vector2[] circle = MakeCircle();
 
     private static Vector2[] MakeCircle()
@@ -89,25 +94,71 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         }
         if (field.ability == AbilityId.Magnetar)
         {
+            var south = new GameObject("South pole", typeof(MeshFilter), typeof(MeshRenderer));
+            south.GetComponent<MeshFilter>().sharedMesh = core.GetComponent<MeshFilter>().sharedMesh;
+            south.GetComponent<MeshRenderer>().sharedMaterial = visual.material;
+            visual.southCore = south.transform;
+            visual.southCore.SetParent(go.transform, false);
+            south.SetActive(false);
+            visual.northHalo = visual.MakeLine("North corona", circle.Length, 1.65f);
+            visual.southHalo = visual.MakeLine("South corona", circle.Length, 1.65f);
+            visual.northHalo.sharedMaterial = visual.southHalo.sharedMaterial = ImpactJuice.GlowLineMaterial();
+            visual.northHalo.startColor = visual.northHalo.endColor = Ice;
+            visual.southHalo.startColor = visual.southHalo.endColor = new Color(.64f,.32f,1f);
+            visual.southHalo.enabled = false;
             visual.line.positionCount=33;
+            visual.wireGlow = visual.MakeLine("Ionized air", 33, 1.8f);
+            visual.wireGlow.sharedMaterial = ImpactJuice.GlowLineMaterial();
+            visual.wireGlow.startColor = new Color(.05f,.7f,1f,.55f);
+            visual.wireGlow.endColor = new Color(.37f,.12f,1f,.55f);
+            visual.wireGlow.enabled = false;
+            visual.fieldLoops = new LineRenderer[4];
+            for (int i=0; i<visual.fieldLoops.Length; i++)
+            {
+                var loop = visual.MakeLine("Magnetic field line", 33, .48f);
+                SetFlow(loop, -1);
+                loop.startColor = Ice;
+                loop.endColor = Violet;
+                loop.enabled = false;
+                visual.fieldLoops[i] = loop;
+            }
+            visual.fluxArcs = new LineRenderer[4];
+            for (int i = 0; i < visual.fluxArcs.Length; i++)
+            {
+                var arc = visual.MakeLine("Corona branch", 9, 1f);
+                arc.startWidth = .19f;
+                arc.endWidth = .018f;
+                arc.enabled = false;
+                visual.fluxArcs[i] = arc;
+            }
             visual.stormBands=new[] { visual.MakeLine("Flux boundary", 35, .14f),
                 visual.MakeLine("Flux depth", 35, .14f), visual.MakeLine("Flux pulse", circle.Length, .2f) };
             foreach (var band in visual.stormBands) band.enabled=false;
         }
-        if (field.ability == AbilityId.AccretionJet) visual.line.positionCount=13;
         if (field.ability == AbilityId.AccretionJet)
         {
+            visual.line.positionCount = 49;
+            SetFlow(visual.line, 1);
             visual.stormBands = new LineRenderer[3];
             for (int i = 0; i < visual.stormBands.Length; i++)
             {
-                var band = visual.MakeLine("Orbital storm band", circle.Length, 5f+i*2f);
-                band.startColor = i==0 ? Ember : i==1 ? Ice : Orchid;
-                band.endColor = new Color(.16f,.07f,.28f,.04f);
+                var band = visual.MakeLine("Orbital storm band", circle.Length, 2f+i*.45f);
+                band.sharedMaterial = ImpactJuice.GlowLineMaterial();
+                band.startColor = i==0 ? Color.white : Gold;
+                band.endColor = new Color(1f,.14f,.01f,.06f);
                 visual.stormBands[i] = band;
             }
         }
         return visual;
     }
+    private static void SetFlow(LineRenderer beam, float mode)
+    {
+        beam.sharedMaterial = Resources.Load<Material>("Boundary/Fields/IonRibbons");
+        var properties = new MaterialPropertyBlock();
+        properties.SetFloat("_Flow", mode);
+        beam.SetPropertyBlock(properties);
+    }
+
     private LineRenderer MakeLine(string label, int count, float width)
     {
         var obj = new GameObject(label);
@@ -288,6 +339,11 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                     poleCharged = true;
                     if (age < 1f) ColiseumAudio.FieldCue("MagnetarCharge", point);
                 }
+                if (!f.paired)
+                {
+                    core.localScale = Vector3.one * (1f+.25f*pulse);
+                    Circle(northHalo,point,Vector3.right,Vector3.forward,1.1f+.18f*pulse);
+                }
                 if (f.paired)
                 {
                     to = second;
@@ -301,14 +357,15 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 }
                 break;
             case AbilityId.AccretionJet:
-                to += Vector3.up * 100;
+                to += Vector3.up * CityFractureRules.JetColumnHeight;
                 float windup = Mathf.Clamp01(age/fuse);
-                ribbons.SetPositionAndRotation(point + Vector3.up*.2f, Quaternion.Euler(0,age*-104f,0));
-                ribbons.localScale = new Vector3(radius*.72f,2f+windup*2f,radius*.72f);
-                upperBlades.SetPositionAndRotation(point+Vector3.up*Mathf.Lerp(9f,2.2f,windup),Quaternion.Euler(9,age*122,11));
+                ribbons.SetPositionAndRotation(point + Vector3.up*.2f, Quaternion.Euler(0,-age*(90f+windup*110f),0));
+                ribbons.localScale = new Vector3(radius*.88f,1.7f+windup*1.4f,radius*.88f);
+                upperBlades.SetPositionAndRotation(point+Vector3.up*Mathf.Lerp(9f,2.2f,windup),Quaternion.Euler(9,-age*(146f+windup*152f),11));
                 upperBlades.localScale = new Vector3(radius*.65f,3.3f,radius*.65f);
-                line.startColor = Ice;
+                line.startColor = Color.white;
                 line.endColor = Ember;
+                core.localScale = Vector3.one * (.55f + windup * windup * 1.4f + pulse * .2f);
                 if (!jetStarted && age < fuse)
                 {
                     jetStarted = true;
@@ -326,9 +383,11 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                     for (int i = 0; i < ribbon.positionCount; i++)
                     {
                         float u = i / (float)(ribbon.positionCount - 1);
-                        float theta = band*2.1f + u*4.8f - age*(0.7f+band*.15f);
-                        float r = 7f + u*12f + 11f*Mathf.SmoothStep(0f,1f,age/fuse);
-                        ribbon.SetPosition(i,to + new Vector3(Mathf.Cos(theta)*r,band*1.4f+Mathf.Sin(theta*2f)*1.8f,Mathf.Sin(theta)*r));
+                        // The inner edge rotates faster and draws inward before ignition.
+                        float theta = band*2.094f + u*5.8f - (age + windup*windup) * (3.2f - 1.9f*u);
+                        float r = Mathf.Lerp(2f, radius - ribbon.widthMultiplier*.5f, u) * (1f - .66f*windup*windup);
+                        float height = 1.5f + u*(5f-3f*windup) + Mathf.Sin(theta*2f)*u*.7f;
+                        ribbon.SetPosition(i,point + new Vector3(Mathf.Cos(theta)*r,height,Mathf.Sin(theta)*r));
                     }
                 }
                 if (finalWarning) break;
@@ -336,7 +395,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 {
                     float progress=(float)i/(secondRing.positionCount-1);
                     float angle=progress*Mathf.PI*5f-age*3f;
-                    float width=(12f-0.7f*age)*(1f-progress);
+                    float width=(radius-0.7f*age)*(1f-progress);
                     secondRing.SetPosition(i,to+new Vector3(Mathf.Cos(angle)*width,-12f*progress,Mathf.Sin(angle)*width));
                 }
                 break;
@@ -352,11 +411,28 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 for(int i=0;i<line.positionCount;i++)
                 {
                     float t=(float)i/(line.positionCount-1);
-                    float phase=i*5.3f+Mathf.Floor(age*12f);
-                    float envelope=(.75f+.6f*pulse)*Mathf.Sin(t*Mathf.PI);
-                    line.SetPosition(i,Vector3.Lerp(from,to,t)+
-                        (across*Mathf.Sin(phase)+depth*Mathf.Cos(phase*1.3f))*envelope);
+                    float seed = Mathf.Floor(age*13f);
+                    float envelope = Mathf.Sin(t*Mathf.PI) * Mathf.Min(1f, (to-from).magnitude*.12f);
+                    float drift = Mathf.Sin(t*11f+seed) * .61f + Mathf.Sin(i*23.7f+seed*5.3f)*.43f;
+                    float jitter = Mathf.Cos(i*13.1f+seed*3.6f)*.58f;
+                    Vector3 step = Vector3.Lerp(from,to,t) + (across*drift + depth*jitter)*envelope;
+                    line.SetPosition(i,step);
+                    wireGlow.SetPosition(i,step);
                 }
+            }
+            else if (f.ability == AbilityId.AccretionJet)
+            {
+                float charge = Mathf.Clamp01(age/fuse);
+                for (int i = 0; i < line.positionCount; i++)
+                {
+                    float t = i / (line.positionCount - 1f);
+                    float phase = t * 22f + age * (7f + 4f*charge);
+                    float width = Mathf.Sin(t*Mathf.PI) * (2.4f - 2f*charge);
+                    line.SetPosition(i, Vector3.Lerp(from,to,t) +
+                        new Vector3(Mathf.Cos(phase),0,Mathf.Sin(phase))*width);
+                }
+                line.widthMultiplier = 1.3f + charge*charge*3.6f + pulse*.25f;
+                return;
             }
             else
             {
@@ -368,7 +444,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                     line.SetPosition(i, Vector3.Lerp(from,to,t) + arc * (Mathf.Sin(t*Mathf.PI) * 2f));
                 }
             }
-            line.widthMultiplier = f.ability == AbilityId.Magnetar ? .46f + pulse*.38f : .16f + pulse*.20f;
+            line.widthMultiplier = f.ability == AbilityId.Magnetar ? .14f + pulse*.13f : .16f + pulse*.20f;
         }
     }
 
@@ -378,9 +454,33 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         Vector3 axis = (b-a).sqrMagnitude > .0001f ? (b-a).normalized : Vector3.up;
         Vector3 x = Vector3.Cross(axis, Mathf.Abs(axis.y)>.98f ? Vector3.right : Vector3.up).normalized;
         Vector3 y = Vector3.Cross(axis,x);
-        core.localScale = Vector3.one * (1.45f + .5f*pulse);
+        if (!southCore.gameObject.activeSelf) southCore.gameObject.SetActive(true);
+        southCore.position = b;
+        core.localScale = southCore.localScale = Vector3.one * (1.1f + .26f*pulse);
+        southHalo.enabled = true;
+        Vector3 spin = x*Mathf.Cos(age*3f) + y*Mathf.Sin(age*3f);
+        Vector3 sideAxis = Vector3.Cross(axis,spin);
+        Circle(northHalo,a,spin,(sideAxis+axis*.74f).normalized,1.18f+.16f*pulse);
+        Circle(southHalo,b,spin,(sideAxis-axis*.74f).normalized,1.34f-.16f*pulse);
         ring.startColor = ring.endColor = line.startColor = Ice;
-        secondRing.startColor = secondRing.endColor = line.endColor = Ember;
+        secondRing.startColor = secondRing.endColor = Violet;
+        line.startColor = line.endColor = Color.white;
+        wireGlow.enabled = true;
+        // Bow out between the poles, then pinch back to each contact point.
+        for (int k=0; k<fieldLoops.Length; k++)
+        {
+            var loop = fieldLoops[k];
+            loop.enabled = true;
+            float angle = k*Mathf.PI*.5f + age*.58f;
+            Vector3 normal = x*Mathf.Cos(angle)+y*Mathf.Sin(angle);
+            float extent = Mathf.Min(radius*.82f, (b-a).magnitude*.48f) * (.92f+.08f*pulse);
+            for (int i=0; i<loop.positionCount; i++)
+            {
+                float u = i/(loop.positionCount-1f);
+                float bend = Mathf.Sin(Mathf.PI*u);
+                loop.SetPosition(i,Vector3.Lerp(a,b,u) + normal*(extent*bend));
+            }
+        }
         ring.widthMultiplier = secondRing.widthMultiplier = .22f + .13f*pulse;
         Circle(ring,a,x,y,radius);
         Circle(secondRing,b,x,y,radius);
@@ -400,10 +500,32 @@ public sealed class CosmicFieldVisual : MonoBehaviour
             }
             edge.SetPosition(34,a+side*radius);
         }
+        // Short, tapered leaders split from the live wire in staggered bursts.
+        for (int k = 0; k < fluxArcs.Length; k++)
+        {
+            var arc = fluxArcs[k];
+            float cycle = age * 7f + k*.37f;
+            float seed = Mathf.Floor(cycle) * 4.73f + k*2.4f;
+            float life = cycle - Mathf.Floor(cycle);
+            arc.enabled = life < .78f;
+            if (!arc.enabled) continue;
+            float angle = seed * 1.7f;
+            Vector3 radial = x*Mathf.Cos(angle) + y*Mathf.Sin(angle);
+            Vector3 origin = Vector3.Lerp(a,b,.5f + .46f*Mathf.Sin(seed));
+            arc.startColor = Color.Lerp(ImpactJuice.HotWhite, Ice, life);
+            arc.endColor = new Color(.57f,.36f,1f,.7f-life*.8f);
+            for (int i = 0; i < arc.positionCount; i++)
+            {
+                float u = i / (arc.positionCount-1f);
+                float jitter = Mathf.Sin(i*17.4f + seed) * Mathf.Sin(u*Mathf.PI);
+                arc.SetPosition(i, origin + radial*(radius*u*Mathf.Min(1f,life*5f)*.9f)
+                    + axis*(u*Mathf.Cos(seed)*2f + jitter) + y*(jitter*.48f));
+            }
+        }
         var wave=stormBands[2];
         wave.enabled=true;
         float t=Mathf.Repeat(age*.9f,1);
-        wave.startColor=wave.endColor=Color.Lerp(Ice,Ember,t);
+        wave.startColor=wave.endColor=Color.Lerp(Ice,Violet,t);
         Circle(wave,Vector3.Lerp(a,b,t),x,y,radius);
     }
 
@@ -413,22 +535,40 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         Vector3 axis=(b-a).sqrMagnitude>.0001f ? (b-a).normalized : Vector3.up;
         Vector3 x=Vector3.Cross(axis,Mathf.Abs(axis.y)>.98f ? Vector3.right : Vector3.up).normalized;
         Vector3 y=Vector3.Cross(axis,x);
-        ImpactJuice.Streak(a,b,Color.white,Ice,3.2f,.52f);
+        ImpactJuice.Streak(a,b,ImpactJuice.HotWhite,Ice,1.3f,.23f);
+        // Keep short discharges between nearby contacts compact.
+        float spread = Mathf.Min(radius*.48f, Vector3.Distance(a,b)*.18f);
+        for (int branch=0; branch<2 && spread>.05f; branch++)
+        {
+            Vector3 prior = a;
+            for (int step=1; step<=10; step++)
+            {
+                float u = step*.1f;
+                float phase = step*2.37f + branch*3.14f;
+                Vector3 lateral = x*Mathf.Sin(phase) + y*Mathf.Cos(phase*1.37f);
+                Vector3 next = Vector3.Lerp(a,b,u) + lateral*(Mathf.Sin(u*Mathf.PI)*spread);
+                ImpactJuice.Streak(prior,next,Color.white,branch==0 ? Ice : Violet,.38f,.18f+u*.17f);
+                prior = next;
+            }
+        }
         int intervals=Mathf.Clamp(Mathf.CeilToInt(Vector3.Distance(a,b)/18f),1,8);
         for (int i=0;i<=intervals;i++)
         {
             float t=i/(float)intervals;
             Vector3 center=Vector3.Lerp(a,b,t);
-            Color color=Color.Lerp(Ice,Ember,t);
+            Color color=Color.Lerp(Ice,Violet,t);
             ImpactJuice.GroundBurst(center,axis,color,radius,.5f+.15f*t,2f);
             ImpactJuice.Sparks(center,Vector3.up,color,Color.white,28,22f,105f,.18f,.64f);
-            for (int j=0;j<3;j++)
+            for (int j=0;j<2;j++)
             {
-                float angle=i*2.4f+j*2.0944f;
+                float angle=i*2.4f+j*Mathf.PI;
                 Vector3 ray=x*Mathf.Cos(angle)+y*Mathf.Sin(angle);
                 Vector3 knee=center+radius*(ray*.46f+axis*.14f);
                 ImpactJuice.Streak(center,knee,Color.white,color,.48f,.24f);
-                ImpactJuice.Streak(knee,center+ray*radius,color,Orchid,.29f,.34f);
+                Vector3 tip = center + ray*radius;
+                ImpactJuice.Streak(knee,tip,color,Violet,.29f,.34f);
+                Vector3 fork = Vector3.Cross(axis,ray) * (radius*.31f);
+                ImpactJuice.Streak(knee,Vector3.Lerp(knee,tip,.7f)+fork,Ice,color,.13f,.17f);
             }
         }
         var local=ImpactJuice.LocalPlayerRoot();
@@ -466,15 +606,27 @@ public sealed class CosmicFieldVisual : MonoBehaviour
                 scorch.transform.SetParent(floor.transform,true);
                 Destroy(scorch,2.5f);
             }
-            var top = point + Vector3.up * 150;
-            ImpactJuice.Streak(top, point, Color.white, color, 12f, 0.8f);
-            ImpactJuice.Streak(top, point, Color.white, Color.cyan, 4f, 1.1f);
-            ImpactJuice.GroundBurst(point, Vector3.up, Orchid, 22f, 0.8f, 2f);
-            ImpactJuice.GroundBurst(point, Vector3.up, Color.white, 12f, 0.4f, 1f);
+            var top = point + Vector3.up * CityFractureRules.JetColumnHeight;
+            // The bright front arrives first. Blown particles and hot ejecta outlast it.
+            var column = new GameObject("Accretion plasma column").AddComponent<LineRenderer>();
+            SetFlow(column, 2);
+            column.positionCount = 2;
+            column.SetPosition(0,point);
+            column.SetPosition(1,top);
+            column.startWidth = column.endWidth = CityFractureRules.JetRadius * 2f;
+            Destroy(column.gameObject,.48f);
+            ImpactJuice.Streak(top, point, ImpactJuice.HotWhite, Gold, 1.8f, .18f);
+            ImpactJuice.Sparks(top, Vector3.down, Gold, Color.white, 72, 105f, 8f, .26f, .64f);
+            ImpactJuice.Sparks(point, Vector3.up, Ember, Color.white, 64, 19f, 138f, .19f, 1.15f);
+            ImpactJuice.Sparks(point, Vector3.down, Ember, Gold, 42, 26f, 68f, .23f, .8f);
+            ImpactJuice.Streak(top, point, Gold, Ember, 6f, 0.8f);
+            ImpactJuice.Streak(top, point, Color.white, Gold, 2.8f, .96f);
+            ImpactJuice.GroundBurst(point, Vector3.up, Ember, CityFractureRules.JetRadius, 0.8f, 2f);
+            ImpactJuice.GroundBurst(point, Vector3.up, Gold, 6f, 0.4f, 1f);
             for (int i = 0; i < 8; i++)
             {
                 Vector3 ray = Quaternion.AngleAxis(45f*i,Vector3.up) * Vector3.forward;
-                ImpactJuice.Streak(point,point + ray*(4f+i%3) + Vector3.up*(1f+i%2),i%2==0 ? Ember : Ice,Orchid,0.35f,0.32f);
+                ImpactJuice.Streak(point,point + ray*(4f+i%3) + Vector3.up*(1f+i%2),i%2==0 ? Ember : Gold,Ember,0.35f,0.32f);
             }
             var camera = Camera.main;
             if (camera) ImpactJuice.LocalShake(0.22f, 0.35f * Mathf.Clamp01(1f - Vector3.Distance(camera.transform.position, point) / 65f));
@@ -482,7 +634,7 @@ public sealed class CosmicFieldVisual : MonoBehaviour
         }
         if (id == AbilityId.WhiteDwarf)
             ColiseumAudio.Play(ColiseumAudio.Bank.dwarfCollapse, point, 0.95f, null);
-        ImpactJuice.Burst(point,color,id == AbilityId.WhiteDwarf ? 34f : 17f,0.65f,1.7f);
+        ImpactJuice.Burst(point,color,id == AbilityId.WhiteDwarf ? 34f : CityFractureRules.JetRadius,0.65f,1.7f);
     }
     private void OnDestroy()
     {

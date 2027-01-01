@@ -769,6 +769,69 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                 while (!File.Exists(peerCheckpoint+seat)) yield return null;
             }
             var actor=Fighter(1);
+            string recovery = Environment.GetEnvironmentVariable("BOUNDARY_TEST_RECOVERY");
+            if (!string.IsNullOrEmpty(recovery))
+            {
+                stage = "session " + recovery;
+                string marker = peerCheckpoint + ".suspended";
+                var original = actor.id;
+                yield return new WaitForSecondsRealtime(1.5f);
+                if (mine == actor)
+                {
+                    double readyBy = Time.realtimeSinceStartupAsDouble + 4;
+                    while (!GameManager.I.SeatConfirmed && Time.realtimeSinceStartupAsDouble < readyBy)
+                        yield return null;
+                    if (!GameManager.I.SeatConfirmed) { Fail("missing server receipt"); yield break; }
+                    File.WriteAllText(marker, "away");
+                    if (recovery == "exit") GameManager.I.ExitGameToPlayPanel();
+                    else if (recovery == "reconnect") net.StopClient();
+                    else GameManager.I.SendMessage("OnApplicationPause", true);
+                    if (recovery == "timeout" || recovery == "exit")
+                    {
+                        while (!File.Exists(marker + ".won")) yield return null;
+                        Debug.Log(Prefix+"PASS hosted departure "+recovery);
+                        finished=true;
+                        yield break;
+                    }
+                    yield return new WaitForSecondsRealtime(3f);
+                    if (recovery == "resume") GameManager.I.SendMessage("OnApplicationPause", false);
+                    stage = "restoring owner and cooldowns";
+                    do
+                    {
+                        yield return null;
+                        match = BoundaryMatchController.Instance;
+                        actor = Fighter(1);
+                    } while (!match || !actor || !actor.isSpawned || !actor.isOwner ||
+                        !GameManager.I.SeatConfirmed || Time.timeScale == 0f);
+                    if (roster.Count != size || actor.id != original || !match.TryGetTransitTime(out var restored, out _) ||
+                        restored != epoch) { Fail("rejoin replaced actor or restarted match"); yield break; }
+                    mine = actor;
+                    File.WriteAllText(marker + ".back", "ready");
+                    Debug.Log(Prefix + "RESTORED original actor, owner, cooldowns and epoch");
+                }
+                else
+                {
+                    while (!File.Exists(marker)) yield return null;
+                    double started = Time.realtimeSinceStartupAsDouble;
+                    float phase = match.PhaseElapsed;
+                    if (recovery == "timeout" || recovery == "exit")
+                    {
+                        while (GameManager.I.lastMatchResult == GameManager.MatchResult.None) yield return null;
+                        double seconds = Time.realtimeSinceStartupAsDouble - started;
+                        if (GameManager.I.lastMatchResult != GameManager.MatchResult.Win ||
+                            !GameManager.I.lastEndReason.Contains("forfeit") ||
+                            (recovery == "timeout" ? seconds < 9.5 || seconds > 12 : seconds > 2))
+                        { Fail("incorrect forfeit result or time " + seconds); yield break; }
+                        File.WriteAllText(marker + ".won", "confirmed");
+                        Debug.Log(Prefix+"PASS hosted "+recovery+" win at "+seconds.ToString("F2")+"s");
+                        finished = true;
+                        yield break;
+                    }
+                    while (!File.Exists(marker + ".back")) yield return null;
+                    if (match.PhaseElapsed - phase < 2 || roster.Count != size || !actor || actor.id != original)
+                    { Fail("simulation paused or duplicate actor"); yield break; }
+                }
+            }
             var initial=actor.transform.position;
             File.WriteAllText(peerCheckpoint+role+".watch","watching");
             if (mine==actor)
@@ -791,6 +854,7 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                     var eye=view.GameplayCamera.transform;
                     var startEye=eye.position;
                     var startBody=actor.transform.position;
+                    uint initialTick = motor.ConfirmedMotionTick;
                     double pressedAt=Time.realtimeSinceStartupAsDouble;
                     double firstEye=-1, firstBody=-1;
                     int sampleFrame=Time.frameCount, firstFrame=-1;
@@ -811,7 +875,8 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                         if (firstBody>=0 && ms>=700) break;
                     }
                     Debug.Log(Prefix+"RESPONSE view_ms="+firstEye.ToString("F1")+" frame="+firstFrame+
-                        " body_ms="+firstBody.ToString("F1"));
+                        " body_ms="+firstBody.ToString("F1")+" ack="+(motor.ConfirmedMotionTick != initialTick));
+                    if (motor.ConfirmedMotionTick == initialTick) { Fail("no fresh server movement sample"); yield break; }
                     if (firstEye<0 || firstFrame>2 || firstBody<0 || firstEye>=firstBody)
                     { Fail("owner view waited for the server"); yield break; }
                     InputSystem.QueueStateEvent(pad,new GamepadState());
@@ -834,6 +899,9 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                     double pressed=Time.realtimeSinceStartupAsDouble;
                     abilities.BasePress(AbilityId.Dash);
                     double dispatch=Time.realtimeSinceStartupAsDouble-pressed;
+                    var dashVisual = actor.GetComponent<DashAbility>();
+                    if (!dashVisual || !dashVisual.PresentingBurst)
+                    { Fail("Dash did not respond in the press frame"); yield break; }
                     double lastFrame=pressed, longestFrame=0;
                     while (GameManager.I.LocalAbilityUses(AbilityId.Dash)==before &&
                            Time.realtimeSinceStartupAsDouble-pressed < 3)
@@ -848,7 +916,7 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                     yield return new WaitForSecondsRealtime(.5f);
                     int casts=GameManager.I.LocalAbilityUses(AbilityId.Dash)-before;
                     Debug.Log(Prefix+"DASH acknowledged_ms="+(elapsed*1000).ToString("F1")+
-                        " dispatch_ms="+(dispatch*1000).ToString("F1")+" worst_frame_ms="+(longestFrame*1000).ToString("F1")+
+                        " local=immediate dispatch_ms="+(dispatch*1000).ToString("F1")+" worst_frame_ms="+(longestFrame*1000).ToString("F1")+
                         " rtt_ms="+(net.tickModule.rtt*1000).ToString("F1")+" casts="+casts);
                     if (casts!=1 || elapsed>=3) { Fail("expected one confirmed Dash"); yield break; }
                 }
@@ -958,7 +1026,7 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                 while (match.Stars.energized) yield return null;
                 if (leave && goal == 2)
                 {
-                    while (net.playerCount == size || Fighter(-2)) yield return null;
+                    while (net.playerCount == size || (Fighter(-2) && Fighter(-2).owner.HasValue)) yield return null;
                     if (rejoin)
                     {
                         File.WriteAllText(peerCheckpoint + ".left", "left");
@@ -1020,6 +1088,9 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
             }
             if (leave && mine.Seat == -2)
             {
+                // Hold the automatic reconnect until the server observes the
+                // detached actor, even if the score cinematic is still running.
+                GameManager.I.SendMessage("OnApplicationPause", true);
                 net.StopClient();
                 if (!rejoin)
                 {
@@ -1030,7 +1101,7 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                 stage = "reconnect with original seat";
                 while (net.clientState != ConnectionState.Disconnected || !File.Exists(peerCheckpoint + ".left"))
                     yield return null;
-                net.StartClient();
+                GameManager.I.SendMessage("OnApplicationPause", false);
                 do
                 {
                     yield return null;
@@ -1120,8 +1191,9 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                         if (pass==1)
                         {
                             stage = "inventory on disconnect";
-                            while (net.playerCount==humans || Fighter(2) || match.LooseRingCount!=7) yield return null;
-                            if (match.Rings.Cyan!=0) { Fail("disconnect duplicated inventory"); yield break; }
+                            while (net.playerCount==humans || !Fighter(2) || Fighter(2).owner.HasValue) yield return null;
+                            if (match.Rings.Count(2)!=7 || match.LooseRingCount!=0)
+                            { Fail("detached actor lost or duplicated inventory"); yield break; }
                             File.WriteAllText(peerCheckpoint+".left","left");
                             while (!File.Exists(peerCheckpoint+".rejoined") || !Fighter(2)) yield return null;
                             ally=Fighter(2);
@@ -1188,19 +1260,21 @@ public sealed class MetroLoopbackSmoke : MonoBehaviour
                 recovery |= spill && s.Count(size==4 ? 2 : 1)==7 && s.Orange==0;
                 if (rejoin && role=="2" && recovery && !returned)
                 {
-                    stage="reconnect to dropped inventory";
+                    stage="reconnect to retained inventory";
+                    GameManager.I.SendMessage("OnApplicationPause", true);
                     net.StopClient();
                     while (net.clientState!=ConnectionState.Disconnected || !File.Exists(peerCheckpoint+".left")) yield return null;
-                    net.StartClient();
+                    GameManager.I.SendMessage("OnApplicationPause", false);
                     do
                     {
                         yield return null;
                         match=BoundaryMatchController.Instance;
-                    } while (!match || !match.Rings.active || !Fighter(2) || !Fighter(2).isOwner || match.LooseRingCount!=7);
-                    if (!match.TryGetTransitTime(out uint restored,out _) || restored!=epoch || match.Rings.Cyan!=0)
+                    } while (!match || !match.Rings.active || !Fighter(2) || !Fighter(2).isOwner);
+                    if (!match.TryGetTransitTime(out uint restored,out _) || restored!=epoch ||
+                        match.Rings.Count(2)!=7 || match.LooseRingCount!=0)
                     { Fail("incorrect state on reconnect"); yield break; }
                     File.WriteAllText(peerCheckpoint+".rejoined","restored");
-                    Debug.Log(Prefix+"REJOIN same round, seven loose rings and empty inventory");
+                    Debug.Log(Prefix+"REJOIN same round, seven retained rings and no duplicates");
                     returned=true;
                 }
                 transfer |= recovery && s.Orange==7 && s.Cyan==0;

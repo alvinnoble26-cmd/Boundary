@@ -58,6 +58,19 @@ public sealed class CityBaseScreen : MonoBehaviour
     private void OnEnable() => active.Add(this);
     private void OnDisable() => active.Remove(this);
 
+    internal static void BreakJetSupport(Vector3 point, UnityEngine.SceneManagement.Scene scene)
+    {
+        // The screen is created locally on each peer. Remove only the marked surface.
+        for (int i = active.Count - 1; i >= 0; i--)
+        {
+            var screen = active[i];
+            if (!screen || screen.gameObject.scene != scene || !screen.TryGetComponent<BoxCollider>(out var box) ||
+                !box.enabled || (box.ClosestPoint(point) - point).sqrMagnitude > .15f * .15f) continue;
+            screen.gameObject.SetActive(false);
+            Destroy(screen.gameObject);
+        }
+    }
+
     public static bool Intercepts(Vector3 from, Vector3 to)
     {
         foreach (var screen in active)

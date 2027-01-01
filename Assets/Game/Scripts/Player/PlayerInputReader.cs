@@ -36,7 +36,21 @@ public class PlayerInputReader : NetworkBehaviour
 
         ownerView = GetComponentInChildren<Cam>(true);
 
-        // Enable + bind once
+        RebindOwner();
+        ConfigureJumpLookDrag(player);
+        Debug.Log("[Input] Enabled for owner.");
+    }
+
+    private void OnEnable()
+    {
+        if (isSpawned && isOwner && player) RebindOwner();
+    }
+
+    internal void RebindOwner()
+    {
+        if (!isActiveAndEnabled || !isOwner || !player || player.IsCpuControlled) return;
+        jumpQueued = false;
+        moveValue = Vector2.zero;
         move?.action.Enable();
         jump?.action.Enable();
         enabledActions = true;
@@ -46,10 +60,6 @@ public class PlayerInputReader : NetworkBehaviour
             jump.action.performed += OnJump;
             bound = true;
         }
-
-        ConfigureJumpLookDrag(player);
-
-        Debug.Log("[Input] Enabled for owner.");
     }
 
     void OnDisable()

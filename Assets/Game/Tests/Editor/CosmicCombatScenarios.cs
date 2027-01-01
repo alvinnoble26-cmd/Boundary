@@ -78,20 +78,20 @@ public static partial class ColiseumPlayScenarios
         }
         var first=Deck(origin+Vector3.left*32);
         var last=Deck(origin+Vector3.right*32);
-        var middle=Deck(origin+Vector3.forward*12);
-        var outside=Deck(origin+Vector3.forward*18);
+        var middle=Deck(origin+Vector3.forward*6);
+        var outside=Deck(origin+Vector3.forward*10);
         Physics.SyncTransforms();
         var eye=origin+Vector3.up*PlayerMovement.ScaleDistance(HollowAbility.EyeHeight);
         Assert.IsTrue(CastField(kit,AbilityId.Magnetar,1,(first.bounds.center-eye).normalized));
         Assert.IsTrue(CastField(kit,AbilityId.Magnetar,1,(last.bounds.center-eye).normalized));
         Server(kit,"ServerBase",origin,0,0);
-        Place(enemy,origin+Vector3.forward*10);
+        Place(enemy,origin+Vector3.forward*5);
         Physics.SyncTransforms();
         yield return null;
         yield return null;
         var edge=rider.transform.Find("Magnetar/Flux boundary").GetComponent<LineRenderer>();
         var wire=rider.transform.Find("Magnetar/Trajectory").GetComponent<LineRenderer>();
-        Assert.That(Vector3.Distance(edge.GetPosition(0),wire.GetPosition(0)),Is.EqualTo(15f).Within(.01f));
+        Assert.That(Vector3.Distance(edge.GetPosition(0),wire.GetPosition(0)),Is.EqualTo(8f).Within(.01f));
         Assert.IsNotNull(Object.FindFirstObjectByType<CityBaseScreen>());
         var hp=victim.CurrentHealth;
         Assert.IsTrue(CastField(kit,AbilityId.Magnetar,1,Vector3.forward));

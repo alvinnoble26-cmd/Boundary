@@ -8,6 +8,7 @@ import random
 import re
 import secrets
 import select
+import signal
 import socket
 import subprocess
 import tempfile
@@ -32,7 +33,7 @@ def relay(udp, port, profile, stop):
             continue
         packet, sender = udp.recvfrom(65535)
         if sender != server:
-            if client and client != sender:
+            if client and client != sender and profile.recovery != "reconnect":
                 continue
             client = sender
         if not client or rng.random() < profile.loss:
@@ -56,6 +57,8 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
     relays = []
     stop = threading.Event()
     results = set()
+    suspended = False
+    resume_at = None
     fragments = {}
     fracture = os.environ.get("BOUNDARY_TEST_FRACTURE") == "1"
     epochs = set()
@@ -91,6 +94,8 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
                     env.update(BOUNDARY_CPU_NAME="17", BOUNDARY_CPU_TROPHIES="50000")
             else:
                 env.update(BOUNDARY_TEST_HOST="127.0.0.1", BOUNDARY_TEST_DASH="1", BOUNDARY_TEST_RESPONSE="1")
+                if response.recovery:
+                    env["BOUNDARY_TEST_RECOVERY"] = response.recovery
                 udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 udp.bind(("127.0.0.1", 0))
                 endpoint = udp.getsockname()[1]
@@ -109,6 +114,16 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
         launch("server")
         deadline = time.monotonic() + (230 if rift else 100)
         while time.monotonic() < deadline:
+            # Suspend the entire process, including PurrNet. Calling Unity's pause
+            # callback alone still drains packets and cannot reproduce iOS sleep.
+            if (response and response.recovery in ("resume", "timeout") and not suspended
+                    and (folder / "ready-.suspended").exists()):
+                suspended = True
+                processes["1"].send_signal(signal.SIGSTOP)
+                resume_at = time.monotonic() + (2.5 if response.recovery == "resume" else 10.5)
+            if resume_at and time.monotonic() >= resume_at:
+                processes["1"].send_signal(signal.SIGCONT)
+                resume_at = None
             for role, process in list(processes.items()):
                 path = folder / f"{role}.log"
                 log = path.read_text(errors="replace") if path.exists() else ""
@@ -124,7 +139,7 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
                     epochs.add(epoch.group(1))
                 success = re.search(r"\[Metro smoke\] PASS .*", log)
                 if success and role not in results:
-                    if response and role == "1":
+                    if response and role == "1" and response.recovery not in ("exit", "timeout"):
                         for probe in ("RESPONSE", "LOOK", "DASH"):
                             line = re.search(r"^\[Metro smoke\] " + probe + r" .*", log, re.M)
                             if not line:
@@ -163,6 +178,8 @@ def run(app, size, depart, rejoin=False, humans=None, rendered=False, rift=False
             time.sleep(.25)
         raise TimeoutError(f"Missing results from {set(processes) - results} ({folder})")
     finally:
+        if resume_at and processes["1"].poll() is None:
+            processes["1"].send_signal(signal.SIGCONT)
         stop.set()
         for udp, worker in relays:
             worker.join()
@@ -187,10 +204,14 @@ if __name__ == "__main__":
     parser.add_argument("--rendered", action="store_true", help="Show client windows and verify the victory cameras")
     parser.add_argument("--rift", action="store_true", help="Play a full Rift Rings round, including a 10-10 tie")
     parser.add_argument("--response", action="store_true", help="Measure rendered 1v1 input under delay. Use --humans 1 for a 50k opponent")
+    parser.add_argument("--recovery", choices=("resume", "reconnect", "timeout", "exit"),
+                        help="Exercise mobile pause, UDP loss or forfeit in the two-client response test")
     parser.add_argument("--delay-ms", type=float, default=60, help="One-way delay for --response")
     parser.add_argument("--jitter-ms", type=float, default=12)
     parser.add_argument("--loss", type=float, default=.01, help="Fraction of packets dropped")
     args = parser.parse_args()
+    if args.recovery and (not args.response or args.humans == 1):
+        parser.error("--recovery needs --response and two human clients")
     if args.response:
         if args.rejoin_only or args.rift or args.size == 4 or (args.humans or 2) > 2:
             parser.error("--response requires a standard 1v1")

@@ -118,7 +118,7 @@ public static partial class ColiseumPlayScenarios
             try
             {
                 if (ability==AbilityId.AttractThrow) Server(fx,"DrawGravityWell",field,4d);
-                else Server(fx,"Draw",field,point,point,4d,null,null,0f);
+                else Server(fx,"Draw",field,point,point,2.5d,null,null,0f);
                 var blade = fx.transform.Find(ability==AbilityId.AttractThrow ? "Attract spiral blades" : "Jet crescents")
                     .GetComponentInChildren<MeshRenderer>();
                 Assert.AreEqual("Boundary/Cel Field",blade.sharedMaterial.shader.name);
@@ -129,6 +129,37 @@ public static partial class ColiseumPlayScenarios
                 yield return ContactPhoto(ability.ToString(),target+eye,target);
             }
             finally { Object.Destroy(fx.gameObject); }
+        }
+        var pair = new CosmicFieldState { ability=AbilityId.Magnetar, paired=true, started=1 };
+        var magnet = (CosmicFieldVisual)factory.Invoke(null,new object[]{rider.transform,pair});
+        try
+        {
+            var a = point - Vector3.right*15f;
+            var b = point + Vector3.right*15f;
+            Server(magnet,"Draw",pair,a,b,2.5d,null,null,0f);
+            var loop = magnet.transform.Find("Magnetic field line").GetComponent<LineRenderer>();
+            Assert.IsTrue(loop.enabled);
+            Assert.Less(Vector3.Distance(magnet.transform.Find("South pole").position,b),.01f);
+            Assert.IsTrue(magnet.transform.Find("South corona").GetComponent<LineRenderer>().enabled);
+            Assert.Less(Vector3.Distance(loop.GetPosition(0),a),.01f);
+            Assert.Less(Vector3.Distance(loop.GetPosition(32),b),.01f);
+            Assert.Greater(Vector3.Distance(loop.GetPosition(16),point),4f);
+            yield return ContactPhoto("Magnetar",point+new Vector3(6,8,31),point);
+        }
+        finally { Object.Destroy(magnet.gameObject); }
+
+        var flare = rider.GetComponent<HollowAbility>();
+        foreach (bool owner in new[] { true, false })
+        {
+            flare.BeginPresentation(Vector3.forward, false, HollowAbility.ChargeDuration, owner);
+            yield return Until(() => GameObject.Find("Hollow Presentation/Purple Blast Aura"), "Missing beam", 3);
+            var beam = GameObject.Find("Hollow Presentation/Purple Blast Aura").GetComponent<LineRenderer>();
+            Assert.AreEqual(12f,beam.startWidth,.01f);
+            Assert.AreEqual(12f,beam.endWidth,.01f);
+            if (owner) Assert.Less(beam.startColor.a,beam.endColor.a);
+            var gate = beam.transform.parent.Find("Hollow Portal Gate 0/Portal Energy Ring 3").GetComponent<LineRenderer>();
+            Assert.AreEqual(6f,gate.GetPosition(0).magnitude,.01f);
+            yield return Until(() => !beam, "Beam did not clear", 4);
         }
     }
 

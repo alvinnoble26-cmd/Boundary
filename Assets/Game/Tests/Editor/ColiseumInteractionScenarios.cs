@@ -481,12 +481,52 @@ public static partial class ColiseumPlayScenarios
         Assert.IsFalse(Fields(kit).ContainsKey(7));
     }
 
+    public static IEnumerator JetSurvivesPlatformLoss()
+    {
+        yield return StartHost(liveCombat:true, tactical:new[]{AbilityId.AccretionJet});
+        var (kit,_,_) = ArrangeFighters(20);
+        var city = CityFractureWorld.InScene(rider.gameObject.scene);
+        var ground = GameObject.Find("Controlled duel floor");
+        var support = ground.GetComponent<BoxCollider>();
+        city.RegisterPanel(0,support,ground.GetComponent<Renderer>());
+        Assert.IsTrue(CastField(kit,AbilityId.AccretionJet,0,Vector3.down));
+        var fields = Fields(kit);
+        var armed = fields[7];
+        Assert.GreaterOrEqual(armed.first.support,6);
+        Assert.IsTrue(armed.first.TryResolve(rider.transform,null,out var mark));
+        Server(city,"SurgeMagnetar",mark,mark+Vector3.forward,ColiseumCosmicAbility.MagnetarHitRadius);
+        Assert.IsFalse(support.enabled);
+        var target = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        try
+        {
+            target.layer = 3;
+            target.transform.position = mark + Vector3.up * 14f;
+            target.transform.localScale = new Vector3(5,.5f,5);
+            var panel = target.GetComponent<BoxCollider>();
+            city.RegisterPanel(0,panel,target.GetComponent<Renderer>());
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            Assert.IsTrue(fields.ContainsKey(7), "Lost support canceled the jet");
+            Assert.AreEqual(0,fields[7].first.support);
+            Assert.AreEqual(mark,fields[7].first.point);
+            Assert.AreEqual(armed.started,fields[7].started);
+            Assert.IsTrue(panel.enabled);
+            yield return Until(()=>!fields.ContainsKey(7),"Jet never fired",4);
+            Assert.IsFalse(panel.enabled,"Detached jet did not strike above the original mark");
+        }
+        finally { Object.Destroy(target); }
+    }
+
     public static IEnumerator JetPiercesOverheadFloor()
     {
         yield return StartHost(liveCombat:true,tactical:new[]{AbilityId.AccretionJet,AbilityId.Charge});
         var (kit,enemy,rival)=ArrangeFighters(16);
         var fields=Fields(kit);
         var foe=enemy.GetComponent<BoundaryPlayerState>();
+        var ground=GameObject.Find("Controlled duel floor");
+        var support=ground.GetComponent<BoxCollider>();
+        CityFractureWorld.InScene(rider.gameObject.scene).RegisterPanel(0,support,ground.GetComponent<Renderer>());
         Assert.IsTrue(CastField(kit,AbilityId.AccretionJet,0,Vector3.down));
         Assert.IsFalse(CastField(kit,AbilityId.HorizonLine,1,Vector3.down));
         Assert.IsTrue(fields[7].first.TryResolve(rider.transform,enemy.transform,out var center));
@@ -512,12 +552,18 @@ public static partial class ColiseumPlayScenarios
             Assert.IsTrue(hum && !hum.loop && hum.clip == Resources.Load<AudioClip>("Boundary/JetCharge") && hum.spatialBlend>0f);
             var spiral=jet.Find("Pulse").GetComponent<LineRenderer>();
             Assert.Greater(spiral.GetPosition(0).y-spiral.GetPosition(spiral.positionCount-1).y,11f);
-            yield return MeasureFinalWarning(kit,7,jet.Find("Field perimeter").GetComponent<LineRenderer>());
+            var perimeter = jet.Find("Field perimeter").GetComponent<LineRenderer>();
+            Assert.AreEqual(10f,Vector3.Distance(center,perimeter.GetPosition(0)),.01f);
+            yield return MeasureFinalWarning(kit,7,perimeter);
             Assert.AreEqual(hp,foe.CurrentHealth,0.01f);
             yield return Until(()=>!fields.ContainsKey(7),"Jet did not strike at 2s",2);
+            var column = GameObject.Find("Accretion plasma column").GetComponent<LineRenderer>();
+            Assert.AreEqual(20f,column.startWidth,.01f);
+            Assert.AreEqual(column.startWidth,column.endWidth,.01f);
             yield return Until(()=>!hum,"The targeting hum persisted after the strike",1);
             Assert.Less(foe.CurrentHealth,hp,"Column must damage through the solid floor");
             yield return ExpectDamage("ACCRETION JET", 38f);
+            Assert.IsFalse(support.enabled,"Jet left the marked platform intact");
             Assert.IsFalse(floor.GetComponent<Collider>().enabled,"Jet failed to punch through overhead floor");
             Assert.IsFalse(upper.GetComponent<Collider>().enabled, "Jet stopped at the first storey");
             var match=BoundaryMatchController.Instance;

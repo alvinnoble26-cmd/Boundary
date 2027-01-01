@@ -123,8 +123,8 @@ public partial class PlayerAbilities
                 dashPreviewAt = Time.unscaledTime;
                 if (!Application.isBatchMode)
                 {
-                    dash.PlayObserverPresentation(direction);
                     GetLocalCameraController()?.PreviewDash(direction);
+                    dash.PlayObserverPresentation(direction);
                 }
             }
         }

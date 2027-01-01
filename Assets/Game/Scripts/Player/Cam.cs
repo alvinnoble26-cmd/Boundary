@@ -212,6 +212,38 @@ public partial class Cam : NetworkBehaviour
     }
 
     private BoundaryPlayerState respawnState;
+    private UniversalRenderPipelineAsset phonePipeline;
+    private float originalScale, qualityWindow;
+    private int qualityFrames, fastWindows;
+
+    private void TrackPhoneFrameTime()
+    {
+        if (!Application.isMobilePlatform || isServer || !Application.isFocused || Time.timeScale <= 0f) return;
+        float dt = Time.unscaledDeltaTime;
+        if (dt <= 0f || dt > .2f) return; // Ignore app switches and loading stalls.
+        qualityWindow += dt;
+        qualityFrames++;
+        if (qualityWindow < 2f) return;
+        float fps = qualityFrames / qualityWindow;
+        qualityFrames = 0;
+        qualityWindow = 0f;
+        if (!phonePipeline)
+        {
+            phonePipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            if (!phonePipeline) return;
+            originalScale = phonePipeline.renderScale;
+        }
+        fastWindows = fps > 57f ? fastWindows + 1 : 0;
+        float scale = phonePipeline.renderScale;
+        if (fps < 48f) scale = Mathf.Max(originalScale * .75f, scale - .1f);
+        else if (fastWindows >= 4)
+        {
+            scale = Mathf.Min(originalScale, scale + .05f);
+            fastWindows = 0;
+        }
+        if (!Mathf.Approximately(scale, phonePipeline.renderScale)) phonePipeline.renderScale = scale;
+    }
+
     private void LateUpdate()
     {
         if (!isOwner || !isReady)
@@ -222,6 +254,7 @@ public partial class Cam : NetworkBehaviour
         // they establish their own local view. Keep this player's view alive
         // without ever enabling a remote player's camera.
         MaintainOwnerView();
+        TrackPhoneFrameTime();
         if (!respawnState && playerMovement) respawnState=playerMovement.GetComponent<BoundaryPlayerState>();
         if (respawnState && respawnState.Respawning && BoundaryMatchController.Instance &&
             BoundaryMatchController.Instance.ClashOutcome==0)
@@ -255,7 +288,7 @@ public partial class Cam : NetworkBehaviour
         }
         else if (!lookInputSuppressed)
         {
-            if (Cursor.lockState == CursorLockMode.Locked && Mouse.current != null)
+            if (!Application.isMobilePlatform && Cursor.lockState == CursorLockMode.Locked && Mouse.current != null)
                 lookDelta = Mouse.current.delta.ReadValue();
             else if (swipe != null)
                 lookDelta = swipe.ConsumeLookDelta();
@@ -473,7 +506,7 @@ public partial class Cam : NetworkBehaviour
                 PlayerMovement.ScaleDistance(wallRunCameraWallOffset);
         Vector3 lead = DashLead();
         if (playerMovement && !isServer && BoundarySkyline.Enabled && !VoidShotActive)
-            lead = Vector3.ClampMagnitude(lead + playerMovement.OwnerViewOffset(), 2.6f);
+            lead = Vector3.ClampMagnitude(lead + playerMovement.OwnerViewOffset(), 3.25f);
         Vector3 safeEyePosition = ResolveObstructionSafeEyePosition(desiredEyePosition + lead);
         float recoil = Mathf.Clamp01((recoilUntil-Time.unscaledTime)/.16f);
         Vector3 shakeOffset = DamageShakeOffset() + recoilAxis * (recoil * recoil);
@@ -738,6 +771,13 @@ public partial class Cam : NetworkBehaviour
 
     private void DeactivateOwnerView()
     {
+        if (phonePipeline)
+        {
+            phonePipeline.renderScale = originalScale;
+            phonePipeline = null;
+        }
+        qualityWindow = 0;
+        qualityFrames = fastWindows = 0;
         EndVoidShot();
         if (cursorLockedByThisCamera)
             SetCursorLocked(false);

@@ -134,8 +134,129 @@ public class GameManager : MonoBehaviour
     private ITransport resumeTransport;
     private double resumedAt;
 
+    private uint pulseSerial, lastReceipt, resyncSerial;
+    private int probes;
+    private double nextPulse, lastAlive, returnBy, retryAt;
+    private bool resync, reconnecting, pulseSupported;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    internal bool SeatConfirmed => pulseSupported && !reconnecting && !resync;
+#endif
+    private bool OnlineSeat => net && !net.isServer && !isPracticeMode && !returningToMenu && !isEndingGame &&
+        !string.IsNullOrEmpty(ColiseumAdmission.Credential);
+
+    private void ClearPresence()
+    {
+        resync = reconnecting = pulseSupported = false;
+        returnBy = nextPulse = lastAlive = retryAt = 0;
+        resyncSerial = lastReceipt = 0;
+        probes = 0;
+    }
+
+    private void Pulse(byte kind)
+    {
+        if (!OnlineSeat || !net.isClient || State != GameState.Playing) return;
+        // A released server will not acknowledge the optional extension.
+        if (!pulseSupported && kind != MatchPulse.Leave && probes++ >= 8) return;
+        if (kind == MatchPulse.Resume && resyncSerial == 0) resyncSerial = pulseSerial + 1;
+        net.SendToServer(new MatchPulse { serial = ++pulseSerial, kind = kind },
+            kind == MatchPulse.Active ? Channel.Unreliable : Channel.ReliableOrdered);
+        if (kind == MatchPulse.Away || kind == MatchPulse.Leave)
+            net.currentTransport?.SendMessages(0f);
+        nextPulse = Time.realtimeSinceStartupAsDouble + .5;
+    }
+
+    private void OnReceipt(PlayerID sender, MatchReceipt receipt, bool server)
+    {
+        if (server || suspended || !OnlineSeat || BoundaryMatchController.SeatExpired(returnBy, Time.realtimeSinceStartupAsDouble) ||
+            unchecked((int)(receipt.serial - lastReceipt)) <= 0 ||
+            (resync && (resyncSerial == 0 || unchecked((int)(receipt.serial - resyncSerial)) < 0))) return;
+        lastReceipt = receipt.serial;
+        lastAlive = Time.realtimeSinceStartupAsDouble;
+        pulseSupported = true;
+        reconnecting = false;
+        returnBy = 0;
+        StopResumeCheck();
+    }
+
+    private void OnCooldowns(PlayerID sender, OwnerCooldowns data, bool server)
+    {
+        if (server || suspended || !resync || resyncSerial == 0 || !OnlineSeat ||
+            unchecked((int)(data.serial - resyncSerial)) < 0) return;
+        var me = BoundaryPlayerState.LocalHuman(SceneManager.GetActiveScene());
+        if (!me || !me.isSpawned || !me.TryGetComponent<PlayerAbilities>(out var kit)) return;
+        kit.RestoreOwnerCooldowns(data);
+        resync = false;
+        resyncSerial = 0;
+    }
+
+    private void OnMotion(PlayerID sender, OwnerMotion data, bool server)
+    {
+        if (server || suspended || !OnlineSeat || reconnecting) return;
+        var me = BoundaryPlayerState.LocalHuman(SceneManager.GetActiveScene());
+        if (me && me.isSpawned && me.TryGetComponent<PlayerMovement>(out var movement))
+            movement.AcceptOwnerMotion(data);
+    }
+
+    private void TickPresence()
+    {
+        if (!OnlineSeat || suspended) return;
+        double now = Time.realtimeSinceStartupAsDouble;
+        if (returnBy > 0 && now >= returnBy)
+        {
+            ClearPresence();
+            StopAllCoroutines();
+            roundStartGateRoutine = rematchDeadlineRoutine = null;
+            StartCoroutine(DisconnectRoutine());
+            return;
+        }
+        if (State == GameState.Playing && net.isClient)
+        {
+            // A slow second player may spend many seconds loading. Do not consume
+            // extension probes while the server is still waiting for the roster.
+            var match = BoundaryMatchController.Instance;
+            if (now >= nextPulse && (pulseSupported || probes < 8) && match &&
+                match.Phase != BoundaryPhase.Waiting && BoundaryPlayerState.LocalHuman(SceneManager.GetActiveScene()))
+                Pulse(resync ? MatchPulse.Resume : MatchPulse.Active);
+            if (pulseSupported && !reconnecting && now - lastAlive > 2)
+            {
+                BeginReconnect();
+                net.StopClient();
+            }
+        }
+        if (!reconnecting || now < retryAt || net.clientState != ConnectionState.Disconnected ||
+            net.playerModule != null) return;
+        if (ResultOwnerChanged)
+        {
+            ClearPresence();
+            StartCoroutine(DisconnectRoutine());
+            return;
+        }
+        // Use only the allocation and seat held in this process. Do not requeue.
+        retryAt = now + .75;
+        Time.timeScale = 1f;
+        SetState(GameState.Connecting);
+        net.StartClient();
+    }
+
+    private void BeginReconnect()
+    {
+        if (reconnecting) return;
+        double now = Time.realtimeSinceStartupAsDouble;
+        if (returnBy == 0) returnBy = lastAlive + BoundaryMatchController.ReconnectSeconds;
+        retryAt = now + .2;
+        reconnecting = resync = true;
+        resyncSerial = 0;
+        nextPulse = 0;
+        StopResumeCheck();
+        if (roundStartGateRoutine != null) StopCoroutine(roundStartGateRoutine);
+        roundStartGateRoutine = null;
+    }
+
+    private void OnApplicationQuit() => Pulse(MatchPulse.Leave);
+
     private void Update()
     {
+        TickPresence();
         if (resumeTransport != null && Time.realtimeSinceStartupAsDouble - resumedAt >= 8)
         {
             StopResumeCheck();
@@ -164,6 +285,11 @@ public class GameManager : MonoBehaviour
         if (paused)
         {
             ReleaseLocalInput();
+            if (OnlineSeat && State == GameState.Playing)
+            {
+                if (returnBy == 0) returnBy = Time.realtimeSinceStartupAsDouble + BoundaryMatchController.ReconnectSeconds;
+                Pulse(MatchPulse.Away);
+            }
             return;
         }
         checkSession = true;
@@ -172,6 +298,18 @@ public class GameManager : MonoBehaviour
         if (!wasSuspended || !net || !net.isClient || net.isServer ||
             (State != GameState.Loading && State != GameState.Playing)) return;
         resumedAt = Time.realtimeSinceStartupAsDouble;
+        if (OnlineSeat && State == GameState.Playing)
+        {
+            var local = BoundaryPlayerState.LocalHuman(SceneManager.GetActiveScene());
+            if (local && local.TryGetComponent<PlayerInputReader>(out var reader)) reader.RebindOwner();
+            ReleaseLocalInput();
+            if (returnBy > 0 && resumedAt >= returnBy) return;
+            resync = true;
+            resyncSerial = 0;
+            lastAlive = resumedAt;
+            Pulse(MatchPulse.Resume);
+            if (pulseSupported) return;
+        }
         resumeTransport = net.currentTransport;
         if (resumeTransport != null) resumeTransport.onDataReceived += OnResumedPacket;
     }
@@ -179,7 +317,11 @@ public class GameManager : MonoBehaviour
     private void OnResumedPacket(Connection connection, ByteData data, bool asServer)
     {
         // Let buffered packets drain before treating a packet as fresh.
-        if (!asServer && Time.realtimeSinceStartupAsDouble - resumedAt >= .25) StopResumeCheck();
+        if (!asServer && !pulseSupported && Time.realtimeSinceStartupAsDouble - resumedAt >= .25)
+        {
+            returnBy = 0;
+            StopResumeCheck();
+        }
     }
 
     private void StopResumeCheck()
@@ -208,14 +350,19 @@ public class GameManager : MonoBehaviour
     private void OnClientConnectionState(ConnectionState state)
     {
         connectionInterrupted = state == ConnectionState.Disconnected;
-        if (connectionInterrupted) checkSession = true;
+        if (connectionInterrupted)
+        {
+            if (OnlineSeat && pulseSupported && State == GameState.Playing) BeginReconnect();
+            checkSession = true;
+        }
     }
 
     private void CheckClientSession(bool silent = false)
     {
         // The first Boot belongs to account startup. Later Boots can be loaded
         // by network cleanup, when the persistent managers won't run Start again.
-        if (!reachedMenu || returningToMenu || isEndingGame || IsServerBuild()) return;
+        if (!reachedMenu || returningToMenu || isEndingGame || IsServerBuild() ||
+            (reconnecting && OnlineSeat)) return;
         bool idleMenu = State == GameState.Menu && !isBusy;
         if (idleMenu) Time.timeScale = 1f;
         // StartClient defers opening its socket by one frame. Only an actual
@@ -262,6 +409,8 @@ public class GameManager : MonoBehaviour
     internal void JoinAllocation(int size, string credential, string address, int port, bool queued, bool rift = false,
         bool hosting = false, int cpuName = -1)
     {
+        ClearPresence();
+        resync = true;
         RiftMatch = rift;
         onlineCapacity = size;
         ColiseumAdmission.Credential = credential;
@@ -378,6 +527,9 @@ public class GameManager : MonoBehaviour
 
         net.onLocalPlayerReceivedID += OnLocalPlayerReceivedID;
         net.onClientConnectionState += OnClientConnectionState;
+        net.Subscribe<MatchReceipt>(OnReceipt, false);
+        net.Subscribe<OwnerCooldowns>(OnCooldowns, false);
+        net.Subscribe<OwnerMotion>(OnMotion, false);
         networkEventsSubscribed = true;
     }
 
@@ -388,6 +540,9 @@ public class GameManager : MonoBehaviour
 
         net.onLocalPlayerReceivedID -= OnLocalPlayerReceivedID;
         net.onClientConnectionState -= OnClientConnectionState;
+        net.Unsubscribe<MatchReceipt>(OnReceipt, false);
+        net.Unsubscribe<OwnerCooldowns>(OnCooldowns, false);
+        net.Unsubscribe<OwnerMotion>(OnMotion, false);
         networkEventsSubscribed = false;
     }
 
@@ -1299,7 +1454,14 @@ private bool IsConnectedToServer()
         if (isBusy)
             return;
 
-        StartCoroutine(DisconnectRoutine());
+        StartCoroutine(DisconnectRoutine(NotifyExit()));
+    }
+
+    private bool NotifyExit()
+    {
+        if (!OnlineSeat || State != GameState.Playing || !net.isClient) return false;
+        Pulse(MatchPulse.Leave);
+        return true;
     }
 
     public void ExitGameToPlayPanel()
@@ -1307,6 +1469,8 @@ private bool IsConnectedToServer()
         if (isBusy)
             return;
 
+        // ClearLastResult also discards the in-memory admission credential.
+        bool leaving = NotifyExit();
         ClearLastResult();
         returnToServerSelector = Search != null;
         StopListeningForMatchResult();
@@ -1317,15 +1481,16 @@ private bool IsConnectedToServer()
             rematchDeadlineRoutine = null;
         }
         SetRematchStatus("");
-        StartCoroutine(DisconnectRoutine());
+        StartCoroutine(DisconnectRoutine(leaving));
     }
 
     private Coroutine pendingMenuReturn;
     private VictoryCinematic victoryCinematic;
 
-    private IEnumerator DisconnectRoutine()
+    private IEnumerator DisconnectRoutine(bool leaving = false)
     {
         if (returningToMenu) yield break;
+        ClearPresence();
         StopResumeCheck();
         returningToMenu = true;
         if (roundStartGateRoutine != null)
@@ -1344,6 +1509,7 @@ private bool IsConnectedToServer()
         isBusy = true;
 
         bool wasPractice = isPracticeMode;
+        if (leaving) yield return new WaitForSecondsRealtime(.12f);
 
         if (net != null && net.isServer && (wasPractice || net.isHost))
         {

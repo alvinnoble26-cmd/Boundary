@@ -55,7 +55,7 @@ public sealed partial class BoundaryMatchController
 #endif
     public StarMatchState Stars => isServer ? round : starState.value;
     public int CyanControl => 500;
-    public int ClashOutcome => Rings.active ? Rings.winner : !OverthrowActive ? 0 : resultDelivered ? (round.cyanScore == 2 ? 1 : -1) :
+    public int ClashOutcome => forfeitWinner != 0 ? forfeitWinner : Rings.active ? Rings.winner : !OverthrowActive ? 0 : resultDelivered ? (round.cyanScore == 2 ? 1 : -1) :
         (Stars.cyanScore == 2 ? 1 : Stars.orangeScore == 2 ? -1 : 0);
     public ResonancePillarState Pillar(int index) => default;
     public int Side(BoundaryPlayerState fighter) => fighter && fighter.Seat != 0 ? (fighter.Seat > 0 ? 1 : -1) :

@@ -100,10 +100,10 @@ release to fire at the crosshair. At ten seconds the server fires automatically 
 the original aim. Damage builds from 18 to 54 over this window. These rules require matching
 client and server builds. The RPC signatures and replicated fields are unchanged.
 
-The orbital and station express routes each run three coaches a third of a cycle apart.
+Three orbital coaches run a third of a lap apart. Five outer express coaches run a fifth of a cycle apart.
 All peers reconstruct them from the existing transit clock. Original coach attachment
 IDs 1–3 still refer to the first two orbital coaches and the first express. The added
-coaches use −2 through −4, leaving player, network object and fracture IDs intact.
+coaches use −2 through −6, leaving player, network object and fracture IDs intact.
 The new recovery structures are appended after existing city infill. Keep this
 simulation isolated from older clients and servers because they lack these surfaces
 and extra coaches. No changes to the released queue, saves or Firebase are required.
@@ -202,3 +202,44 @@ The CPU opponent itself remains local-client-only, but the playtest follow-up ch
 **2026-10-20 Attract/Repel playtest:** Unity Play Mode CPU Practice tests started targets at zero velocity and measured four successful cases: CPU Repel → human 952.8 units/s, CPU Attract → human 910.7, human Repel → CPU 952.9, and human Attract → CPU 890.6. The 4× Repel impulse can eject a nearby target from the arena. A second online client and physical device were not tested.
 
 Client-only automated compilation is not sufficient validation: local host gameplay and normal two-client regression testing remain necessary because shared player scripts changed. At release preparation, compare the entire candidate against the actually deployed client/server/backend revisions. Other unreleased changes may still require a Linux rebuild and new immutable image. No commits, pushes, image builds/pushes, Firebase deployments or Edgegap updates were performed for this feature.
+
+### Isolated online responsiveness test
+
+Existing clients keep their seat credentials, movement RPCs, replicated transforms,
+ability IDs and result format. Additional PurrNet messages are optional and use
+separate type IDs. A client opts in with a session pulse. Only an authenticated
+seat can renew its own presence or leave. The server owns collisions, cooldowns,
+hits and results. The client predicts presentation only. New servers retain the
+fighter for ten seconds without pausing the match. A missing iOS termination
+callback is treated as a lost connection. The optional signed result field
+`forfeit` is the losing side, or zero for a normal result. Older servers omit it.
+Keep the existing participation, pairing and daily reward limits. No client result
+or app restart can restore an expired seat.
+
+The server derives the seat from PurrNet authentication. Active clients renew it
+twice a second. Background and Leave messages go over the reliable channel.
+A new connection reclaims the retained network object, including cooldowns and
+loadout. A fresh server receipt is required after resume. The match continues
+with the unattended fighter vulnerable. A forfeit awards no progression to the
+leaver. Winners still need normal duel participation and pair eligibility.
+
+The local first-person camera predicts stick input and reconciles up to 16
+recent samples against owner-only server motion at up to 20 Hz while active.
+The original transforms still drive all gameplay queries. Dash starts local
+camera and sound feedback immediately. Observers still see the full trail.
+The mobile renderer can temporarily lower 3D resolution after two seconds
+below 48 FPS and recovers gradually with sustained headroom. The HUD stays
+at native resolution. Camera teardown restores the prior setting.
+
+For a macOS development build, run `tools/test-team-loopback.py` with the app
+path, `--response`, and each of `--recovery resume`, `--recovery reconnect`,
+`--recovery timeout`, and `--recovery exit`. The first and third tests suspend
+the client process itself. Also run `--response --humans 1` and
+`--response --delay-ms 85 --jitter-ms 20 --loss .03`. Use a coordinated client
+and server for these checks. Do not route these tests to the ranked allocator.
+
+In Rift Rings the server retains inventory on the original fighter during the
+grace period. A knockout can still spill or transfer those rings. Reclaiming the
+fighter never creates an extra copy. Run the four-client `--rift --rejoin-only`
+scenario to check the same seat, seven retained rings, a subsequent void transfer,
+the tie and the final score. Use `--rejoin-only` for the Dyson score handoff.

@@ -291,8 +291,8 @@ namespace PurrNet
             // Keep the prefab's short queue for an owner viewing its own
             // server-simulated body. A burst after a stall must not leave the
             // local camera replaying up to 300 ms of old positions.
-            if (!isServer && isOwner && !_ownerAuth && TryGetComponent<IServerSimulatedTransform>(out _))
-                ticksPerBuffer = Mathf.Max(_minBufferSize + 1, _maxBufferSize);
+            if (!isServer && !_ownerAuth && TryGetComponent<IServerSimulatedTransform>(out _))
+                ticksPerBuffer = Mathf.Max(_minBufferSize + 1, isOwner ? _maxBufferSize : Mathf.Min(4, ticksPerBuffer));
 #endif
             if (syncPosition) _position.maxBufferSize = ticksPerBuffer;
             if (syncRotation) _rotation.maxBufferSize = ticksPerBuffer;

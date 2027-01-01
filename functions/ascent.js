@@ -206,7 +206,9 @@ function migrate(tx,db,ref,p,now) {
 
 // v23 runs one scored duel per allocation, including Play Again. Never read client result documents.
 async function settle(db,body,key,now=Date.now()) {
-  const {slot,side,ended,inputs,interrupted,recoveries=0} = body;
+  const {slot,side,ended,inputs,interrupted,recoveries=0,forfeit=0} = body;
+  // Only the allocation's authenticated server can report the losing side.
+  check(forfeit === 0 || (!interrupted && [-1,1].includes(forfeit) && forfeit === -side));
   check(Number.isInteger(recoveries) && recoveries >= 0 && recoveries <= 3);
   check(typeof slot === "string" && /^[A-Za-z0-9]{20}$/.test(slot) &&
     [1,-1].includes(side) && Number.isSafeInteger(ended) && typeof interrupted === "boolean" &&
@@ -225,6 +227,7 @@ async function settle(db,body,key,now=Date.now()) {
     const findMatch = s.ascentFindMatch === true && !s.lobby && !s.room && !s.code;
     const rankedCpu = s.rankedCpu === true;
     if (rankedCpu) {
+      check(forfeit !== -1);
       check(s.players.length === 1 && s.players[0] !== "cpu" && s.seats[1] === "cpu" &&
         !s.lobby && !s.room && !s.code && Number.isInteger(s.cpuTrophies) &&
         s.cpuTrophies >= 0 && s.cpuTrophies <= maxTrophies && Number.isInteger(s.cpuName) &&
@@ -258,11 +261,12 @@ async function settle(db,body,key,now=Date.now()) {
       const p = players[i];
       migrate(tx,db,r,p,now);
       const round = rounds[i];
-      const delta = reason ? {trophies:0,shards:0,drops:[],grants:[]} :
+      const noAward = forfeit === (i ? -1 : 1) ? "Forfeit" : reason;
+      const delta = noAward ? {trophies:0,shards:0,drops:[],grants:[]} :
         award(p,side === (i ? -1 : 1),round,randomInt,{mode:s.mode,slot,findMatch,
           recovery:!!(recoveries & (1 << i)),alreadyOwned:known[i] || new Set()});
-      if (!reason) tx.set(days[i],{count:round});
-      p.last = {slot,ended,reason,...delta,left:rankedCpu ? -1 : 10-used-(reason ? 0 : 1)};
+      if (!noAward) tx.set(days[i],{count:round});
+      p.last = {slot,ended,reason:noAward,...delta,left:rankedCpu ? -1 : 10-used-(reason ? 0 : 1)};
       if (delta.drops.length) {
         p.reveal = {slot,drops:delta.drops,capsules:delta.capsules};
         enqueue(tx,r,delta.capsules,ended);

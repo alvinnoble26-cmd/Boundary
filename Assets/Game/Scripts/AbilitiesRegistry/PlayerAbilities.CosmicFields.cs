@@ -338,7 +338,8 @@ public partial class PlayerAbilities
 
         float reach = ability == AbilityId.AccretionJet ? 550f : 100f;
         if (!RaycastPlacement(eye, aim, reach, out var hit)) return false;
-        var attachment = CosmicAttachment.Capture(hit.point + hit.normal * 0.12f, hit.collider, transform, foe);
+        Vector3 placement = hit.point + hit.normal * .12f;
+        var attachment = CosmicAttachment.Capture(placement, hit.collider, transform, foe);
         if (ability == AbilityId.Magnetar && active)
         {
             if (attachment.TryResolve(transform,foe,out var south)) ShowPolePlant(south);
@@ -348,6 +349,7 @@ public partial class PlayerAbilities
             return true;
         }
         if (cosmicFields.ContainsKey(key) || !TryConsumeServerAbilityCooldown(ability)) return false;
+        if (ability == AbilityId.AccretionJet) lastJetPosition = placement;
         Vector3 direction = Vector3.ProjectOnPlane(aim, Vector3.up);
         if (direction.sqrMagnitude < 0.001f) direction = fieldMovement.CityFacing;
         field = new CosmicFieldState { ability = ability, first = attachment, direction = direction.normalized,
@@ -464,11 +466,25 @@ public partial class PlayerAbilities
             CityFractureRules.Radius(CityImpactKind.Attract), 85f * Time.fixedDeltaTime, tether: true);
     }
 
+    // Only one jet can be armed per caster. Track moving anchors locally on the server.
+    private Vector3 lastJetPosition;
+
     private void StepField(int key, CosmicFieldState field, double now, Transform foe)
     {
         Vector3 second = default;
-        if (!field.first.TryResolve(transform, foe, out var center) ||
-            (field.paired && !field.second.TryResolve(transform, foe, out second)))
+        bool resolved = field.first.TryResolve(transform, foe, out var center);
+        if (field.ability == AbilityId.AccretionJet)
+        {
+            if (resolved) lastJetPosition = center;
+            else
+            {
+                // Detach once, preserving the original fuse, serial and ownership.
+                center = lastJetPosition;
+                field.first = new CosmicAttachment { point = center };
+                cosmicFields[key] = field;
+            }
+        }
+        else if (!resolved || (field.paired && !field.second.TryResolve(transform, foe, out second)))
         { cosmicFields.Remove(key); return; }
         float age = (float)(now - field.started);
         if (field.ability == AbilityId.Magnetar && field.paired && age < ColiseumCosmicAbility.Lifetime(field.ability))
@@ -541,6 +557,7 @@ public partial class PlayerAbilities
     [ObserversRpc(runLocally:true)]
     private void CosmicBurst(AbilityId id, Vector3 point)
     {
+        if (id == AbilityId.AccretionJet) CityBaseScreen.BreakJetSupport(point, gameObject.scene);
         if (Application.isBatchMode) return;
         CosmicFieldVisual.Burst(id, point);
         AbilityFeedback.NoteCast(id,isOwner && fieldCaster && !fieldCaster.IsCpu,point);
@@ -613,8 +630,11 @@ public partial class PlayerAbilities
         for (int key = 0; key < FieldCapacity; key++)
         {
             if (key == GravityWellSlot) continue;
-            if (!cosmicFields.TryGetValue(key, out var field) || !field.first.TryResolve(transform, foe, out var center))
+            bool present = cosmicFields.TryGetValue(key, out var field);
+            if (!present || !field.first.TryResolve(transform, foe, out var center))
             {
+                // Keep the warning and its audio alive until the server's detached anchor arrives.
+                if (present && field.ability == AbilityId.AccretionJet) continue;
                 if (fieldVisuals[key] != null) { Destroy(fieldVisuals[key].gameObject); fieldVisuals[key] = null; }
                 continue;
             }

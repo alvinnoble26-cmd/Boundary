@@ -86,7 +86,7 @@ Use **Boundary → Concentric City → Select lighting settings** to open the pe
 
 On the vortex material, tune **Disk radiance**, **Orbital flow rate** and **Accretion scale**. The high span material exposes **Travel speed** and **Edge radiance**. The vista material exposes **Crown radiance** and **Iris radiance**. Changing these visual properties leaves the platforms and transit paths in place.
 
-Transit timing is authored in `ColiseumHoverBus.cs`. Each orbital leg takes 4.3 seconds with a 2.5-second stop. Three cars share the 54.4-second lap. All six buses have a 20.45 × 7.1 m deck, a 10.8 × 6.1 m roof and a 4.96 m gap between side windows. The orbital line sits 1.2 m closer to the center for clearance. The express runs above the outer promenade on a continuous segmented guide with a separate walking lane.
+Transit timing is authored in `ColiseumHoverBus.cs`. Each orbital leg takes 2.15 seconds with a 2.5-second stop. Three cars share the 37.2-second lap. Five buses serve the outer express. All eight buses have a 20.45 × 7.1 m deck, a 10.8 × 6.1 m roof and a 4.96 m gap between side windows. The orbital line sits 1.2 m closer to the center for clearance. The express runs above the outer promenade on a continuous segmented guide with a separate walking lane.
 
 At the west entrance of the magenta sphere, the dark induction plates and magenta coils charge for the last 1.65 seconds of the 2.8-second stop. The bus jumps up 31 m, braking into the skyline rails. The server carries the riders. Clients reconstruct the charge, pulse and jump from the same transit clock, including after a pause. The plate only launches buses.
 

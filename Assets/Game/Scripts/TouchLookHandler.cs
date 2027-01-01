@@ -2,8 +2,10 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
-public class TouchLookHandler : MonoBehaviour, IDragHandler, IPointerDownHandler, IPointerUpHandler
+public class TouchLookHandler : MonoBehaviour, IDragHandler, IPointerDownHandler, IPointerUpHandler, IInitializePotentialDragHandler
 {
+    public void OnInitializePotentialDrag(PointerEventData eventData) => eventData.useDragThreshold = false;
+
     public Vector2 LookDelta { get; private set; }
     private int draggingPointer = int.MinValue;
 
@@ -53,8 +55,10 @@ public class TouchLookHandler : MonoBehaviour, IDragHandler, IPointerDownHandler
 /// camera look with the same touch.
 /// </summary>
 [DisallowMultipleComponent]
-public sealed class JumpLookButton : MonoBehaviour, IDragHandler
+public sealed class JumpLookButton : MonoBehaviour, IDragHandler, IInitializePotentialDragHandler
 {
+    public void OnInitializePotentialDrag(PointerEventData eventData) => eventData.useDragThreshold = false;
+
     private TouchLookHandler touchLook;
 
     private PlayerMovement fighter;

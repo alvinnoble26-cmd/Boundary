@@ -2,6 +2,13 @@ using PurrNet;
 using PurrNet.Transports;
 using UnityEngine;
 
+public struct OwnerMotion : PurrNet.Packing.IPackedAuto
+{
+    public ushort sequence;
+    public uint tick;
+    public Vector3 position, velocity;
+}
+
 public partial class PlayerMovement
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
     : IServerSimulatedTransform
@@ -115,7 +122,12 @@ public partial class PlayerMovement
         sentJumpSequence = jumpSequence;
         hasSent = true;
         lastSend = now;
-        ReceiveCityInput(stick, yaw, jumpHeld, ++sendSequence, jumpSequence);
+        sendSequence++;
+        history[sendSequence % history.Length] = new StickSample
+        {
+            sequence = sendSequence, time = now, stick = stick, yaw = yaw
+        };
+        ReceiveCityInput(stick, yaw, jumpHeld, sendSequence, jumpSequence);
     }
 
     protected override void OnOwnerChanged(PlayerID? oldOwner, PlayerID? newOwner, bool asServer)
@@ -181,8 +193,64 @@ public partial class PlayerMovement
     private float jumpOriginY, viewHorizon;
     private bool predictingTravel;
 
+    private struct StickSample
+    {
+        internal ushort sequence;
+        internal float time, yaw;
+        internal Vector2 stick;
+    }
+
+    private readonly StickSample[] history = new StickSample[16];
+    private float nextOwnerMotion, confirmedAt;
+    private uint confirmedTick;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    internal uint ConfirmedMotionTick => confirmedTick;
+#endif
+    private Vector3 correctedPosition, correctedVelocity;
+    private bool confirmed;
+
+    internal void AcceptOwnerMotion(OwnerMotion motion)
+    {
+#if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
+        if (!CanPredictTravel || !hasSent || (confirmed && unchecked((int)(motion.tick - confirmedTick)) <= 0)) return;
+        int pending = unchecked((ushort)(sendSequence - motion.sequence));
+        if (pending >= history.Length || history[motion.sequence % history.Length].sequence != motion.sequence) return;
+        confirmed = true;
+        confirmedAt = Time.unscaledTime;
+        confirmedTick = motion.tick;
+        correctedPosition = motion.position;
+        correctedVelocity = Vector3.ProjectOnPlane(motion.velocity, Vector3.up);
+        float halfTrip = Mathf.Clamp((float)(networkManager.tickModule?.rtt ?? 0) * .5f, .005f, .12f);
+        // Replay the unacknowledged direction changes over the estimated return
+        // trip. Never write this presentation state into the simulated rigidbody.
+        float start = confirmedAt - halfTrip;
+        for (int i = 0; i <= pending; i++)
+        {
+            int index = unchecked((ushort)(motion.sequence + i)) % history.Length;
+            var sample = history[index];
+            float end = i == pending ? confirmedAt :
+                Mathf.Clamp(history[(index + 1) % history.Length].time, start, confirmedAt);
+            AdvanceView(ref correctedPosition, ref correctedVelocity, sample.stick, sample.yaw, end - start);
+            start = end;
+        }
+#endif
+    }
+
+    private void AdvanceView(ref Vector3 position, ref Vector3 velocity, Vector2 stick, float yaw, float dt)
+    {
+        float travel = Mathf.InverseLerp(deadzone, 1f, stick.magnitude);
+        Vector3 direction = Quaternion.Euler(0f, yaw, 0f) * new Vector3(stick.x, 0f, stick.y).normalized;
+        float speed = GroundSpeedCap * travel * Mathf.Lerp(.65f, 1f, travel);
+        float drive = IsGrounded ? acceleration * Mathf.Lerp(.4f, 1f, travel) : airborneAcceleration;
+        float stop = IsGrounded ? Mathf.Max(deceleration, groundedStopDeceleration) : airborneStopDeceleration;
+        velocity = Vector3.MoveTowards(velocity, direction * speed,
+            dt * (travel > 0f ? drive : stop + velocity.magnitude * rb.linearDamping));
+        position += velocity * dt;
+    }
+
     private void ResetOwnerPrediction()
     {
+        confirmed = false;
         predictingTravel = false;
         predictedJumpTime = float.NegativeInfinity;
         viewHorizon = 0f;
@@ -237,19 +305,21 @@ public partial class PlayerMovement
             predictingTravel = travel > 0f;
         }
         lastBody = body;
-        Vector3 direction = Quaternion.Euler(0f, FacingYaw, 0f) * new Vector3(stick.x, 0f, stick.y).normalized;
-        float speed = GroundSpeedCap * travel * Mathf.Lerp(.65f, 1f, travel);
-        float drive = IsGrounded ? acceleration * Mathf.Lerp(.4f, 1f, travel) : airborneAcceleration;
-        float stop = IsGrounded ? Mathf.Max(deceleration, groundedStopDeceleration) : airborneStopDeceleration;
-        viewVelocity = Vector3.MoveTowards(viewVelocity, direction * speed,
-            dt * (travel > 0f ? drive : stop + viewVelocity.magnitude * rb.linearDamping));
-        viewPosition += viewVelocity * dt;
-        viewPosition.y = body.y;
-        // Ease error out instead of following individual snapshot arrivals.
-        // When steering ends the target converges back to the actual body.
-        Vector3 target = body + viewVelocity * viewHorizon;
-        viewPosition = Vector3.Lerp(viewPosition, target, 1f - Mathf.Exp(-14f * dt));
-        viewPosition = body + Vector3.ClampMagnitude(viewPosition - body, 2.4f);
+        AdvanceView(ref viewPosition, ref viewVelocity, stick, FacingYaw, dt);
+        bool fresh = confirmed && Time.unscaledTime - confirmedAt < .2f &&
+            (correctedPosition - body).sqrMagnitude < 25f;
+        Vector3 target;
+        if (fresh)
+        {
+            AdvanceView(ref correctedPosition, ref correctedVelocity, stick, FacingYaw, dt);
+            target = correctedPosition;
+        }
+        else target = body + viewVelocity * viewHorizon;
+        // Blend correction independently of local steering. Teleports and knockback
+        // bypass prediction. The eye obstruction sweep still runs after this step.
+        target.y = viewPosition.y = body.y;
+        viewPosition = Vector3.Lerp(viewPosition, target, 1f - Mathf.Exp(-12f * dt));
+        viewPosition = body + Vector3.ClampMagnitude(viewPosition - body, 3.25f);
         Vector3 offset = viewPosition - body;
         if (travel <= 0f && viewVelocity.sqrMagnitude < .01f && offset.sqrMagnitude < .001f)
             predictingTravel = false;
@@ -292,6 +362,17 @@ public partial class PlayerMovement
         byte flags = (byte)((isGrounded ? 1 : 0) | (IsWallRunning ? 2 : 0) |
             (Time.time < stunnedUntil ? 4 : 0) | (!CityAirBrakeReady ? 8 : 0));
         if (cityGroundFlags.value != flags) cityGroundFlags.value = flags;
+        if (hasReceived && owner.HasValue && !IsCpuControlled && boundaryState &&
+            Time.unscaledTime >= nextOwnerMotion && Time.unscaledTime - lastReceive < CityInputTimeout &&
+            BoundaryMatchController.Instance && BoundaryMatchController.Instance.WantsMotion(boundaryState.Seat))
+        {
+            nextOwnerMotion = Time.unscaledTime + CityInputInterval;
+            networkManager.Send(owner.Value, new OwnerMotion
+            {
+                sequence = receiveSequence, tick = networkManager.tickModule.localTick,
+                position = rb.position, velocity = rb.linearVelocity
+            }, Channel.Unreliable);
+        }
         if (Time.unscaledTime < nextMotionSample) return;
         nextMotionSample = Time.unscaledTime + 0.1f;
         Vector3 vel = rb.linearVelocity;

@@ -60,13 +60,13 @@ public sealed class HollowAbilityTests
     [Test]
     public void StarFlareHasFixedDamageRadius()
     {
-        Assert.AreEqual(4.86f, HollowAbility.BlastRadius, 0.001f);
+        Assert.AreEqual(6f, HollowAbility.BlastRadius, 0.001f);
     }
 
     [Test]
-    public void MagicCirclesAreOnePointSixTimesTheDamageRadius()
+    public void MagicCirclesMatchTheDamageRadius()
     {
-        Assert.AreEqual(HollowAbility.BlastRadius * 1.6f,
+        Assert.AreEqual(HollowAbility.BlastRadius,
             HollowAbility.MagicCircleRadius, 0.001f);
     }
 
@@ -77,9 +77,9 @@ public sealed class HollowAbilityTests
         Assert.AreEqual(HollowAbility.BlastRadius, HollowAbility.GetBlastRadius(35f), 0.001f);
         Assert.AreEqual(HollowAbility.BlastRadius, HollowAbility.GetBlastRadius(70f), 0.001f);
         Assert.IsTrue(HollowAbility.IsPointInsideBlast(
-            new Vector3(3.2f, 0f, 1f), Vector3.zero, Vector3.forward));
+            new Vector3(6f, 0f, 1f), Vector3.zero, Vector3.forward));
         Assert.IsTrue(HollowAbility.IsPointInsideBlast(
-            new Vector3(3.2f, 0f, 69f), Vector3.zero, Vector3.forward));
+            new Vector3(6f, 0f, 69f), Vector3.zero, Vector3.forward));
     }
 
     [Test]

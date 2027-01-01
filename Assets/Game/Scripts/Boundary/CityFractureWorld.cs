@@ -1250,7 +1250,8 @@ public sealed class CityFractureWorld : MonoBehaviour
                 {
                     along = Mathf.Clamp(bounds.center.y - origin.y, 0f, CityFractureRules.JetColumnHeight);
                     sample = p.Contact(origin + Vector3.up * along);
-                    if (sample.y < origin.y - .1f || sample.y > origin.y + CityFractureRules.JetColumnHeight ||
+                    // The cast marker sits 12 cm above the struck face. Include that face in the column.
+                    if (sample.y < origin.y - .15f || sample.y > origin.y + CityFractureRules.JetColumnHeight ||
                         !CityFractureRules.IsInsideJetRadius(sample - origin)) continue;
                 }
                 else if (fallingRubble && (fieldPulse || direct>=0))

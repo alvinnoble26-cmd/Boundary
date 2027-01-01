@@ -167,6 +167,7 @@ public sealed class ColiseumPlayModeTests
     [UnityTest] public IEnumerator AbilityAudioVoidAndMusic() => Run("AbilityAudioVoidAndMusic");
     [UnityTest] public IEnumerator VoidCutsceneReturnsTheLocalCameraAfterSkipAndTimeout() => Run("VoidCutsceneReturnsTheLocalCameraAfterSkipAndTimeout");
     [UnityTest] public IEnumerator JetMovesFreeStarInsideExpandedColumn() => Run("JetMovesFreeStarInsideExpandedColumn");
+    [UnityTest] public IEnumerator JetSurvivesPlatformLoss() => Run("JetSurvivesPlatformLoss");
     [UnityTest] public IEnumerator JetPiercesOverheadFloor() => Run("JetPiercesOverheadFloor");
     [UnityTest] public IEnumerator DomainThresholdAndKnockIn() => Run("DomainThresholdAndKnockIn");
     [UnityTest] public IEnumerator MovingCoachComboAndTowerTether() => Run("MovingCoachComboAndTowerTether");

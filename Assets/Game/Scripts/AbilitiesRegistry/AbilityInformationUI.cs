@@ -29,7 +29,7 @@ public sealed class AbilityInformationUI : MonoBehaviour
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>HOLLOW</b>\nAim and release to charge the City Carver. The beam vaporizes a corridor, throws molten rim fragments into stasis and blacks out damaged sectors.",
 #else
-        "<b>HOLLOW</b>  •  5s cooldown\nAim and fire a fixed-width 70m void beam after a 0.75s charge. Its 4.86m damage radius lasts 2s and deals continuous damage; the larger magic circles are visual only.",
+        "<b>HOLLOW</b>  •  5s cooldown\nAim and fire a fixed-width 70m void beam after a 0.75s charge. Its 6 m radius matches the glowing rings. The beam deals continuous damage for 2s.",
 #endif
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM
         "<b>VOID</b>\nDeal or receive combat damage to charge the violet gauge. Activate a dark Domain that halves cooldowns. During overlapping Domains the first fighter hit loses their Domain and is stunned.",

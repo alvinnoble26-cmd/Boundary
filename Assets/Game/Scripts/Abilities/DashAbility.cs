@@ -13,6 +13,9 @@ public class DashAbility : MonoBehaviour, IAbility
     public const float ColiseumCooldownSeconds = 3.90625f;
     public float CooldownDuration => coliseum ? ColiseumCooldownSeconds : cooldownSeconds;
     public bool IsActive => active;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    internal bool PresentingBurst => active || observerPresentationActive;
+#endif
     public float TravelDistance => Mathf.Min(BurstSpeed, dashSpeedCap) * BurstDuration;
 
     [Header("Cooldown")]
@@ -55,6 +58,10 @@ public class DashAbility : MonoBehaviour, IAbility
     private Transform activationRing;
     private Material dashFlashMaterial;
     private SkinCombatEffects skinTrail;
+    // First-person feedback is the local camera burst, wind and sound. The
+    // stock third-person trail spawns behind that camera and allocates several
+    // renderers on the input frame. Keep equipped skin effects and all observers.
+    private bool FirstPersonBurst => coliseum && pm && pm.isOwner && !pm.isServer;
 
     private static readonly Color DashBlue = new Color(0.12f, 0.62f, 1f, 0.9f);
     private static readonly Color DashWhite = new Color(0.92f, 0.98f, 1f, 0.95f);
@@ -294,7 +301,7 @@ public class DashAbility : MonoBehaviour, IAbility
     {
         EndFlashPresentation();
         skinTrail = SkinCombatEffects.Dash(pm,dashDir,presentationEndsAt-presentationStartedAt);
-        if (skinTrail) return;
+        if (skinTrail || FirstPersonBurst) return;
         SpawnTrail();
         SpawnGreenHit();
         dashFlashMaterial = CreateDashFlashMaterial();
@@ -390,7 +397,7 @@ public class DashAbility : MonoBehaviour, IAbility
             bool wall = Physics.Raycast(transform.position, dashDir, .92f, 1 << 3, QueryTriggerInteraction.Ignore);
             SfxManager.At(wall ? Fx.DashStop : Fx.DashTail, transform.position, wall ? .36f : .135f, 23);
         }
-        if (skinTrail) return;
+        if (skinTrail || FirstPersonBurst) return;
         Material material = CreateDashFlashMaterial();
         if (material == null)
             return;

@@ -16,6 +16,12 @@ namespace PurrNet
         public SpawnPoint NextSpawnPoint(PlayerID player, SceneID scene);
     }
 
+    // Optional for authenticated allocations which retain a disconnected pawn.
+    public interface IReclaimPlayer
+    {
+        bool TryReclaim(PlayerID player, SceneID scene);
+    }
+
     public interface IProvidePrefabInstantiated
     {
         public void OnPrefabInstantiated(GameObject prefabInstance, PlayerID player, SceneID scene);
@@ -148,6 +154,9 @@ namespace PurrNet
                 return;
 
             if (!asServer)
+                return;
+
+            if (_spawnPointProvider is IReclaimPlayer roster && roster.TryReclaim(player, scene))
                 return;
 
             bool isDestroyOnDisconnectEnabled = main.networkRules.ShouldDespawnOnOwnerDisconnect();

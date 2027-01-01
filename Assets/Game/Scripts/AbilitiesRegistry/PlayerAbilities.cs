@@ -8,6 +8,14 @@ using UnityEngine.SceneManagement;
 using UnityEngine.EventSystems;
 using UnityEngine.VFX;
 
+public struct OwnerCooldowns : PurrNet.Packing.IPackedAuto
+{
+    public uint serial;
+    public Vector3 permanent, slots;
+    public Vector2 charges;
+    public byte spiderShots;
+}
+
 public partial class PlayerAbilities : NetworkBehaviour
 {
     private bool IsLocalCpu => isServer && GetComponent<PlayerMovement>().IsCpuControlled;
@@ -245,6 +253,56 @@ public partial class PlayerAbilities : NetworkBehaviour
     private Button abilityButton3;
 
     private AbilityId?[] slots = new AbilityId?[3];
+    private float Remaining(AbilityId? id)
+    {
+        float until = id switch
+        {
+            AbilityId.Grapple => serverGrappleCooldownUntil,
+            AbilityId.Spider => serverSpiderCooldownUntil,
+            AbilityId.Hollow => serverHollowCooldownUntil,
+            AbilityId.Void => serverVoidCooldownUntil,
+            _ => id.HasValue && serverAbilityCooldownEnds.TryGetValue(id.Value, out float end) ? end : 0f
+        };
+        return Mathf.Max(0f, until - Time.time);
+    }
+
+    internal void SendOwnerCooldowns(PlayerID recipient, uint serial)
+    {
+        if (!isServer || owner != recipient || !serverHasAuthoritativeLoadout) return;
+        networkManager.Send(recipient, new OwnerCooldowns
+        {
+            serial = serial, spiderShots = (byte)serverSpiderShotsUsed,
+            permanent = new Vector3(Remaining(AbilityId.Dash), Remaining(AbilityId.Grapple), Remaining(AbilityId.Slice)),
+            slots = new Vector3(Remaining(slots[0]), Remaining(slots[1]), Remaining(slots[2])),
+            charges = new Vector2(Mathf.Max(0f, serverBaseChargeCooldownEnds[0] - Time.time),
+                Mathf.Max(0f, serverBaseChargeCooldownEnds[1] - Time.time))
+        });
+    }
+
+    internal void RestoreOwnerCooldowns(OwnerCooldowns data)
+    {
+        if (!isOwner || isServer) return;
+        float transit = Mathf.Clamp((float)(networkManager.tickModule?.rtt ?? 0) * .5f, 0, .2f);
+        for (int i = 0; i < slots.Length; i++)
+        {
+            float remaining = Mathf.Max(0f, data.slots[i] - transit);
+            if (slots[i] == AbilityId.Spider)
+                localSpiderShotsUsed[i] = Mathf.Clamp((int)data.spiderShots, 0, SpiderAbility.StrikeCount - 1);
+            slotCooldownEnds[i] = Time.time + remaining;
+            cooldownVisuals[i]?.BeginCooldown(remaining);
+            coliseumControls?.MarkUsed(i == 0 ? AbilityId.Dash : i == 1 ? AbilityId.Grapple : AbilityId.Slice,
+                Mathf.Max(0f, data.permanent[i] - transit));
+            if (slots[i] != AbilityId.Base) continue;
+            for (int j = 0; j < BaseAbility.ChargeCount; j++)
+            {
+                float charge = Mathf.Max(0f, data.charges[j] - transit);
+                localBaseChargeCooldownEnds[j] = Time.time + charge;
+                if (charge > 0) dualCooldownVisuals[i]?.BeginCooldown(j, charge);
+                else dualCooldownVisuals[i]?.ShowReadyState(j);
+            }
+        }
+    }
+
     private readonly float[] slotCooldownEnds = new float[3];
     private readonly Dictionary<AbilityId, float> serverAbilityCooldownEnds = new Dictionary<AbilityId, float>();
     private readonly AbilityCooldownButton[] cooldownVisuals = new AbilityCooldownButton[3];
@@ -451,6 +509,7 @@ protected override void OnOwnerChanged(PlayerID? oldOwner, PlayerID? newOwner, b
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
     if (oldOwner.HasValue && oldOwner != newOwner)
     {
+        if (asServer) serverSliceHoldActive = false;
         ClearEcho();
         if (asServer && cosmicFields.ContainsKey(GravityWellSlot))
         {
@@ -4254,8 +4313,9 @@ public sealed class AbilityCancelZone : MonoBehaviour, IPointerDownHandler
 }
 
 [DisallowMultipleComponent]
-public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler
+public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler, IInitializePotentialDragHandler
 {
+    public void OnInitializePotentialDrag(PointerEventData eventData) => eventData.useDragThreshold = false;
     internal PlayerAbilities starHolder;
     private System.Action onRelease;
     private System.Action onPress;
@@ -4312,9 +4372,9 @@ public sealed class AbilityReleaseButton : MonoBehaviour, IPointerDownHandler, I
             pressedFace.canvasRenderer.SetColor(new Color(.54f, .9f, 1f, .85f));
         }
         else pressedFace = null;
+        onPress?.Invoke();
         if (touchLook == null)
             touchLook = FindFirstObjectByType<TouchLookHandler>();
-        onPress?.Invoke();
     }
 
     public void OnDrag(PointerEventData eventData)

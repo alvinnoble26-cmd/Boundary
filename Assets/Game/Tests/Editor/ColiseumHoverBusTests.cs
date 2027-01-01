@@ -258,9 +258,10 @@ public sealed class ColiseumHoverBusTests
             // Remain within a single native fixed tick. Stage a measurable running
             // interval, then invoke the explicit player-side callback a second time.
             prepare.Invoke(bus, null);
-            clock.Invoke(bus, new object[] { 42u, 5.2d });
+            double moving = ColiseumHoverBus.DwellSeconds + .5d * ColiseumHoverBus.TravelSeconds;
+            clock.Invoke(bus, new object[] { 42u, moving });
             Vector3 feet = bus.Car(0).GetComponent<Rigidbody>().position;
-            clock.Invoke(bus, new object[] { 42u, 5.22d });
+            clock.Invoke(bus, new object[] { 42u, moving + .02d });
             object[] first = { feet, Vector3.zero };
             Assert.AreEqual(0, step.Invoke(bus, first), "The staged foot must ride coach zero");
             Assert.Greater(((Vector3)first[1]).magnitude, 0.15f, "The epoch must contain a real moving step");
@@ -268,7 +269,7 @@ public sealed class ColiseumHoverBusTests
             object[] repeated = { feet, Vector3.zero };
             Assert.AreEqual(0, step.Invoke(bus, repeated), "Repeated callbacks must retain support");
             Assert.AreEqual((Vector3)first[1], (Vector3)repeated[1], "A second callback must not consume the rider delta");
-            Assert.AreEqual(5.22d, bus.ElapsedSeconds, "A repeated callback must not reset the epoch");
+            Assert.AreEqual(moving + .02d, bus.ElapsedSeconds, "A repeated callback must not reset the epoch");
         }
         finally
         {
@@ -297,13 +298,14 @@ public sealed class ColiseumHoverBusTests
     }
 
     [Test]
-    public void ThreeCoachesPerLineClearOneAnotherThroughoutBothCycles()
+    public void AllEightCoachesClearOneAnotherThroughoutBothCycles()
     {
         Assert.AreEqual(3, ColiseumHoverBus.OrbitalCarCount);
-        Assert.AreEqual(3, ColiseumHoverBus.ExpressCarCount);
+        Assert.AreEqual(5, ColiseumHoverBus.ExpressCarCount);
+        Assert.AreEqual(2.15f, ColiseumHoverBus.TravelSeconds);
         var centers = new Vector3[ColiseumHoverBus.CarCount];
         float orbit = float.MaxValue, express = float.MaxValue, vertical = float.MaxValue;
-        for (double t = 0; t <= ColiseumHoverBus.LapSeconds; t += .01d)
+        for (double t = 0; t <= System.Math.Max(ColiseumHoverBus.LapSeconds, ColiseumHoverBus.ExpressCycleSeconds); t += .01d)
         {
             for (int i = 0; i < centers.Length; i++)
             {
@@ -423,7 +425,7 @@ public sealed class ColiseumHoverBusTests
     }
 
     [Test]
-    public void EveryDockHasSupportAndAllSixHeadlessCabinsHaveOpenSidesAndSolidRoofs()
+    public void EveryDockHasSupportAndAllEightHeadlessCabinsHaveOpenSidesAndSolidRoofs()
     {
         var root = new GameObject("Eight berth collider check");
         root.transform.position = new Vector3(30, 5000, 40);
@@ -498,7 +500,7 @@ public sealed class ColiseumHoverBusTests
                 Transform car = ColiseumHoverBus.Active.Car(i);
                 var anchor = CosmicAttachment.Capture(car.position, car.GetComponentInChildren<Collider>(),
                     ColiseumHoverBus.Active.Car((i + 1) % ColiseumHoverBus.CarCount), null);
-                Assert.AreEqual(new[] { 1, 2, -2, 3, -3, -4 }[i], anchor.support);
+                Assert.AreEqual(new[] { 1, 2, -2, 3, -3, -4, -5, -6 }[i], anchor.support);
                 Assert.IsTrue(anchor.TryResolve(null, null, out var resolved));
                 Assert.Less(Vector3.Distance(car.position, resolved), .001f);
                 var deckSize = car.Find("Cabin deck").GetComponent<BoxCollider>().size;

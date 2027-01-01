@@ -105,7 +105,9 @@ namespace PurrNet.Modules
         public void Update()
         {
             HandleTick();
-            floatingPoint += Time.unscaledDeltaTime * tickRate;
+            if (_networkManager.isServer || !_networkManager.isClient)
+                floatingPoint += Time.unscaledDeltaTime * tickRate;
+            else floatingPoint = Math.Clamp((Time.unscaledTime - _lastTickTime) * tickRate, 0d, 1d);
 
             if (_networkManager.isServer || !_networkManager.isClient)
                 return;
@@ -124,6 +126,16 @@ namespace PurrNet.Modules
 
         private void HandleTick()
         {
+            // A suspended phone can come back hundreds of ticks behind. Advance
+            // the clock without replaying stale input and network work in one frame.
+            if (!_networkManager.isServer && _networkManager.isClient &&
+                Time.unscaledTime - _lastTickTime > .25f)
+            {
+                uint skipped = (uint)Math.Max(0, (int)((Time.unscaledTime - _lastTickTime) / tickDelta) - MaxTickPerFrame);
+                localTick += skipped;
+                syncedTick += skipped;
+                _lastTickTime += skipped * tickDelta;
+            }
             int ticksHandled = 0;
 
             while (_lastTickTime + tickDelta <= Time.unscaledTime)

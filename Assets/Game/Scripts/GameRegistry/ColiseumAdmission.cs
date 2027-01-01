@@ -7,7 +7,7 @@ using UnityEngine;
 
 // The allocator passes all seat keys only to its server. A client gets one key.
 // PurrNet's reconnect cookie is a non-secret seat label chosen by the server.
-public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvideSpawnPoints, IProvidePrefabInstantiated
+public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvideSpawnPoints, IProvidePrefabInstantiated, IReclaimPlayer
 {
     private static readonly string[] Seats = Environment.GetEnvironmentVariable("BOUNDARY_SEATS")?.Split(',');
     internal static int Capacity => Seats?.Length is 2 or 4 ? Seats.Length : 0;
@@ -98,6 +98,8 @@ public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvid
 #endif
         bool invalidDuel = Capacity == 2 && (Seats[0] == "cpu" || (Seats[1] == "cpu" && CpuCount != 1));
         int index = Capacity != 0 && !invalidDuel && key?.Length == 48 ? Array.IndexOf(Seats, key) : -1;
+        var match = BoundaryMatchController.Instance;
+        if (index >= 0 && match && !match.AdmitReturningSeat(index)) index = -1;
         return Task.FromResult(new AuthenticationResponse {
             success = index >= 0, cookie = index >= 0 ? "seat-" + index : null
         });
@@ -105,7 +107,13 @@ public sealed class ColiseumAdmission : AuthenticationBehaviour<string>, IProvid
 
     protected override void UnAuthenticateClient(Connection conn) { }
 
-    private static int Seat(PlayerID player)
+    public bool TryReclaim(PlayerID player, SceneID scene)
+    {
+        var match = BoundaryMatchController.Instance;
+        return Capacity > 0 && match && match.ReclaimFighter(Seat(player), player);
+    }
+
+    internal static int Seat(PlayerID player)
     {
         if (NetworkManager.main.playerModule.TryGetCookie(player, out string cookie) &&
             cookie.StartsWith("seat-", StringComparison.Ordinal) &&

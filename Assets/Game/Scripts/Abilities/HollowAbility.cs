@@ -10,8 +10,8 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
     public const float BlastDuration = 2f;
     public const float DamagePerSecond = 40f;
     public const float MaximumRange = 70f;
-    public const float BlastRadius = 4.86f;
-    public const float MagicCircleRadiusMultiplier = 1.6f;
+    public const float BlastRadius = 6f;
+    public const float MagicCircleRadiusMultiplier = 1f;
     public const float MagicCircleRadius = BlastRadius * MagicCircleRadiusMultiplier;
     public const float EyeHeight = 1.1f;
     public const float TargetCenterHeight = 0.8f;
@@ -215,8 +215,6 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         LineRenderer innerBeam = CreateBeam(root.transform, "Bright Purple Blast", brightMaterial, VisualBeamWidth * 0.52f);
         LineRenderer coreBeam = CreateBeam(root.transform, "White Hot Hollow Core", hotWhiteMaterial, VisualBeamWidth * 0.14f);
         LineRenderer[] beams = { outerBeam, innerBeam, coreBeam };
-        if (firstPerson)
-            foreach (LineRenderer beam in beams) beam.startWidth *= 0.05f;
         Transform[] circles = CreateBlastCircles(root.transform, origin, direction, blackMaterial, brightMaterial);
         Transform[] groundRipples = CreateGroundRipples(root.transform, transform.position, brightMaterial);
 
@@ -237,9 +235,14 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
             if (!ColiseumMap.Selected)
                 UpdateBeamPositions(beams, ribbonStart, direction, visibleLength - inset, t);
             float fade = 1f - t;
-            outerBeam.startColor = outerBeam.endColor = WithAlpha(Purple, fade * 0.32f);
-            innerBeam.startColor = innerBeam.endColor = WithAlpha(BrightPurple, fade * 0.82f);
-            coreBeam.startColor = coreBeam.endColor = WithAlpha(Color.white, fade);
+            // Keep the full damage width visible. Fade the near end for the caster's sightline.
+            float nearFade = firstPerson ? fade * .05f : fade;
+            outerBeam.startColor = WithAlpha(Purple, nearFade * .32f);
+            innerBeam.startColor = WithAlpha(BrightPurple, nearFade * .82f);
+            coreBeam.startColor = WithAlpha(Color.white, nearFade);
+            outerBeam.endColor = WithAlpha(Purple, fade * .32f);
+            innerBeam.endColor = WithAlpha(BrightPurple, fade * .82f);
+            coreBeam.endColor = WithAlpha(Color.white, fade);
             Vector3 endpoint = origin + direction * visibleLength;
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD || BOUNDARY_ALIEN_METROPOLIS) && !BOUNDARY_LEGACY_STADIUM && !BOUNDARY_LEGACY_METROPOLIS
             if (cosmic != null)
@@ -268,7 +271,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
             for (int index = 0; index < shockwaves.Length; index++)
             {
                 float waveT = Mathf.Repeat(t * 2.4f + index * 0.34f, 1f);
-                shockwaves[index].localScale = Vector3.one * Mathf.Lerp(0.2f, 2.3f, waveT);
+                shockwaves[index].localScale = Vector3.one * Mathf.Lerp(0.2f, 1f, waveT);
                 LineRenderer wave = shockwaves[index].GetComponent<LineRenderer>();
                 wave.startColor = wave.endColor = WithAlpha(BrightPurple, (1f - waveT) * fade * 0.75f);
             }
@@ -291,7 +294,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
             for (int index = 0; index < groundRipples.Length; index++)
             {
                 float rippleT = Mathf.Repeat(t * 1.8f + index * 0.3f, 1f);
-                groundRipples[index].localScale = Vector3.one * Mathf.Lerp(0.25f, 2.2f, rippleT);
+                groundRipples[index].localScale = Vector3.one * Mathf.Lerp(0.25f, 1f, rippleT);
                 LineRenderer ripple = groundRipples[index].GetComponent<LineRenderer>();
                 ripple.startColor = ripple.endColor = WithAlpha(BrightPurple, (1f - rippleT) * fade * 0.7f);
             }
@@ -319,7 +322,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         ImpactJuice.HitStop(0.04f);
         if (!firstPerson)
         {
-            ImpactJuice.Burst(origin, BrightPurple, BlastRadius * 1.6f, 0.32f, 40f);
+            ImpactJuice.Burst(origin, BrightPurple, BlastRadius, 0.32f, 40f);
             ImpactJuice.Sparks(origin, direction, BrightPurple, new Color(2.6f, 2.2f, 2.8f, 1f), 50, 34f, 50f,
                 0.12f, 0.35f);
         }
@@ -559,7 +562,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         for (int index = 0; index < waves.Length; index++)
         {
             LineRenderer wave = CreateCircle(parent, "Hollow Shockwave " + index,
-                brightMaterial, VisualPortalRadius * 1.15f, 72, 0.045f);
+                brightMaterial, BlastRadius, 72, 0.045f);
             wave.transform.SetPositionAndRotation(origin + direction * 0.2f, rotation);
             waves[index] = wave.transform;
         }
@@ -756,7 +759,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         for (int index = 0; index < ripples.Length; index++)
         {
             LineRenderer ripple = CreateCircle(parent, "Hollow Ground Ripple " + index,
-                material, VisualPortalRadius * 1.2f, 72, 0.035f);
+                material, BlastRadius, 72, 0.035f);
             ripple.transform.SetPositionAndRotation(position, Quaternion.Euler(90f, 0f, 0f));
             ripples[index] = ripple.transform;
         }
@@ -771,8 +774,7 @@ public sealed class HollowAbility : MonoBehaviour, IAbility
         beam.sharedMaterial = material;
         beam.positionCount = 16;
         beam.useWorldSpace = true;
-        beam.startWidth = width;
-        beam.endWidth = width * 3f;
+        beam.startWidth = beam.endWidth = width;
         beam.numCornerVertices = 6;
         beam.numCapVertices = 6;
         return beam;

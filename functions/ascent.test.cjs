@@ -149,6 +149,26 @@ test("every free draw ticket, independent skin odds and duplicate protection",()
   assert.equal(p.choices,1);
 });
 
+integration("server forfeits preserve participation checks, exclude a CPU loss and settle once",async()=>{
+  const players=[id(),id()];
+  const finish=await duel(players);
+  await assert.rejects(finish({forfeit:-1},"0".repeat(64)));
+  for (const forfeit of [1,2,true,"-1"]) await assert.rejects(finish({forfeit}));
+  await assert.rejects(finish({forfeit:-1,interrupted:true}));
+  await Promise.all([finish({forfeit:-1}),finish({forfeit:-1})]);
+  const [winner,quitter]=await Promise.all(players.map(read));
+  assert.equal(winner.trophies,10);
+  assert.equal(quitter.trophies,0);
+  assert.equal(quitter.last.reason,"Forfeit");
+  await (await duel(players))({inputs:1,forfeit:-1});
+  assert.equal((await read(players[0])).trophies,10);
+  const cpu=await duel([players[0]],{rankedCpu:true,cpuTrophies:50000,cpuName:17,
+    seats:[randomBytes(24).toString("hex"),"cpu"]});
+  await assert.rejects(cpu({inputs:1,forfeit:-1}));
+  await cpu({inputs:1,side:-1,forfeit:1});
+  assert.equal((await read(players[0])).last.reason,"Forfeit");
+});
+
 integration("two seats, concurrent retries, invalid authority and pair reset",async()=>{
   const players=[id(),id()];
   const now=Date.UTC(2026,11,25,23,59,58);

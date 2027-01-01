@@ -6,6 +6,36 @@ using UnityEngine.SceneManagement;
 
 public sealed class ColiseumDeviceTests
 {
+    [TestCase(0d, 50d, false)]
+    [TestCase(20d, 19.999d, false)]
+    [TestCase(20d, 20d, true)]
+    [TestCase(20d, 21d, true)]
+    public void ReconnectWindowUsesRealTime(double deadline, double now, bool expired)
+    {
+        var method = typeof(BoundaryMatchController).GetMethod("SeatExpired",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.AreEqual(expired, method.Invoke(null, new object[] { deadline, now }));
+    }
+
+    [Test]
+    public void FirstDragDoesNotWaitForPixelThreshold()
+    {
+        var root = new GameObject("Swipe", typeof(TouchLookHandler));
+        try
+        {
+            var swipe = root.GetComponent<TouchLookHandler>();
+            var data = new UnityEngine.EventSystems.PointerEventData(null)
+                { pointerId = 2, useDragThreshold = true, delta = Vector2.right };
+            swipe.OnInitializePotentialDrag(data);
+            Assert.IsFalse(data.useDragThreshold);
+            swipe.OnPointerDown(data);
+            swipe.OnDrag(data);
+            Assert.AreEqual(Vector2.right, swipe.ConsumeLookDelta());
+            Assert.AreEqual(Vector2.zero, swipe.ConsumeLookDelta());
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
     [Test]
     public void RepeatedClientProjectileSetupKeepsPhysicsOnTheServer()
     {

@@ -18,11 +18,16 @@ public sealed class ColiseumCombatKitTests
     [Test]
     public void CosmicFieldRadiiCoverTheirExpandedEdges()
     {
-        Assert.That(ColiseumCosmicAbility.MagnetarHitRadius, Is.EqualTo(15f));
-        Assert.That(ColiseumCosmicAbility.MagnetarStarRadius, Is.EqualTo(16.8f));
-        Assert.That(CityFractureRules.JetRadius, Is.EqualTo(9.25f));
-        Assert.That(CityFractureRules.IsInsideJetRadius(new Vector3(9f, 30f, 0f)), Is.True);
-        Assert.That(CityFractureRules.IsInsideJetRadius(new Vector3(9.3f, 30f, 0f)), Is.False);
+        Assert.That(ColiseumCosmicAbility.MagnetarHitRadius, Is.EqualTo(8f));
+        Vector3 end = Vector3.forward * 20f;
+        Assert.LessOrEqual(CosmicFieldRules.SegmentDistance(end + Vector3.forward*8f, Vector3.zero, end),
+            ColiseumCosmicAbility.MagnetarHitRadius);
+        Assert.Greater(CosmicFieldRules.SegmentDistance(end*.5f + Vector3.right*8.01f, Vector3.zero, end),
+            ColiseumCosmicAbility.MagnetarHitRadius);
+        Assert.That(ColiseumCosmicAbility.MagnetarStarRadius, Is.EqualTo(8.4f));
+        Assert.That(CityFractureRules.JetRadius, Is.EqualTo(10f));
+        Assert.That(CityFractureRules.IsInsideJetRadius(new Vector3(10f, 30f, 0f)), Is.True);
+        Assert.That(CityFractureRules.IsInsideJetRadius(new Vector3(10.01f, 30f, 0f)), Is.False);
         Assert.That(CityFractureRules.Weight(CityImpactKind.Jet, new Vector3(9f, 30f, 0f),
             Vector3.down, 0f), Is.GreaterThan(0f));
     }

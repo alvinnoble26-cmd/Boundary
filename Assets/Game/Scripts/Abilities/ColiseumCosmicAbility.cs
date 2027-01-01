@@ -6,8 +6,8 @@ using UnityEngine;
 
 public sealed class ColiseumCosmicAbility : IAbility
 {
-    public const float MagnetarHitRadius = 15f;
-    public const float MagnetarStarRadius = 16.8f;
+    public const float MagnetarHitRadius = 8f;
+    public const float MagnetarStarRadius = 8.4f;
 
     public AbilityId Id { get; }
     public float CooldownDuration { get; }
@@ -22,15 +22,15 @@ public sealed class ColiseumCosmicAbility : IAbility
     public static readonly ColiseumCosmicAbility[] Tactical =
     {
         new(AbilityId.AttractThrow, "Gravity Well", 3, "Gather debris for up to 20s. Aim and release again to fire early. Damage rises from 18 to 65. Purple means all four pieces are ready."),
-        new(AbilityId.Hollow, "Star Flare", HollowAbility.CooldownSeconds, "Carve a 70m sightline with a two-second beam."),
+        new(AbilityId.Hollow, "Star Flare", HollowAbility.CooldownSeconds, "Fire a 70 m beam with a 6 m radius for two seconds."),
         new(AbilityId.BlackThrow, "Singularity Orb", BlackThrow.ColiseumCooldown, "The orb consumes debris and denies a lane for 5s."),
         new(AbilityId.Base, "Spatial Platform", 4, "Two spring platforms. Each intercepts shots for 3s."),
         new(AbilityId.Teleport, "Wormhole", 4, "Teleport 50 m through obstacles. If blocked at 50 m, emerge beyond the obstruction."),
         new(AbilityId.Void, "Void", VoidAbility.CooldownSeconds, "Charge with damage. Open a domain for doubled cooldown recovery."),
         new(AbilityId.Charge, "Charge", ChargeAbility.CooldownSeconds, $"Fire an orb that deals {ChargeAbility.FirstTickDamage} damage, then {ChargeAbility.SecondTickDamage} more after {ChargeAbility.SecondTickDelay}s."),
         new(AbilityId.Echo, "Echo", 10, "Open a 10s window. Press again to rewind to your position 5s ago."),
-        new(AbilityId.Magnetar, "Magnetar Flux", 4, "Link two poles. Surge within 10s to deal 30 damage and shatter platforms within 15 m of the wire."),
-        new(AbilityId.AccretionJet, "Accretion Jet", 3, "Mark a column. A plasma pillar pierces all floors after 2s.")
+        new(AbilityId.Magnetar, "Magnetar Flux", 4, "Link two poles. Surge within 10s to deal 30 damage and shatter platforms within 8 m of the wire."),
+        new(AbilityId.AccretionJet, "Accretion Jet", 3, "After 2s, a plasma column with a 10 m radius breaks the marked platform and pierces floors above it. The jet still fires if the platform breaks early.")
     };
 
     public static bool IsField(AbilityId id) => id is AbilityId.Magnetar or AbilityId.AccretionJet;
@@ -45,7 +45,7 @@ public struct CosmicAttachment : IPackedAuto
 {
     // Preserve 1/2 for the original orbitals and 3 for the first express. Added cars
     // use negative IDs below -1 (network object). 4/5 are players and 6+ is city geometry.
-    private static readonly int[] CoachSupports = { 1, 2, -2, 3, -3, -4 };
+    private static readonly int[] CoachSupports = { 1, 2, -2, 3, -3, -4, -5, -6 };
     public int support, generation;
     public NetworkID objectId;
     public Vector3 point;

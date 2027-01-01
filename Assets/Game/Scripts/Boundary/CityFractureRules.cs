@@ -32,7 +32,7 @@ public struct CityChunkState : IPackedAuto
 public static class CityFractureRules
 {
     public const float JetColumnHeight=60f;
-    public const float JetRadius = 9.25f;
+    public const float JetRadius = 10f;
 
     public static bool IsInsideJetRadius(Vector3 offset) =>
         offset.x * offset.x + offset.z * offset.z <= JetRadius * JetRadius;
@@ -89,8 +89,7 @@ public static class CityFractureRules
     {
         CityImpactKind.Attract => WellRadius,
         CityImpactKind.Jet => JetRadius,
-        // The damaging beam is 4.86 m in radius. Leave a narrow fracture
-        // margin around it instead of erasing adjacent floors nine metres away.
+        // Limit structural damage to the inner portion of the Star Flare beam.
         CityImpactKind.Hollow => 5f,
         CityImpactKind.Charge => 5f,
         CityImpactKind.Repel => 15f,

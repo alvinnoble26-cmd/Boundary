@@ -676,14 +676,17 @@ public sealed class CityPracticeAbilityTests
         Transform fx = ribbon.transform.parent;
         Assert.IsNull(fx.Find("Hollow Shockwave 0"));
         Assert.IsNull(fx.Find("Hollow Crisp Burst"));
-        Assert.That(ribbon.startWidth, Is.LessThan(0.4f));
+        Assert.AreEqual(12f,ribbon.startWidth,.01f);
+        Assert.AreEqual(ribbon.startWidth,ribbon.endWidth,.01f);
+        Assert.Less(ribbon.startColor.a,ribbon.endColor.a);
         Assert.IsNotNull(fx.Find("Hollow Portal Gate 0"), "The far gate remains visible to the caster");
         yield return Until(() => fx == null, "The owner's Hollow presentation ended", 6f);
         yield return Arrange(18);
         CpuCast(0, AbilityId.Hollow, CpuOrigin + Vector3.forward * 30f);
         yield return Until(() => GameObject.Find(ribbonPath) != null, "Observer Hollow reached the firing frame");
         ribbon = GameObject.Find(ribbonPath).GetComponent<LineRenderer>();
-        Assert.That(ribbon.startWidth, Is.GreaterThan(6f));
+        Assert.AreEqual(12f,ribbon.startWidth,.01f);
+        Assert.AreEqual(ribbon.startWidth,ribbon.endWidth,.01f);
         Assert.IsNotNull(ribbon.transform.parent.Find("Hollow Shockwave 0"));
     }
 
